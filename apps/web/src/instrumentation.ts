@@ -3,8 +3,9 @@
  * start the in-process job timers. On Vercel, jobs run through Vercel Cron instead (see vercel.json).
  */
 export async function register() {
-  if (process.env.NEXT_RUNTIME !== "nodejs" || process.env.VERCEL || process.env.NODE_ENV === "test") return;
-  if (process.env.DISABLE_JOBS === "true") return;
-  const { startJobs } = await import("./server/jobs/scheduler");
-  startJobs();
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    if (process.env.VERCEL || process.env.NODE_ENV === "test" || process.env.DISABLE_JOBS === "true") return;
+    const { startJobs } = await import("./server/jobs/scheduler");
+    startJobs();
+  }
 }

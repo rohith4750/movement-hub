@@ -56,10 +56,22 @@ export default function AccountPage() {
             <Row k="Mobile" v={q.data.phone} />
             {q.data.email && <Row k="Email" v={q.data.email} />}
             <p className="pt-1 text-xs text-navy-500">To change your name, number or role, ask your admin.</p>
-            {q.data.therapist && (
-              <Link href="/therapists" className="mt-2 inline-flex items-center gap-2 text-sm font-semibold text-gold-700">
-                <CalendarClock size={15} /> My schedule &amp; leave
-              </Link>
+            {q.data.role !== "PATIENT" && (
+              <div className="flex flex-wrap gap-3 pt-2">
+                <Link href="/attendance" className="inline-flex items-center gap-1.5 text-sm font-semibold text-gold-700 hover:underline">
+                  <CalendarClock size={15} /> My attendance
+                </Link>
+                {q.data.therapist && (
+                  <>
+                    <Link href="/leave" className="inline-flex items-center gap-1.5 text-sm font-semibold text-gold-700 hover:underline">
+                      <CalendarClock size={15} /> My leave
+                    </Link>
+                    <Link href="/therapists" className="inline-flex items-center gap-1.5 text-sm font-semibold text-gold-700 hover:underline">
+                      <CalendarClock size={15} /> My schedule
+                    </Link>
+                  </>
+                )}
+              </div>
             )}
           </div>
 

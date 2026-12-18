@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarPlus, Pencil, Trash2 } from "lucide-react";
+import { CalendarClock, CalendarPlus, CheckCircle2, ClipboardCheck, Pencil, Trash2 } from "lucide-react";
 import { ConfirmDelete, Empty, ErrorText, Field, Modal, PageHeader, Pager, Spinner, StatusBadge } from "@/components/ui";
 import { api } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth-store";
@@ -29,77 +29,215 @@ export default function AppointmentsPage() {
 
   const act = useMutation({
     mutationFn: ({ id, action }: { id: string; action: string }) => api.patch(`/appointments/${id}/${action}`),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["appointments"] }),
+    onSuccess: () => refresh(qc, "appointments"),
   });
 
   const [deleting, setDeleting] = useState<Appointment | null>(null);
   const remove = useMutation({
     mutationFn: (a: Appointment) => api.del(`/appointments/${a.id}`),
-    onSuccess: () => { refresh(qc, "appointments"); setDeleting(null); },
+    onSuccess: () => {
+      refresh(qc, "appointments");
+      setDeleting(null);
+    },
   });
 
   const canManage = hasRole(user, "RECEPTIONIST", "ADMIN");
   const isAdmin = hasRole(user, "ADMIN");
+  const isPhysio = hasRole(user, "PHYSIOTHERAPIST");
+
+  const renderActions = (a: Appointment) => {
+    const open = ["SCHEDULED", "CONFIRMED"].includes(a.status);
+    return (
+      <div className="flex flex-wrap justify-end gap-1">
+        {(canManage || isPhysio) && open && (
+          <button
+            className="btn-ghost btn-sm border-emerald-200 text-emerald-700 hover:bg-emerald-50"
+            onClick={() => act.mutate({ id: a.id, action: "check-in" })}
+          >
+            <CheckCircle2 size={13} /> Check in
+          </button>
+        )}
+        {(canManage || isPhysio) && a.status === "NO_SHOW" && (
+          <button
+            className="btn-ghost btn-sm border-emerald-200 text-emerald-700 hover:bg-emerald-50"
+            onClick={() => act.mutate({ id: a.id, action: "check-in" })}
+          >
+            Mark present
+          </button>
+        )}
+        {isPhysio && a.type.includes("CONSULTATION") && !a.consultation && !["CANCELLED", "NO_SHOW", "RESCHEDULED", "COMPLETED"].includes(a.status) && (
+          <Link href={`/consultations/new?appointmentId=${a.id}`} className="btn-gold btn-sm">Consult</Link>
+        )}
+        {isPhysio && a.therapySession && ["SCHEDULED", "IN_PROGRESS"].includes(a.therapySession.status) && (
+          <Link href={`/therapy-sessions?open=${a.therapySession.id}`} className="btn-gold btn-sm">Session</Link>
+        )}
+        {isPhysio && a.consultation && a.status === "IN_PROGRESS" && (
+          <button className="btn-ghost btn-sm" onClick={() => act.mutate({ id: a.id, action: "complete" })}>Complete</button>
+        )}
+        {(canManage || isPatient) && open && (
+          <Link href={`/appointments/book?reschedule=${a.id}`} className="btn-ghost btn-sm">Reschedule</Link>
+        )}
+        {(canManage || isPatient) && open && (
+          <button className="btn-ghost btn-sm text-rose-600 hover:bg-rose-50" onClick={() => setCancelling(a)}>Cancel</button>
+        )}
+        {canManage && open && (
+          <button className="btn-ghost btn-sm" onClick={() => act.mutate({ id: a.id, action: "no-show" })}>No-show</button>
+        )}
+        {(canManage || isPhysio) && (
+          <Link href={`/appointments/${a.id}`} className="btn-ghost btn-sm" title="View / edit appointment">
+            <Pencil size={13} /> Edit
+          </Link>
+        )}
+        {(isAdmin || (canManage && !["COMPLETED", "IN_PROGRESS", "CHECKED_IN"].includes(a.status) && !a.consultation)) && (
+          <button
+            className="btn-ghost btn-sm border-rose-200 text-rose-600 hover:bg-rose-50"
+            title="Delete appointment"
+            onClick={() => {
+              remove.reset();
+              setDeleting(a);
+            }}
+          >
+            <Trash2 size={13} />
+          </button>
+        )}
+      </div>
+    );
+  };
 
   return (
-    <>
+    <div className="animate-fade-in">
       <PageHeader
         title={isPatient ? "My appointments" : "Appointments"}
-        actions={(canManage || isPatient) && <Link href="/appointments/book" className="btn-primary"><CalendarPlus size={16} /> Book appointment</Link>}
+        subtitle={list.data ? `${list.data.meta.total} appointment${list.data.meta.total === 1 ? "" : "s"}` : undefined}
+        actions={
+          <div className="flex flex-wrap gap-2">
+            {canManage && (
+              <Link href="/planner" className="btn-ghost">
+                <ClipboardCheck size={16} /> Day planner
+              </Link>
+            )}
+            {(canManage || isPatient) && (
+              <Link href="/appointments/book" className="btn-primary">
+                <CalendarPlus size={16} /> Book appointment
+              </Link>
+            )}
+          </div>
+        }
       />
       <div className="card">
-        <div className="mb-4 flex flex-wrap gap-3">
-          <input type="date" className="input max-w-44" value={day} onChange={(e) => { setDay(e.target.value); setPage(1); }} />
-          {day && <button className="btn-ghost" onClick={() => setDay("")}>All dates</button>}
-          <select className="input max-w-48" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
-            {STATUSES.map((s) => <option key={s} value={s}>{s ? label(s) : "All statuses"}</option>)}
+        <div className="mb-4 flex flex-wrap items-center gap-2.5">
+          <input
+            type="date"
+            className="input w-full sm:w-44"
+            value={day}
+            onChange={(e) => {
+              setDay(e.target.value);
+              setPage(1);
+            }}
+          />
+          {day && (
+            <button className="btn-ghost btn-sm" onClick={() => setDay("")}>
+              All dates
+            </button>
+          )}
+          <select
+            className="input w-full sm:w-48"
+            value={status}
+            onChange={(e) => {
+              setStatus(e.target.value);
+              setPage(1);
+            }}
+          >
+            {STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {s ? label(s) : "All statuses"}
+              </option>
+            ))}
           </select>
         </div>
+
         <ErrorText error={act.error} />
-        {list.isLoading ? <Spinner /> : !list.data?.data.length ? <Empty>No appointments.</Empty> : (
-          <div className="table-wrap">
-            <table className="table">
-              <thead><tr><th>When</th><th>No.</th>{!isPatient && <th>Patient</th>}<th>Therapist</th><th>Type</th><th>Status</th><th className="text-right">Actions</th></tr></thead>
-              <tbody>
-                {list.data.data.map((a) => {
-                  const open = ["SCHEDULED", "CONFIRMED"].includes(a.status);
-                  return (
+
+        {list.isLoading ? (
+          <Spinner />
+        ) : !list.data?.data.length ? (
+          <Empty icon={CalendarClock}>No appointments found for these filters.</Empty>
+        ) : (
+          <>
+            {/* Tablet / Desktop Table */}
+            <div className="hidden table-wrap md:block">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>When</th>
+                    <th>No.</th>
+                    {!isPatient && <th>Patient</th>}
+                    <th>Therapist</th>
+                    <th>Type</th>
+                    <th>Status</th>
+                    <th className="text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {list.data.data.map((a) => (
                     <tr key={a.id}>
-                      <td><div className="font-semibold">{time(a.startAt)}</div><div className="text-xs text-navy-500">{date(a.startAt)}</div></td>
-                      <td className="font-mono text-xs">{a.appointmentNo}</td>
-                      {!isPatient && <td><Link className="hover:underline" href={`/patients/${a.patient.id}`}>{fullName(a.patient)}</Link></td>}
-                      <td><span className="mr-1 inline-block h-2 w-2 rounded-full" style={{ background: a.therapist.colorTag ?? "#c9a14a" }} />{a.therapist.user.name}</td>
-                      <td>{label(a.type)}{a.therapySession?.sessionNumber ? ` #${a.therapySession.sessionNumber}` : ""}</td>
-                      <td><StatusBadge status={a.status} /></td>
-                      <td>
-                        <div className="flex flex-wrap justify-end gap-1">
-                          {hasRole(user, "PHYSIOTHERAPIST") && a.type.includes("CONSULTATION") && !a.consultation && !["CANCELLED", "NO_SHOW", "RESCHEDULED", "COMPLETED"].includes(a.status) && (
-                            <Link href={`/consultations/new?appointmentId=${a.id}`} className="btn-gold px-2 py-1 text-xs">Consult</Link>
-                          )}
-                          {hasRole(user, "PHYSIOTHERAPIST") && a.therapySession && ["SCHEDULED", "IN_PROGRESS"].includes(a.therapySession.status) && (
-                            <Link href={`/therapy-sessions?open=${a.therapySession.id}`} className="btn-gold px-2 py-1 text-xs">Session</Link>
-                          )}
-                          {hasRole(user, "PHYSIOTHERAPIST") && a.consultation && a.status === "IN_PROGRESS" && <button className="btn-ghost px-2 py-1 text-xs" onClick={() => act.mutate({ id: a.id, action: "complete" })}>Complete</button>}
-                          {(canManage || isPatient) && open && <Link href={`/appointments/book?reschedule=${a.id}`} className="btn-ghost px-2 py-1 text-xs">Reschedule</Link>}
-                          {(canManage || isPatient) && open && <button className="btn-ghost px-2 py-1 text-xs text-rose-600" onClick={() => setCancelling(a)}>Cancel</button>}
-                          {canManage && open && <button className="btn-ghost px-2 py-1 text-xs" onClick={() => act.mutate({ id: a.id, action: "no-show" })}>No-show</button>}
-                          {(canManage || hasRole(user, "PHYSIOTHERAPIST")) && (
-                            <Link href={`/appointments/${a.id}`} className="btn-ghost px-2 py-1 text-xs" title="View / edit appointment"><Pencil size={14} /> Edit</Link>
-                          )}
-                          {(isAdmin || (canManage && !["COMPLETED", "IN_PROGRESS", "CHECKED_IN"].includes(a.status) && !a.consultation)) && (
-                            <button className="btn-ghost border-rose-200 px-2 py-1 text-xs text-rose-600 hover:bg-rose-50" title="Delete appointment" onClick={() => { remove.reset(); setDeleting(a); }}><Trash2 size={14} /> Delete</button>
-                          )}
-                        </div>
+                      <td className="whitespace-nowrap">
+                        <div className="font-mono text-xs font-bold text-navy-900">{time(a.startAt)}</div>
+                        <div className="text-[11px] text-muted">{date(a.startAt)}</div>
                       </td>
+                      <td className="font-mono text-xs text-muted">{a.appointmentNo}</td>
+                      {!isPatient && (
+                        <td>
+                          <Link className="font-semibold text-navy-900 hover:text-gold-700 hover:underline" href={`/patients/${a.patient.id}`}>
+                            {fullName(a.patient)}
+                          </Link>
+                        </td>
+                      )}
+                      <td className="whitespace-nowrap text-xs">
+                        <span className="mr-1.5 inline-block h-2 w-2 rounded-full" style={{ background: a.therapist.colorTag ?? "#c9a14a" }} />
+                        {a.therapist.user.name}
+                      </td>
+                      <td className="text-xs">
+                        {label(a.type)}{a.therapySession?.sessionNumber ? ` #${a.therapySession.sessionNumber}` : ""}
+                      </td>
+                      <td><StatusBadge status={a.status} /></td>
+                      <td>{renderActions(a)}</td>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile Card List */}
+            <div className="divide-y divide-[#edf0f5] md:hidden">
+              {list.data.data.map((a) => (
+                <div key={a.id} className="space-y-2.5 py-3.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs font-bold text-navy-900">{time(a.startAt)}</span>
+                        <span className="text-[11px] text-muted">{date(a.startAt)}</span>
+                      </div>
+                      {!isPatient && (
+                        <Link href={`/patients/${a.patient.id}`} className="mt-0.5 block truncate text-sm font-bold text-navy-900 hover:underline">
+                          {fullName(a.patient)}
+                        </Link>
+                      )}
+                      <div className="mt-0.5 text-xs text-muted">
+                        {a.therapist.user.name} · {label(a.type)}{a.therapySession?.sessionNumber ? ` #${a.therapySession.sessionNumber}` : ""}
+                      </div>
+                    </div>
+                    <StatusBadge status={a.status} />
+                  </div>
+                  <div className="flex justify-start">{renderActions(a)}</div>
+                </div>
+              ))}
+            </div>
+          </>
         )}
         {list.data && <Pager page={page} totalPages={list.data.meta.totalPages} onChange={setPage} />}
       </div>
+
       <CancelModal appt={cancelling} onClose={() => setCancelling(null)} />
       <ConfirmDelete
         open={!!deleting}
@@ -124,7 +262,7 @@ export default function AppointmentsPage() {
         busy={remove.isPending}
         error={remove.error}
       />
-    </>
+    </div>
   );
 }
 
@@ -133,14 +271,25 @@ function CancelModal({ appt, onClose }: { appt: Appointment | null; onClose: () 
   const [reason, setReason] = useState("");
   const m = useMutation({
     mutationFn: () => api.post(`/appointments/${appt!.id}/cancel`, { reason }),
-    onSuccess: () => { refresh(qc, "appointments"); setReason(""); onClose(); },
+    onSuccess: () => {
+      refresh(qc, "appointments");
+      setReason("");
+      onClose();
+    },
   });
   return (
     <Modal open={!!appt} onClose={onClose} title={`Cancel ${appt?.appointmentNo ?? ""}`}>
       <div className="space-y-3">
-        <Field label="Reason"><textarea className="input" rows={3} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+        <Field label="Reason">
+          <textarea className="input" rows={3} value={reason} onChange={(e) => setReason(e.target.value)} />
+        </Field>
         <ErrorText error={m.error} />
-        <div className="flex justify-end gap-2"><button className="btn-ghost" onClick={onClose}>Keep</button><button className="btn-primary bg-rose-600 hover:bg-rose-700" disabled={reason.length < 2 || m.isPending} onClick={() => m.mutate()}>Cancel appointment</button></div>
+        <div className="flex justify-end gap-2">
+          <button className="btn-ghost" onClick={onClose}>Keep</button>
+          <button className="btn-danger" disabled={reason.length < 2 || m.isPending} onClick={() => m.mutate()}>
+            Cancel appointment
+          </button>
+        </div>
       </div>
     </Modal>
   );

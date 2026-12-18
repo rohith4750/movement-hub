@@ -1,13 +1,11 @@
 "use client";
 
-import clsx from "clsx";
-
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { CalendarPlus, Trash2, UserPlus } from "lucide-react";
+import { CalendarPlus, Search, Trash2, UserPlus, Users } from "lucide-react";
 import { PatientForm } from "@/components/patient-form";
-import { ConfirmDelete, Empty, ErrorText, Modal, PageHeader, Pager, Spinner } from "@/components/ui";
+import { Avatar, ConfirmDelete, Empty, ErrorText, Modal, PageHeader, Pager, Spinner, StatusBadge } from "@/components/ui";
 import { api } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth-store";
 import { ageFrom, date, fullName, label } from "@/lib/format";
@@ -18,6 +16,7 @@ export default function PatientsPage() {
   const qc = useQueryClient();
   const user = useAuth((s) => s.user);
   const canDelete = hasRole(user, "ADMIN");
+  const canBook = hasRole(user, "ADMIN", "RECEPTIONIST");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   // Physios start on their own regular patients.
@@ -25,61 +24,214 @@ export default function PatientsPage() {
   const [mine, setMine] = useState(isPhysio);
   const [open, setOpen] = useState(false);
   const [deleting, setDeleting] = useState<Patient | null>(null);
-  const { data, isLoading, error } = useQuery({ queryKey: ["patients", search, page, mine], queryFn: () => api.page<Patient>("/patients", { search, page, mine: isPhysio && mine ? "true" : undefined }) });
+  const { data, isLoading, error } = useQuery({
+    queryKey: ["patients", search, page, mine],
+    queryFn: () => api.page<Patient>("/patients", { search, page, mine: isPhysio && mine ? "true" : undefined }),
+  });
   const remove = useMutation({
     mutationFn: (p: Patient) => api.del(`/patients/${p.id}`),
-    onSuccess: () => { refresh(qc, "patients"); setDeleting(null); },
+    onSuccess: () => {
+      refresh(qc, "patients");
+      setDeleting(null);
+    },
   });
 
   return (
-    <>
+    <div className="animate-fade-in">
       <PageHeader
         title="Patients"
-        subtitle={data ? `${data.meta.total} registered patients` : undefined}
-        actions={hasRole(user, "ADMIN", "RECEPTIONIST") && <button className="btn-primary" onClick={() => setOpen(true)}><UserPlus size={16} /> Add patient</button>}
+        subtitle={data ? `${data.meta.total} registered patient${data.meta.total === 1 ? "" : "s"}` : undefined}
+        actions={
+          canBook && (
+            <button className="btn-primary" onClick={() => setOpen(true)}>
+              <UserPlus size={16} /> Add patient
+            </button>
+          )
+        }
       />
       <div className="card">
-        <div className="mb-4 flex flex-wrap items-center gap-2">
-          <input className="input max-w-sm" placeholder="Search name, phone or code…" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+        <div className="mb-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="relative w-full sm:max-w-sm">
+            <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
+            <input
+              className="input pl-9"
+              placeholder="Search name, phone or code…"
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+            />
+          </div>
           {isPhysio && (
-            <div className="flex gap-1">
-              <button className={mine ? "btn-gold" : "btn-ghost"} onClick={() => { setMine(true); setPage(1); }}>My patients</button>
-              <button className={!mine ? "btn-gold" : "btn-ghost"} onClick={() => { setMine(false); setPage(1); }}>All patients</button>
+            <div className="flex gap-1.5">
+              <button
+                className={mine ? "chip chip-active" : "chip"}
+                onClick={() => {
+                  setMine(true);
+                  setPage(1);
+                }}
+              >
+                My patients
+              </button>
+              <button
+                className={!mine ? "chip chip-active" : "chip"}
+                onClick={() => {
+                  setMine(false);
+                  setPage(1);
+                }}
+              >
+                All patients
+              </button>
             </div>
           )}
         </div>
-        {isLoading ? <Spinner /> : error ? <ErrorText error={error} /> : !data?.data.length ? <Empty>No patients found.</Empty> : (
-          <div className="table-wrap">
-            <table className="table">
-              <thead><tr><th>Code</th><th>Name</th><th>Type</th><th>Gender</th><th>Age</th><th>Phone</th><th>Physio</th><th>Active plan</th><th>Package</th><th>Registered</th><th /></tr></thead>
-              <tbody>
-                {data.data.map((p) => (
-                  <tr key={p.id} className="hover:bg-navy-50/50">
-                    <td className="font-mono text-xs">{p.patientCode}</td>
-                    <td><Link href={`/patients/${p.id}`} className="font-semibold text-navy-700 hover:underline">{fullName(p)}</Link></td>
-                    <td><span className={clsx("badge", p.patientType === "WALK_IN" ? "badge-gold" : "badge-neutral")}>{p.patientType === "WALK_IN" ? "Walk-in" : "Regular"}</span></td>
-                    <td>{label(p.gender)}</td>
-                    <td>{ageFrom(p.dateOfBirth) ?? "—"}</td>
-                    <td>{p.phone}</td>
-                    <td>{p.primaryTherapist ? <><span className="mr-1 inline-block h-2 w-2 rounded-full" style={{ background: p.primaryTherapist.colorTag ?? "#c9a14a" }} />{p.primaryTherapist.user.name}</> : "—"}</td>
-                    <td>{p.treatmentPlans?.[0]?.title ?? "—"}</td>
-                    <td>{p.packages?.[0] ? `${p.packages[0].remainingSessions} left` : "—"}</td>
-                    <td>{date(p.createdAt)}</td>
-                    <td>
-                      <div className="flex justify-end gap-1">
-                        {hasRole(user, "ADMIN", "RECEPTIONIST") && (
-                          <Link href={`/appointments/book?patientId=${p.id}`} className="btn-ghost px-2 py-1 text-xs" title="Book appointment"><CalendarPlus size={14} /></Link>
-                        )}
-                        {canDelete && (
-                          <button className="btn-ghost px-2 py-1 text-xs text-rose-600" title="Delete patient" onClick={() => { remove.reset(); setDeleting(p); }}><Trash2 size={14} /></button>
-                        )}
-                      </div>
-                    </td>
+
+        {isLoading ? (
+          <Spinner />
+        ) : error ? (
+          <ErrorText error={error} />
+        ) : !data?.data.length ? (
+          <Empty icon={Users}>No patients found.</Empty>
+        ) : (
+          <>
+            {/* Tablet / Desktop table */}
+            <div className="hidden table-wrap md:block">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Code</th>
+                    <th>Patient</th>
+                    <th>Type</th>
+                    <th>Gender / Age</th>
+                    <th>Phone</th>
+                    <th>Regular physio</th>
+                    <th>Active plan</th>
+                    <th>Package</th>
+                    <th>Registered</th>
+                    <th />
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {data.data.map((p) => (
+                    <tr key={p.id}>
+                      <td className="font-mono text-xs text-muted">{p.patientCode}</td>
+                      <td>
+                        <Link href={`/patients/${p.id}`} className="flex items-center gap-2.5 font-semibold text-navy-900 hover:text-gold-700">
+                          <Avatar name={fullName(p)} size="sm" color="#173b69" />
+                          <span className="hover:underline">{fullName(p)}</span>
+                        </Link>
+                      </td>
+                      <td>
+                        <StatusBadge
+                          status={p.patientType === "WALK_IN" ? "WALK_IN" : "REGULAR"}
+                          text={p.patientType === "WALK_IN" ? "Walk-in" : "Regular"}
+                          dot={false}
+                        />
+                      </td>
+                      <td className="text-xs text-muted">
+                        {label(p.gender)}{ageFrom(p.dateOfBirth) !== null ? ` · ${ageFrom(p.dateOfBirth)} yrs` : ""}
+                      </td>
+                      <td className="font-mono text-xs">{p.phone}</td>
+                      <td className="text-xs">
+                        {p.primaryTherapist ? (
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="h-2 w-2 rounded-full" style={{ background: p.primaryTherapist.colorTag ?? "#c9a14a" }} />
+                            {p.primaryTherapist.user.name}
+                          </span>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td className="text-xs">{p.treatmentPlans?.[0]?.title ?? "—"}</td>
+                      <td className="text-xs">
+                        {p.packages?.[0] ? (
+                          <span className="badge badge-gold">{p.packages[0].remainingSessions} left</span>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap text-xs text-muted">{date(p.createdAt)}</td>
+                      <td>
+                        <div className="flex justify-end gap-1">
+                          {canBook && (
+                            <Link
+                              href={`/appointments/book?patientId=${p.id}`}
+                              className="btn-ghost btn-sm"
+                              title="Book appointment"
+                            >
+                              <CalendarPlus size={14} />
+                            </Link>
+                          )}
+                          {canDelete && (
+                            <button
+                              className="btn-ghost btn-sm text-rose-600 hover:bg-rose-50"
+                              title="Delete patient"
+                              onClick={() => {
+                                remove.reset();
+                                setDeleting(p);
+                              }}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile card list */}
+            <div className="divide-y divide-[#edf0f5] md:hidden">
+              {data.data.map((p) => (
+                <div key={p.id} className="space-y-2 py-3">
+                  <div className="flex items-start justify-between gap-2.5">
+                    <Link href={`/patients/${p.id}`} className="flex min-w-0 flex-1 items-center gap-3">
+                      <Avatar name={fullName(p)} size="md" color="#173b69" />
+                      <div className="min-w-0">
+                        <div className="truncate font-bold text-navy-900">{fullName(p)}</div>
+                        <div className="truncate text-xs text-muted">
+                          {p.patientCode} · {p.phone}
+                        </div>
+                      </div>
+                    </Link>
+                    <StatusBadge
+                      status={p.patientType === "WALK_IN" ? "WALK_IN" : "REGULAR"}
+                      text={p.patientType === "WALK_IN" ? "Walk-in" : "Regular"}
+                      dot={false}
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pl-13 text-xs text-muted">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span>{label(p.gender)}{ageFrom(p.dateOfBirth) !== null ? `, ${ageFrom(p.dateOfBirth)}` : ""}</span>
+                      {p.primaryTherapist && <span>· {p.primaryTherapist.user.name}</span>}
+                      {p.packages?.[0] && <span className="badge badge-gold">{p.packages[0].remainingSessions} left</span>}
+                    </div>
+                    <div className="flex gap-1">
+                      {canBook && (
+                        <Link href={`/appointments/book?patientId=${p.id}`} className="btn-ghost btn-sm">
+                          <CalendarPlus size={13} /> Book
+                        </Link>
+                      )}
+                      {canDelete && (
+                        <button
+                          className="btn-ghost btn-sm text-rose-600"
+                          onClick={() => {
+                            remove.reset();
+                            setDeleting(p);
+                          }}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
         )}
         {data && <Pager page={page} totalPages={data.meta.totalPages} onChange={setPage} />}
       </div>
@@ -103,6 +255,6 @@ export default function PatientsPage() {
         busy={remove.isPending}
         error={remove.error}
       />
-    </>
+    </div>
   );
 }

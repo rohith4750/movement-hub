@@ -31,7 +31,16 @@ export default function TherapistsPage() {
 
   return (
     <>
-      <PageHeader title="Physiotherapists" actions={isAdmin && <button className="btn-primary" onClick={() => setAdding(true)}><Plus size={16} /> Add physiotherapist</button>} />
+      <PageHeader
+        title="Physiotherapists"
+        subtitle="Manage team profiles, weekly schedules, PINs and leave."
+        actions={
+          <div className="flex flex-wrap gap-2">
+            {isAdmin && <a href="/leave" className="btn-ghost">Leave approvals</a>}
+            {isAdmin && <button className="btn-primary" onClick={() => setAdding(true)}><Plus size={16} /> Add physiotherapist</button>}
+          </div>
+        }
+      />
       {q.isLoading ? <Spinner /> : !q.data?.length ? <Empty>No physiotherapists yet.</Empty> : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {q.data.map((t) => (
@@ -45,7 +54,7 @@ export default function TherapistsPage() {
               <p className="mt-2 text-xs text-navy-500">{t.user.phone} · {t.user.email}</p>
               {isAdmin && <div className="mt-2"><PinBadge hasPin={t.user.hasPin} /></div>}
               {isAdmin && (
-                <div className="mt-4 flex gap-2">
+                <div className="mt-4 flex flex-wrap gap-2">
                   <button className="btn-ghost px-3 py-1 text-xs" onClick={() => setScheduleFor(t)}><CalendarCog size={14} /> Schedule</button>
                   <button className="btn-ghost px-3 py-1 text-xs" onClick={() => setLeaveFor(t)}>Leave</button>
                   <button className="btn-ghost px-3 py-1 text-xs" onClick={() => setPinFor({ id: t.user.id, name: t.user.name, hasPin: t.user.hasPin })}><KeyRound size={14} /> {t.user.hasPin ? "Reset PIN" : "Set PIN"}</button>
@@ -141,17 +150,21 @@ function ScheduleEditor({ therapist, onClose }: { therapist: Therapist; onClose:
     <Modal open onClose={onClose} title={`Weekly schedule · ${therapist.user.name}`} wide>
       {current.isLoading ? <Spinner /> : (
         <div className="space-y-2">
-          <div className="grid grid-cols-12 gap-2 text-xs font-semibold text-navy-500"><span className="col-span-2">Day</span><span className="col-span-2">Start</span><span className="col-span-2">End</span><span className="col-span-2">Break from</span><span className="col-span-2">Break to</span><span className="col-span-2">Slot (min)</span></div>
-          {rows.map((r, i) => (
-            <div key={r.dayOfWeek} className="grid grid-cols-12 items-center gap-2">
-              <label className="col-span-2 flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={r.on} onChange={(e) => upd(i, { on: e.target.checked })} />{r.dayOfWeek}</label>
-              <input className="input col-span-2" type="time" disabled={!r.on} value={r.startTime} onChange={(e) => upd(i, { startTime: e.target.value })} />
-              <input className="input col-span-2" type="time" disabled={!r.on} value={r.endTime} onChange={(e) => upd(i, { endTime: e.target.value })} />
-              <input className="input col-span-2" type="time" disabled={!r.on} value={r.breakStart} onChange={(e) => upd(i, { breakStart: e.target.value })} />
-              <input className="input col-span-2" type="time" disabled={!r.on} value={r.breakEnd} onChange={(e) => upd(i, { breakEnd: e.target.value })} />
-              <select className="input col-span-2" disabled={!r.on} value={r.slotMinutes} onChange={(e) => upd(i, { slotMinutes: Number(e.target.value) })}>{[15, 20, 30, 45, 60].map((m) => <option key={m}>{m}</option>)}</select>
+          <div className="overflow-x-auto pb-1">
+            <div className="min-w-[600px] space-y-2">
+              <div className="grid grid-cols-12 gap-2 text-xs font-semibold text-navy-500"><span className="col-span-2">Day</span><span className="col-span-2">Start</span><span className="col-span-2">End</span><span className="col-span-2">Break from</span><span className="col-span-2">Break to</span><span className="col-span-2">Slot (min)</span></div>
+              {rows.map((r, i) => (
+                <div key={r.dayOfWeek} className="grid grid-cols-12 items-center gap-2">
+                  <label className="col-span-2 flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={r.on} onChange={(e) => upd(i, { on: e.target.checked })} />{r.dayOfWeek}</label>
+                  <input className="input col-span-2" type="time" disabled={!r.on} value={r.startTime} onChange={(e) => upd(i, { startTime: e.target.value })} />
+                  <input className="input col-span-2" type="time" disabled={!r.on} value={r.endTime} onChange={(e) => upd(i, { endTime: e.target.value })} />
+                  <input className="input col-span-2" type="time" disabled={!r.on} value={r.breakStart} onChange={(e) => upd(i, { breakStart: e.target.value })} />
+                  <input className="input col-span-2" type="time" disabled={!r.on} value={r.breakEnd} onChange={(e) => upd(i, { breakEnd: e.target.value })} />
+                  <select className="input col-span-2" disabled={!r.on} value={r.slotMinutes} onChange={(e) => upd(i, { slotMinutes: Number(e.target.value) })}>{[15, 20, 30, 45, 60].map((m) => <option key={m}>{m}</option>)}</select>
+                </div>
+              ))}
             </div>
-          ))}
+          </div>
           <p className="text-xs text-navy-500">Saving rebuilds free slots for the next 30 days. Booked appointments are never touched.</p>
           <ErrorText error={save.error ?? generate.error} />
           <div className="flex justify-between gap-2">

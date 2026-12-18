@@ -43,25 +43,49 @@ export default function BillingPage() {
           </select>
         </div>
         {q.isLoading ? <Spinner /> : !q.data?.data.length ? <Empty>No invoices.</Empty> : (
-          <div className="table-wrap">
-            <table className="table">
-              <thead><tr><th>Invoice</th>{!isPatient && <th>Patient</th>}<th>Date</th><th className="text-right">Total</th><th className="text-right">Paid</th><th className="text-right">Due</th><th>Status</th><th /></tr></thead>
-              <tbody>
-                {q.data.data.map((i) => (
-                  <tr key={i.id}>
-                    <td className="font-mono text-xs">{i.invoiceNo}</td>
-                    {!isPatient && <td>{fullName(i.patient)}</td>}
-                    <td>{date(i.issuedAt ?? i.createdAt)}</td>
-                    <td className="text-right">{inr(i.totalAmount)}</td>
-                    <td className="text-right">{inr(i.paidAmount)}</td>
-                    <td className="text-right font-bold">{inr(i.dueAmount)}</td>
-                    <td><StatusBadge status={i.status} /></td>
-                    <td><button className="btn-ghost px-3 py-1 text-xs" onClick={() => setOpenId(i.id)}>Open</button></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <>
+            <div className="hidden table-wrap md:block">
+              <table className="table">
+                <thead><tr><th>Invoice</th>{!isPatient && <th>Patient</th>}<th>Date</th><th className="text-right">Total</th><th className="text-right">Paid</th><th className="text-right">Due</th><th>Status</th><th /></tr></thead>
+                <tbody>
+                  {q.data.data.map((i) => (
+                    <tr key={i.id}>
+                      <td className="font-mono text-xs text-muted">{i.invoiceNo}</td>
+                      {!isPatient && <td className="font-semibold text-navy-900">{fullName(i.patient)}</td>}
+                      <td className="whitespace-nowrap text-xs text-muted">{date(i.issuedAt ?? i.createdAt)}</td>
+                      <td className="text-right">{inr(i.totalAmount)}</td>
+                      <td className="text-right text-emerald-700">{inr(i.paidAmount)}</td>
+                      <td className="text-right font-bold text-navy-900">{inr(i.dueAmount)}</td>
+                      <td><StatusBadge status={i.status} /></td>
+                      <td className="text-right"><button className="btn-ghost btn-sm" onClick={() => setOpenId(i.id)}>Open</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="divide-y divide-[#edf0f5] md:hidden">
+              {q.data.data.map((i) => (
+                <div key={i.id} className="space-y-2 py-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-mono text-xs text-muted">{i.invoiceNo}</div>
+                      {!isPatient && <div className="truncate text-sm font-bold text-navy-900">{fullName(i.patient)}</div>}
+                      <div className="text-xs text-muted">{date(i.issuedAt ?? i.createdAt)}</div>
+                    </div>
+                    <StatusBadge status={i.status} />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <div className="flex flex-wrap gap-x-3 gap-y-0.5">
+                      <span>Total: <b>{inr(i.totalAmount)}</b></span>
+                      <span className="text-emerald-700">Paid: <b>{inr(i.paidAmount)}</b></span>
+                      <span className={Number(i.dueAmount) > 0 ? "text-rose-700" : "text-muted"}>Due: <b>{inr(i.dueAmount)}</b></span>
+                    </div>
+                    <button className="btn-ghost btn-sm" onClick={() => setOpenId(i.id)}>Open</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
         )}
         {q.data && <Pager page={page} totalPages={q.data.meta.totalPages} onChange={setPage} />}
       </div>

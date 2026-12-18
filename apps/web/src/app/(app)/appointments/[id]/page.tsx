@@ -100,6 +100,12 @@ export default function AppointmentPage({ params }: { params: Promise<{ id: stri
     onSuccess: () => qc.invalidateQueries({ queryKey: ["consultation"] }),
   });
 
+  /* ── status actions ── */
+  const act = useMutation({
+    mutationFn: (action: "check-in" | "no-show" | "complete") => api.patch(`/appointments/${id}/${action}`),
+    onSuccess: () => refresh(qc, "appointments"),
+  });
+
   /* ── delete ── */
   const [deleting, setDeleting] = useState(false);
   const remove = useMutation({
@@ -124,12 +130,31 @@ export default function AppointmentPage({ params }: { params: Promise<{ id: stri
         actions={
           <>
             <Link href="/appointments" className="btn-ghost"><ArrowLeft size={16} /> Back</Link>
+            {(canManage || canClinical) && (open || a.status === "NO_SHOW") && (
+              <button
+                className="btn-primary bg-emerald-700 hover:bg-emerald-800"
+                disabled={act.isPending}
+                onClick={() => act.mutate("check-in")}
+              >
+                <CheckCircle2 size={16} /> {a.status === "NO_SHOW" ? "Mark present" : "Check in"}
+              </button>
+            )}
+            {canManage && open && (
+              <button
+                className="btn-ghost"
+                disabled={act.isPending}
+                onClick={() => act.mutate("no-show")}
+              >
+                Mark absent
+              </button>
+            )}
             {canManage && open && <Link href={`/appointments/book?reschedule=${a.id}`} className="btn-ghost"><CalendarClock size={16} /> Reschedule</Link>}
             {canDelete && <button className="btn-ghost text-rose-600" onClick={() => { remove.reset(); setDeleting(true); }}><Trash2 size={16} /> Delete</button>}
           </>
         }
       />
 
+      <ErrorText error={act.error} />
       {justBooked && (
         <div className="mb-6 flex flex-wrap items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
           <CheckCircle2 size={18} />
