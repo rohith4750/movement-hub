@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Movement Hub Clinic TV</title>
+  <link rel="stylesheet" href="board.css" />
+</head>
+<body>
+  <!-- Ambient Floating Orbs -->
+  <div class="orb orb-1"></div>
+  <div class="orb orb-2"></div>
+  <div class="orb orb-3"></div>
+
+  <!-- Auto-Rotate Progress Hairline -->
+  <div id="rotateBar" class="rotate-bar"></div>
+
+  <div class="app">
+    <!-- TOP HEADER -->
+    <header class="header">
+      <div class="brand">
+        <div class="logo-box">
+          <img src="logo.png" alt="Movement Hub" />
+        </div>
+        <div class="brand-text">
+          <div class="brand-title-row">
+            <h1 class="brand-title">Movement Hub</h1>
+            <span class="live-pill">LIVE TV</span>
+            <span id="openPill" class="open-pill open">OPEN</span>
+          </div>
+          <p id="clinicName" class="brand-sub">Stability | Mobility | Strength · ★ 5.0 (50 Google Reviews)</p>
+        </div>
+      </div>
+
+      <!-- Scene Tabs -->
+      <nav class="scene-tabs" id="sceneTabs">
+        <button class="tab active" data-scene="0" type="button">Doctors &amp; Slots</button>
+        <button class="tab" data-scene="1" type="button">Queue &amp; Stretch</button>
+        <button class="tab" data-scene="2" type="button">Stretch Studio</button>
+        <button class="tab" data-scene="3" type="button">Ambient Lounge</button>
+      </nav>
+
+      <!-- Weather + Clock + Controls -->
+      <div class="header-right">
+        <div id="miniWeather" class="mini-weather" title="Local weather">
+          <span id="miniWeatherIcon" class="mw-icon">☀</span>
+          <span id="miniWeatherTemp" class="mw-temp">--°C</span>
+        </div>
+
+        <div class="clock-box">
+          <div id="clockTime" class="clock-time">--:--:--</div>
+          <div id="clockDate" class="clock-date">Loading…</div>
+        </div>
+
+        <div class="ctrl-group">
+          <button id="autoBtn" class="ctrl-btn active" type="button" title="Auto-rotate scenes (A)">⟳ Auto</button>
+          <button id="soundBtn" class="ctrl-btn sound-on" type="button" title="Cycle sound mode (M)">🔊 Voice</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- SUMMARY KPI BAR -->
+    <div class="kpi-bar">
+      <div class="kpi-left">
+        <div class="kpi-item">
+          <span class="kpi-label">On Duty:</span>
+          <span id="kpiOnDuty" class="kpi-val white">—</span>
+        </div>
+        <span class="kpi-sep"></span>
+        <div class="kpi-item">
+          <span class="pulse-dot green"></span>
+          <span class="kpi-label">Free Now:</span>
+          <span id="kpiFreeNow" class="kpi-val green">—</span>
+        </div>
+        <span class="kpi-sep"></span>
+        <div class="kpi-item">
+          <span class="dot blue"></span>
+          <span class="kpi-label">In Session:</span>
+          <span id="kpiInSession" class="kpi-val blue">—</span>
+        </div>
+        <span class="kpi-sep"></span>
+        <div class="kpi-item">
+          <span class="dot amber"></span>
+          <span class="kpi-label">Waiting:</span>
+          <span id="kpiWaiting" class="kpi-val amber">—</span>
+        </div>
+        <span class="kpi-sep"></span>
+        <div class="kpi-item">
+          <span class="kpi-label">Open Slots:</span>
+          <span id="kpiOpenSlots" class="kpi-val gold">—</span>
+        </div>
+      </div>
+      <div class="kpi-right">
+        <span id="clinicHoursTop" class="kpi-hours">Opens 9 AM · Call +91 90007 07795</span>
+        <span id="syncBadge" class="sync-badge syncing">SYNCING</span>
+      </div>
+    </div>
+
+    <!-- CALL-OUT OVERLAY -->
+    <div id="calloutOverlay" class="callout hidden">
+      <div class="callout-inner">
+        <div class="callout-icon">🔔</div>
+        <div class="callout-text">
+          <div class="callout-tag"><span class="pulse-dot green"></span> NOW CALLING · <span id="calloutRoom">CABIN</span></div>
+          <div class="callout-main">
+            <span id="calloutPatient">Patient</span>
+            <span class="callout-arrow">→</span>
+            <span id="calloutDoctor" class="gold-text">Physiotherapist</span>
+          </div>
+        </div>
+        <div class="callout-right">
+          <div class="callout-proceed">PLEASE PROCEED</div>
+          <div id="calloutRoomBig" class="callout-room-big">CABIN</div>
+        </div>
+      </div>
+      <div id="calloutProgress" class="callout-progress"></div>
+    </div>
+
+    <!-- MAIN SCENES -->
+    <main class="main">
+      <!-- SCENE 0: DOCTORS & ALL DAILY SLOTS -->
+      <section class="scene active" data-scene="0">
+        <div id="doctorsGrid" class="doctors-grid">
+          <div class="empty-card">Loading live physiotherapists &amp; slots…</div>
+        </div>
+      </section>
+
+      <!-- SCENE 1: QUEUE & STRETCH + REAL QR -->
+      <section class="scene" data-scene="1">
+        <div class="split-layout">
+          <div class="split-left">
+            <div class="panel">
+              <div class="panel-head">
+                <div class="panel-title"><span class="pulse-dot green"></span> NOW IN SESSION</div>
+                <span id="nowCount" class="chip green-chip">0 Active</span>
+              </div>
+              <div id="nowList" class="now-grid"></div>
+            </div>
+
+            <div class="panel panel-grow">
+              <div class="panel-head">
+                <div class="panel-title">⏱ NEXT UP QUEUE</div>
+                <span id="nextCount" class="chip gold-chip">0 Waiting</span>
+              </div>
+              <div id="nextList" class="next-list"></div>
+            </div>
+          </div>
+
+          <div class="split-right">
+            <!-- Mini Guided Stretch Card -->
+            <div class="panel stretch-mini">
+              <div class="panel-head">
+                <div class="panel-title gold-text">🧘 WAITING-ROOM STRETCH</div>
+                <span id="miniStretchTag" class="chip gold-chip">NECK &amp; POSTURE</span>
+              </div>
+              <div class="stretch-mini-body">
+                <div class="timer-ring-wrap sm">
+                  <svg viewBox="0 0 120 120" class="timer-svg">
+                    <circle cx="60" cy="60" r="52" class="ring-bg" />
+                    <circle id="miniRing" cx="60" cy="60" r="52" class="ring-fg" />
+                  </svg>
+                  <div class="timer-center">
+                    <span id="miniTimerSec" class="timer-num sm">30</span>
+                    <span class="timer-unit">SEC</span>
+                  </div>
+                </div>
+                <div class="stretch-mini-info">
+                  <h3 id="miniStretchTitle">Chin Tucks</h3>
+                  <p id="miniStretchDesc">Gently draw your chin straight back like making a double chin. Keep eyes level.</p>
+                  <div id="miniStretchReps" class="stretch-reps">Hold 5s · Repeat 5 times</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Real Scannable QR Card -->
+            <div class="panel qr-panel">
+              <div class="qr-card-white">
+                <canvas id="qrCanvasQueue" width="160" height="160"></canvas>
+              </div>
+              <div class="qr-meta">
+                <span class="qr-eyebrow">GOOGLE 5.0 ★ · 50 REVIEWS</span>
+                <h3 id="qrLabelQueue">Review &amp; Directions</h3>
+                <p>4th Floor, Door 3, 13-/1, Vinayaka Nagar, Puppalguda, Hyderabad 500089</p>
+                <div id="qrPhone" class="qr-phone">Call: +91 90007 07795</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SCENE 2: GUIDED STRETCH STUDIO + BOX BREATHING -->
+      <section class="scene" data-scene="2">
+        <div class="studio-layout">
+          <div class="panel studio-stretch">
+            <div class="panel-head">
+              <div class="panel-title gold-text">🧘 GUIDED POSTURE &amp; MOBILITY STUDIO</div>
+              <span id="studioStepBadge" class="chip gold-chip">1 OF 6</span>
+            </div>
+
+            <div class="studio-content">
+              <div class="studio-visual">
+                <div id="stretchIllustration" class="illustration-box"></div>
+                <div class="timer-ring-wrap lg">
+                  <svg viewBox="0 0 120 120" class="timer-svg">
+                    <circle cx="60" cy="60" r="52" class="ring-bg" />
+                    <circle id="studioRing" cx="60" cy="60" r="52" class="ring-fg" />
+                  </svg>
+                  <div class="timer-center">
+                    <span id="studioTimerSec" class="timer-num">30</span>
+                    <span class="timer-unit">SECONDS</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="studio-text">
+                <span id="studioCategory" class="studio-cat">NECK &amp; UPPER BACK</span>
+                <h2 id="studioTitle" class="studio-title">Gentle Chin Tucks</h2>
+                <ul id="studioSteps" class="studio-steps"></ul>
+                <div class="studio-tip-note" id="studioTip">Stop immediately if you feel sharp pain or dizziness.</div>
+              </div>
+            </div>
+
+            <div id="stretchDots" class="stretch-dots"></div>
+          </div>
+
+          <div class="panel studio-breath">
+            <div class="panel-head">
+              <div class="panel-title">🌬 RELAX &amp; BREATHE</div>
+              <span class="chip green-chip">4 · 4 · 4 · 4</span>
+            </div>
+            <p class="breath-sub">Calm breathing relaxes tight muscles before your physiotherapy session.</p>
+            <div class="breath-stage">
+              <div id="breathHalo" class="breath-halo"></div>
+              <div id="breathCircle" class="breath-circle">
+                <div id="breathPhase" class="breath-phase">INHALE</div>
+                <div id="breathCount" class="breath-count">4</div>
+              </div>
+            </div>
+            <div class="breath-legend">
+              <span class="bl-item" data-phase="0">Inhale 4s</span>
+              <span class="bl-item" data-phase="1">Hold 4s</span>
+              <span class="bl-item" data-phase="2">Exhale 4s</span>
+              <span class="bl-item" data-phase="3">Rest 4s</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SCENE 3: AMBIENT CLINIC LOUNGE -->
+      <section class="scene" data-scene="3">
+        <div class="ambient-layout">
+          <div class="ambient-hero">
+            <div class="ambient-badge">WELCOME TO MOVEMENT HUB</div>
+            <div id="ambientClock" class="ambient-clock">--:--</div>
+            <div id="ambientDate" class="ambient-date">Loading…</div>
+
+            <div class="quote-box">
+              <p id="ambientQuote" class="quote-text">“Movement is a medicine for creating change in a person’s physical, emotional, and mental states.”</p>
+              <span id="ambientAuthor" class="quote-author">— Carol Welch</span>
+            </div>
+
+            <div class="ambient-stats-row">
+              <div class="amb-stat">
+                <span class="amb-val green" id="ambFreeNow">—</span>
+                <span class="amb-lbl">Physios Free Now</span>
+              </div>
+              <div class="amb-stat">
+                <span class="amb-val gold" id="ambOpenSlots">—</span>
+                <span class="amb-lbl">Open Slots Today</span>
+              </div>
+              <div class="amb-stat">
+                <span class="amb-val blue" id="ambSeenToday">—</span>
+                <span class="amb-lbl">Patients Seen Today</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="ambient-side">
+            <!-- Live Weather Card -->
+            <div class="panel weather-card">
+              <div class="weather-top">
+                <div>
+                  <div class="weather-eyebrow">LOCAL WEATHER</div>
+                  <div id="weatherCity" class="weather-city">Hyderabad</div>
+                </div>
+                <div id="weatherEmoji" class="weather-emoji">⛅</div>
+              </div>
+              <div class="weather-main">
+                <span id="weatherTemp" class="weather-temp">--°C</span>
+                <div class="weather-meta">
+                  <div id="weatherDesc" class="weather-desc">Updating…</div>
+                  <div id="weatherExtra" class="weather-extra">Humidity --% · Wind -- km/h</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Clinic Hours Card -->
+            <div class="panel hours-card">
+              <div class="hours-head">
+                <span class="weather-eyebrow">CLINIC HOURS</span>
+                <span id="hoursStatusBadge" class="chip green-chip">OPEN NOW</span>
+              </div>
+              <div id="hoursText" class="hours-text">Opens 9:00 AM · Mon–Sat</div>
+              <div id="hoursSub" class="hours-sub">4th Floor, Door 3, 13-/1, Vinayaka Nagar, Puppalguda, Hyderabad 500089</div>
+              <div id="hoursPhone" class="hours-phone">Call: +91 90007 07795</div>
+            </div>
+
+            <!-- Ambient QR Card -->
+            <div class="panel ambient-qr">
+              <div class="qr-card-white sm-qr">
+                <canvas id="qrCanvasAmbient" width="144" height="144"></canvas>
+              </div>
+              <div class="qr-meta">
+                <span class="qr-eyebrow">5.0 ★ · 50 GOOGLE REVIEWS</span>
+                <h3 id="qrLabelAmbient">Review &amp; Directions</h3>
+                <p>Arthritis · Back pain · Balance therapy · Foot &amp; ankle pain</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- BOTTOM TICKER -->
+    <footer class="footer">
+      <span class="ticker-tag">MOVEMENT HUB</span>
+      <div class="ticker-track">
+        <div id="tickerInner" class="ticker-inner">
+          <span>Welcome to Movement Hub Physiotherapy &amp; Rehabilitation • Walk-ins welcome based on open slots • Please stay hydrated before and after your session • Ask reception about 6 &amp; 12 session recovery packages</span>
+        </div>
+      </div>
+      <span class="footer-hint">Menu / 2× Back: Settings</span>
+    </footer>
+  </div>
+
+  <script src="qrcode.js"></script>
+  <script src="board.js"></script>
+</body>
+</html>

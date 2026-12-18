@@ -2,12 +2,13 @@
 
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
-import { CalendarCheck2, ClipboardCheck, Eye, EyeOff, ShieldCheck, Smartphone, Tv } from "lucide-react";
+import { CalendarCheck2, ClipboardCheck, Eye, EyeOff, MapPin, Phone, ShieldCheck, Smartphone, Star, Tv } from "lucide-react";
 import { Logo } from "@/components/shell";
 import { ErrorText, Field } from "@/components/ui";
 import { useFeedback } from "@/components/providers";
 import { api } from "@/lib/api";
 import { useAuth, type SessionUser } from "@/lib/auth-store";
+import { CLINIC_INFO } from "@/lib/clinic-info";
 
 type Session = { accessToken: string; refreshToken: string; user: SessionUser };
 
@@ -58,7 +59,7 @@ export default function LoginPage() {
           <div>
             <div className="text-lg font-bold tracking-wider">MOVEMENT HUB</div>
             <div className="text-[11px] font-medium uppercase tracking-[0.22em] text-gold-300">
-              Physiotherapy &amp; Rehabilitation
+              {CLINIC_INFO.tagline}
             </div>
           </div>
         </div>
@@ -87,8 +88,27 @@ export default function LoginPage() {
           </div>
         </div>
 
-        <div className="relative shrink-0 text-[11px] text-white/60">
-          © {new Date().getFullYear()} Movement Hub Physiotherapy &amp; Rehab
+        <div className="relative shrink-0 space-y-1.5 border-t border-white/10 pt-3 text-[11px] text-white/70">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <a
+              href={CLINIC_INFO.googleUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 font-semibold text-gold-300 hover:underline"
+            >
+              <Star size={12} fill="currentColor" /> {CLINIC_INFO.googleRating.toFixed(1)} · {CLINIC_INFO.googleReviewCount} Google Reviews
+            </a>
+            <a href={`tel:${CLINIC_INFO.phoneRaw}`} className="inline-flex items-center gap-1 hover:text-white">
+              <Phone size={12} /> {CLINIC_INFO.phone}
+            </a>
+          </div>
+          <div className="flex items-center gap-1.5 text-white/60">
+            <MapPin size={12} className="shrink-0" />
+            <span className="truncate">{CLINIC_INFO.shortAddress} · {CLINIC_INFO.opensLabel}</span>
+          </div>
+          <div className="text-white/45">
+            © {new Date().getFullYear()} {CLINIC_INFO.name}
+          </div>
         </div>
       </div>
 

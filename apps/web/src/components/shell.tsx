@@ -33,6 +33,7 @@ import {
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 import { useAuth } from "@/lib/auth-store";
+import { CLINIC_INFO } from "@/lib/clinic-info";
 import { dateTime, label } from "@/lib/format";
 import { can, homeForRole, type Permission } from "@/lib/permissions";
 import { Avatar } from "./ui";
@@ -447,8 +448,19 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         {/* Desktop footer */}
         <footer className="hidden shrink-0 items-center justify-between gap-2 border-t border-[#e3e8f0] bg-white px-4 py-1.5 text-[11px] text-muted lg:flex">
-          <span>© {new Date().getFullYear()} Movement Hub – Physiotherapy &amp; Rehab</span>
-          <span className="font-semibold text-gold-700">Move better. Live better.</span>
+          <span className="truncate">
+            © {new Date().getFullYear()} {CLINIC_INFO.name} · {CLINIC_INFO.shortAddress} ·{" "}
+            <a href={`tel:${CLINIC_INFO.phoneRaw}`} className="font-medium hover:text-navy-900">
+              {CLINIC_INFO.phone}
+            </a>
+          </span>
+          <span className="shrink-0 font-semibold text-gold-700">
+            <a href={CLINIC_INFO.googleUrl} target="_blank" rel="noreferrer" className="hover:underline">
+              ★ {CLINIC_INFO.googleRating.toFixed(1)} ({CLINIC_INFO.googleReviewCount} Reviews)
+            </a>
+            {" · "}
+            {CLINIC_INFO.tagline}
+          </span>
         </footer>
 
         {/* Mobile/tablet bottom navigation bar */}

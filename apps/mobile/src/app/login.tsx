@@ -10,6 +10,7 @@ import { ApiError, api, messageOf } from "@/lib/api";
 import { API_URL } from "@/lib/config";
 import { useAuth, type Session } from "@/lib/auth";
 import { colors, space } from "@/theme";
+import { CLINIC_INFO } from "@/lib/clinic-info";
 
 const PIN_LENGTH = 6;
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "del"] as const;
@@ -116,6 +117,12 @@ Server: ${API_URL.replace(/\/api\/v1$/, "")} (is the API running?)` : messageOf(
         </View>
 
         <Text style={styles.help}>Forgot PIN? Ask your admin to reset it.</Text>
+        <Text style={styles.clinicMeta}>
+          ★ {CLINIC_INFO.googleRating.toFixed(1)} ({CLINIC_INFO.googleReviewCount}) · {CLINIC_INFO.tagline}
+        </Text>
+        <Text style={styles.clinicSub}>
+          {CLINIC_INFO.phone} · Puppalguda, Hyderabad 500089
+        </Text>
       </View>
     </View>
   );
@@ -154,4 +161,6 @@ const styles = StyleSheet.create({
   keyDel: { backgroundColor: "transparent", borderWidth: 0, shadowOpacity: 0, elevation: 0 },
   keyText: { color: colors.navy900, fontSize: 26 },
   help: { color: colors.navy600, fontSize: 13, textAlign: "center", marginTop: space.sm },
+  clinicMeta: { color: colors.gold700, fontSize: 11.5, fontWeight: "700", textAlign: "center", marginTop: 2 },
+  clinicSub: { color: colors.muted, fontSize: 11, textAlign: "center" },
 });

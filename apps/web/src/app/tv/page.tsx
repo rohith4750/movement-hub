@@ -27,6 +27,7 @@ import {
   enableAudioOnFirstInteraction,
   playClinicChime,
 } from "@/lib/tv-chime";
+import { CLINIC_INFO } from "@/lib/clinic-info";
 import { qk } from "@/lib/query-keys";
 
 interface SessionItem {
@@ -393,12 +394,13 @@ export default function TvWaitingBoardPage() {
   const tickerText = useMemo(() => {
     const clinic = data?.clinic;
     const items = [
-      `Walk-in Consultations Welcome`,
-      clinic ? `Hours: Mon–Sat ${clinic.openingTime} – ${clinic.closingTime}` : "Mon–Sat 08:00 – 20:00",
-      clinic?.phone ? `Helpline: ${clinic.phone}` : "Ask Reception for Bookings",
-      `Privacy First: Only first name & initial displayed`,
+      `${CLINIC_INFO.name} — ${CLINIC_INFO.tagline}`,
+      `Google Rated ${CLINIC_INFO.googleRating.toFixed(1)} ★ (${CLINIC_INFO.googleReviewCount} Reviews)`,
+      `Services: ${CLINIC_INFO.services.join(", ")}`,
+      `Location: ${CLINIC_INFO.shortAddress}`,
+      `For Appointments Call: ${CLINIC_INFO.phone}`,
+      clinic ? `Hours: ${clinic.openingTime} – ${clinic.closingTime} (${CLINIC_INFO.opensLabel})` : CLINIC_INFO.opensLabel,
       `Posture Tip: Take a 1-minute stretch break every 45 minutes`,
-      `Ask front desk about 6 & 12 session rehab packages`,
     ];
     return items.join("   •   ");
   }, [data?.clinic]);
@@ -449,7 +451,7 @@ export default function TvWaitingBoardPage() {
               )}
             </div>
             <p className="truncate text-xs font-medium text-slate-300/75">
-              {data?.clinic.name ?? "Physiotherapy & Rehabilitation Clinic"}
+              {CLINIC_INFO.tagline} · ★ {CLINIC_INFO.googleRating.toFixed(1)} ({CLINIC_INFO.googleReviewCount})
             </p>
           </div>
         </div>
@@ -686,7 +688,7 @@ export default function TvWaitingBoardPage() {
         <div className="flex items-center gap-3 text-[11px] font-medium text-slate-300/80">
           <span className="hidden items-center gap-1.5 sm:inline-flex">
             <Phone size={12} className="text-[#e5c67f]" />
-            {data?.clinic.phone ?? "Ask Front Desk"}
+            {data?.clinic.phone ?? CLINIC_INFO.phone}
           </span>
           <span
             className={clsx(

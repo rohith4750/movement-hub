@@ -1,10 +1,11 @@
 import type Ionicons from "@expo/vector-icons/Ionicons";
 import { router, type Href } from "expo-router";
 import type { ComponentProps } from "react";
-import { View } from "react-native";
+import { Linking, View } from "react-native";
 import { ListRow, SectionTitle } from "@/components/form";
 import { BrandHeader, Muted, Screen } from "@/components/ui";
 import { hasRole, useAuth, type Role } from "@/lib/auth";
+import { CLINIC_INFO } from "@/lib/clinic-info";
 import { label } from "@/lib/format";
 import { space } from "@/theme";
 
@@ -70,7 +71,30 @@ export default function More() {
         {user && user.role !== "SUPER_ADMIN" ? <ListRow icon="calendar-number-outline" title="My attendance" subtitle="Check-ins, late days and hours this month" onPress={() => router.push("/attendance-history")} /> : null}
         <ListRow icon="person-circle-outline" title="My account" subtitle="Profile, change PIN, sign out" onPress={() => router.push("/me")} />
       </View>
-      <Muted style={{ textAlign: "center", fontSize: 12 }}>Movement Hub – Physiotherapy &amp; Rehab · Staff app</Muted>
+      <View style={{ gap: space.sm }}>
+        <SectionTitle>Clinic Info</SectionTitle>
+        <ListRow
+          icon="call-outline"
+          title={CLINIC_INFO.phone}
+          subtitle={`${CLINIC_INFO.opensLabel} · Call for appointments`}
+          onPress={() => Linking.openURL(`tel:${CLINIC_INFO.phoneRaw}`).catch(() => {})}
+        />
+        <ListRow
+          icon="location-outline"
+          title="Puppalguda, Hyderabad 500089"
+          subtitle={CLINIC_INFO.address}
+          onPress={() => Linking.openURL(CLINIC_INFO.googleUrl).catch(() => {})}
+        />
+        <ListRow
+          icon="star-outline"
+          title={`${CLINIC_INFO.googleRating.toFixed(1)} ★ · ${CLINIC_INFO.googleReviewCount} Google Reviews`}
+          subtitle={CLINIC_INFO.services.join(" · ")}
+          onPress={() => Linking.openURL(CLINIC_INFO.googleUrl).catch(() => {})}
+        />
+      </View>
+      <Muted style={{ textAlign: "center", fontSize: 12 }}>
+        {CLINIC_INFO.name} · {CLINIC_INFO.tagline}
+      </Muted>
     </Screen>
   );
 }

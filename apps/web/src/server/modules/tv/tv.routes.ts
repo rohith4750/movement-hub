@@ -3,6 +3,7 @@ import { prisma } from "@movement-hub/database";
 import { dayRange, localTimeString, todayLocal } from "../../lib/time";
 import { notFound, unauthorized } from "../../lib/http-error";
 import { generateSlots } from "../scheduling/scheduling.service";
+import { CLINIC_INFO } from "../../../lib/clinic-info";
 
 export const tvRouter = Router();
 
@@ -40,7 +41,7 @@ tvRouter.get("/board", async (req, res, next) => {
     const range = dayRange(today);
     const now = new Date();
     const nowHHMM = localTimeString(now);
-    const openingTime = branch.settings?.openingTime ?? "08:00";
+    const openingTime = branch.settings?.openingTime ?? CLINIC_INFO.opensAt;
     const closingTime = branch.settings?.closingTime ?? "20:00";
     const nowMin = toMinutes(nowHHMM);
     const isClinicOpen = nowMin >= toMinutes(openingTime) && nowMin < toMinutes(closingTime);
@@ -224,22 +225,34 @@ tvRouter.get("/board", async (req, res, next) => {
     }));
 
     const settings = branch.settings;
+    const clinicPhone = CLINIC_INFO.phone;
+    const qrUrl = settings?.tvQrUrl && !settings.tvQrUrl.includes("g.page/r/movement-hub")
+      ? settings.tvQrUrl
+      : CLINIC_INFO.googleUrl;
+    const qrLabel = settings?.tvQrLabel ?? "Scan for Google Review & Directions";
     const defaultSlides = [
       {
         id: "qr",
-        tag: "PATIENT FEEDBACK",
+        tag: `GOOGLE ${CLINIC_INFO.googleRating.toFixed(1)} ★ · ${CLINIC_INFO.googleReviewCount} REVIEWS`,
         title: "Share Your Experience",
-        body: "Loved your session today? Scan this QR code with your phone camera to leave a quick Google review or connect on WhatsApp.",
-        subtitle: "Takes less than 30 seconds",
-        qrUrl: settings?.tvQrUrl ?? "https://g.page/r/movement-hub/review",
-        qrLabel: settings?.tvQrLabel ?? "Scan for Google Review",
+        body: "Loved your session today? Scan this QR code with your phone camera to leave a quick Google review or view directions.",
+        subtitle: `${CLINIC_INFO.shortAddress}`,
+        qrUrl,
+        qrLabel,
       },
       {
         id: "timings",
-        tag: "CLINIC HOURS",
-        title: branch.name,
-        body: `Monday – Saturday: ${openingTime} – ${closingTime}\nSunday: By prior appointment\nWalk-in consultations welcome based on slot availability.`,
-        subtitle: `Helpline: ${branch.phone ?? "+91 98765 43210"}`,
+        tag: "CLINIC HOURS & LOCATION",
+        title: CLINIC_INFO.name,
+        body: `${CLINIC_INFO.tagline}\n${CLINIC_INFO.address}\n\nOpens daily at ${openingTime} (${CLINIC_INFO.opensLabel}) · Call ${clinicPhone}`,
+        subtitle: `Appointment Call: ${clinicPhone}`,
+      },
+      {
+        id: "services",
+        tag: "SPECIALISED SERVICES",
+        title: "Physiotherapy & Rehab Care",
+        body: CLINIC_INFO.services.map((s) => `• ${s}`).join("\n"),
+        subtitle: "Personalised 1-on-1 clinical rehabilitation",
       },
       {
         id: "tip-neck",
@@ -247,13 +260,6 @@ tvRouter.get("/board", async (req, res, next) => {
         title: "Screen Posture Reset",
         body: "Keep screens at eye level. Every 45 minutes, stand up, roll your shoulders back 5 times, and perform gentle chin tucks for 10 seconds.",
         subtitle: "Movement Hub Clinical Team",
-      },
-      {
-        id: "packages",
-        tag: "RECOVERY PLANS",
-        title: "6 & 12 Session Rehab Packages",
-        body: "Consistent therapy speeds up recovery. Ask reception about discounted rehab plans including manual therapy, modalities, and guided exercise.",
-        subtitle: "Inquire at the front desk",
       },
     ];
 
@@ -265,9 +271,15 @@ tvRouter.get("/board", async (req, res, next) => {
       data: {
         clinic: {
           id: branch.id,
-          name: branch.name,
+          name: CLINIC_INFO.name,
+          tagline: CLINIC_INFO.tagline,
           code: branch.code,
-          phone: branch.phone,
+          phone: clinicPhone,
+          address: CLINIC_INFO.address,
+          shortAddress: CLINIC_INFO.shortAddress,
+          rating: CLINIC_INFO.googleRating,
+          reviewCount: CLINIC_INFO.googleReviewCount,
+          services: CLINIC_INFO.services,
           openingTime,
           closingTime,
           isClinicOpen,
@@ -278,8 +290,8 @@ tvRouter.get("/board", async (req, res, next) => {
         nextUp,
         slides,
         qr: {
-          url: settings?.tvQrUrl ?? "https://g.page/r/movement-hub/review",
-          label: settings?.tvQrLabel ?? "Scan for Google Review",
+          url: qrUrl,
+          label: qrLabel,
         },
         serverTime: new Date().toISOString(),
       },
