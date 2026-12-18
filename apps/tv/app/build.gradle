@@ -1,0 +1,41 @@
+plugins {
+    id("com.android.application")
+}
+
+android {
+    namespace = "com.movementhub.tv"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "com.movementhub.tv"
+        minSdk = 24
+        targetSdk = 36
+        versionCode = 3
+        versionName = "1.2.0"
+    }
+
+    signingConfigs {
+        debug {
+            // Standard debug keystore for local / clinic sideloading APK
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled = false
+            signingConfig = signingConfigs.debug
+        }
+        debug {
+            minifyEnabled = false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    // Pure Android SDK — zero external dependencies, tiny ~1.2 MB APK
+}

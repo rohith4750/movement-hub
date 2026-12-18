@@ -41,10 +41,18 @@ export const muiTheme = createTheme({
     borderRadius: 6,
   },
   typography: {
-    fontFamily: '"Montserrat", ui-sans-serif, system-ui, -apple-system, sans-serif',
+    fontFamily: 'var(--font-inter), "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif',
+    fontSize: 13,
+    h1: { fontWeight: 700, letterSpacing: "-0.025em" },
+    h2: { fontWeight: 700, letterSpacing: "-0.02em" },
+    h3: { fontWeight: 600, letterSpacing: "-0.015em" },
+    h4: { fontWeight: 600, letterSpacing: "-0.015em" },
+    body1: { fontSize: "0.84375rem", lineHeight: 1.45, letterSpacing: "-0.011em" },
+    body2: { fontSize: "0.78125rem", lineHeight: 1.4, letterSpacing: "-0.008em" },
     button: {
       textTransform: "none",
       fontWeight: 600,
+      letterSpacing: "-0.008em",
     },
   },
   components: {

@@ -13,13 +13,19 @@ function formatPrivacyName(firstName: string, lastName?: string | null): string 
   return `${f} ${l[0].toUpperCase()}.`;
 }
 
+function toMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(":").map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+
 /**
  * 1. Public Waiting-Room Board API
  * Strictly privacy-safe. Returns:
- * - How many physiotherapists are on duty & who is currently free
- * - Free bookable/walk-in slots for each physiotherapist today
- * - Now in Session & Next Up queue (for clinics displaying patient flow)
- * - Rotating clinic announcement slides & QR code
+ * - Physiotherapists sorted by live readiness (FREE NOW -> IN SESSION -> ON LEAVE)
+ * - ALL daily slots (AVAILABLE, BOOKED, BLOCKED) with nextFreeSlot & utilization
+ * - Now in Session (with calledAt timestamp so re-calling triggers chime + flash)
+ * - Next Up queue (CHECKED_IN first)
+ * - Clinic open status, rotating announcement slides & scannable QR url
  */
 tvRouter.get("/board", async (req, res, next) => {
   try {
@@ -33,6 +39,11 @@ tvRouter.get("/board", async (req, res, next) => {
     const today = todayLocal();
     const range = dayRange(today);
     const now = new Date();
+    const nowHHMM = localTimeString(now);
+    const openingTime = branch.settings?.openingTime ?? "08:00";
+    const closingTime = branch.settings?.closingTime ?? "20:00";
+    const nowMin = toMinutes(nowHHMM);
+    const isClinicOpen = nowMin >= toMinutes(openingTime) && nowMin < toMinutes(closingTime);
 
     // 1. Fetch active therapists with specializations, leave, and ALL slots for today
     const therapists = await prisma.therapist.findMany({
@@ -74,20 +85,29 @@ tvRouter.get("/board", async (req, res, next) => {
       }
     }
 
-    // 2. Fetch today's live & upcoming appointments
-    const appointments = await prisma.appointment.findMany({
-      where: {
-        branchId: branch.id,
-        startAt: { gte: range.gte, lt: range.lt },
-        status: { in: ["IN_PROGRESS", "CHECKED_IN", "CONFIRMED", "SCHEDULED"] },
-      },
-      orderBy: { startAt: "asc" },
-      include: {
-        patient: { select: { firstName: true, lastName: true, patientCode: true } },
-        therapist: { select: { id: true, colorTag: true, user: { select: { name: true } } } },
-        therapySession: { select: { sessionNumber: true } },
-      },
-    });
+    // 2. Fetch today's live, upcoming, and completed count
+    const [appointments, completedToday] = await Promise.all([
+      prisma.appointment.findMany({
+        where: {
+          branchId: branch.id,
+          startAt: { gte: range.gte, lt: range.lt },
+          status: { in: ["IN_PROGRESS", "CHECKED_IN", "CONFIRMED", "SCHEDULED"] },
+        },
+        orderBy: { startAt: "asc" },
+        include: {
+          patient: { select: { firstName: true, lastName: true, patientCode: true } },
+          therapist: { select: { id: true, colorTag: true, user: { select: { name: true } } } },
+          therapySession: { select: { sessionNumber: true } },
+        },
+      }),
+      prisma.appointment.count({
+        where: {
+          branchId: branch.id,
+          startAt: { gte: range.gte, lt: range.lt },
+          status: "COMPLETED",
+        },
+      }),
+    ]);
 
     // ── NOW IN SESSION (IN_PROGRESS) ──
     const inProgress = appointments.filter((a) => a.status === "IN_PROGRESS");
@@ -97,11 +117,13 @@ tvRouter.get("/board", async (req, res, next) => {
       patientName: formatPrivacyName(a.patient.firstName, a.patient.lastName),
       therapistId: a.therapist.id,
       therapistName: a.therapist.user.name,
-      colorTag: a.therapist.colorTag ?? "#1e3a8a",
+      colorTag: a.therapist.colorTag ?? "#173b69",
       time: localTimeString(a.startAt),
+      endsAt: localTimeString(a.endAt),
       type: a.type,
       roomOrBay: a.roomOrBay ?? (a.type === "INITIAL_CONSULTATION" ? "Cabin" : "Bay"),
       sessionNumber: a.therapySession?.sessionNumber ?? null,
+      calledAt: a.updatedAt.toISOString(),
     }));
 
     // ── THERAPIST AVAILABILITY & ALL SLOTS (AVAILABLE, BOOKED, BLOCKED) ──
@@ -110,7 +132,6 @@ tvRouter.get("/board", async (req, res, next) => {
       const currentAppt = inProgress.find((a) => a.therapist.id === t.id);
       const isFreeNow = !isOnLeave && !currentAppt;
 
-      // Map all slots for today with explicit status & whether they've already passed
       const allSlots = t.slots.map((s) => ({
         id: s.id,
         time: localTimeString(s.startAt),
@@ -118,13 +139,15 @@ tvRouter.get("/board", async (req, res, next) => {
         isPast: s.endAt < now,
       }));
 
-      const availableCount = allSlots.filter((s) => s.status === "AVAILABLE" && !s.isPast).length;
+      const upcomingFreeSlots = allSlots.filter((s) => s.status === "AVAILABLE" && !s.isPast);
+      const availableCount = upcomingFreeSlots.length;
       const bookedCount = allSlots.filter((s) => s.status === "BOOKED").length;
       const blockedCount = allSlots.filter((s) => s.status === "BLOCKED").length;
+      const bookableTotal = allSlots.length - blockedCount;
+      const utilizationPercent = bookableTotal > 0 ? Math.round((bookedCount / bookableTotal) * 100) : 0;
 
-      // Next scheduled appointment
       const nextAppt = appointments.find(
-        (a) => a.therapist.id === t.id && a.status !== "IN_PROGRESS" && a.startAt > now
+        (a) => a.therapist.id === t.id && a.status !== "IN_PROGRESS" && a.startAt > now,
       );
 
       const specs = t.specializations.map((s) => s.specialization.name);
@@ -135,7 +158,7 @@ tvRouter.get("/board", async (req, res, next) => {
         qualification: t.qualification,
         experienceYears: t.experienceYears,
         specializations: specs,
-        colorTag: t.colorTag ?? "#059669",
+        colorTag: t.colorTag ?? "#173b69",
         isOnLeave,
         isFreeNow,
         statusText: isOnLeave ? "ON LEAVE" : isFreeNow ? "FREE NOW" : "IN SESSION",
@@ -146,39 +169,54 @@ tvRouter.get("/board", async (req, res, next) => {
             }
           : null,
         nextAppointmentTime: nextAppt ? localTimeString(nextAppt.startAt) : null,
+        nextFreeSlot: upcomingFreeSlots[0]?.time ?? null,
+        utilizationPercent,
         totalSlotsCount: allSlots.length,
         freeSlotsCount: availableCount,
         bookedSlotsCount: bookedCount,
         blockedSlotsCount: blockedCount,
         allSlots,
-        freeSlots: allSlots.filter((s) => s.status === "AVAILABLE" && !s.isPast).map((s) => s.time),
+        freeSlots: upcomingFreeSlots.map((s) => s.time),
       };
     });
 
+    // Sort: FREE NOW first -> IN SESSION -> ON LEAVE last, then most free slots
+    physioStatusList.sort((a, b) => {
+      const rank = (p: (typeof physioStatusList)[number]) => (p.isFreeNow ? 0 : p.isOnLeave ? 2 : 1);
+      const diff = rank(a) - rank(b);
+      if (diff !== 0) return diff;
+      return b.freeSlotsCount - a.freeSlotsCount;
+    });
+
+    const waiting = appointments.filter((a) => a.status !== "IN_PROGRESS");
+    const checkedInCount = waiting.filter((a) => a.status === "CHECKED_IN").length;
+
     const summary = {
       totalPhysios: physioStatusList.length,
+      onDutyCount: physioStatusList.filter((p) => !p.isOnLeave).length,
       freeNowCount: physioStatusList.filter((p) => p.isFreeNow).length,
       inSessionCount: physioStatusList.filter((p) => !p.isFreeNow && !p.isOnLeave).length,
       onLeaveCount: physioStatusList.filter((p) => p.isOnLeave).length,
+      checkedInCount,
+      completedToday,
       totalFreeSlots: physioStatusList.reduce((acc, p) => acc + p.freeSlotsCount, 0),
       totalBookedSlots: physioStatusList.reduce((acc, p) => acc + p.bookedSlotsCount, 0),
       totalBlockedSlots: physioStatusList.reduce((acc, p) => acc + p.blockedSlotsCount, 0),
     };
 
     // ── NEXT UP (CHECKED_IN first, then SCHEDULED/CONFIRMED) ──
-    const waiting = appointments.filter((a) => a.status !== "IN_PROGRESS");
     waiting.sort((x, y) => {
       if (x.status === "CHECKED_IN" && y.status !== "CHECKED_IN") return -1;
       if (y.status === "CHECKED_IN" && x.status !== "CHECKED_IN") return 1;
       return x.startAt.getTime() - y.startAt.getTime();
     });
 
-    const nextUp = waiting.slice(0, 10).map((a, idx) => ({
+    const nextUp = waiting.slice(0, 12).map((a, idx) => ({
       id: a.id,
       appointmentNo: a.appointmentNo,
       patientName: formatPrivacyName(a.patient.firstName, a.patient.lastName),
       therapistName: a.therapist.user.name,
-      colorTag: a.therapist.colorTag ?? "#1e3a8a",
+      colorTag: a.therapist.colorTag ?? "#173b69",
       time: localTimeString(a.startAt),
       status: a.status,
       type: a.type,
@@ -188,37 +226,39 @@ tvRouter.get("/board", async (req, res, next) => {
     const settings = branch.settings;
     const defaultSlides = [
       {
+        id: "qr",
+        tag: "PATIENT FEEDBACK",
+        title: "Share Your Experience",
+        body: "Loved your session today? Scan this QR code with your phone camera to leave a quick Google review or connect on WhatsApp.",
+        subtitle: "Takes less than 30 seconds",
+        qrUrl: settings?.tvQrUrl ?? "https://g.page/r/movement-hub/review",
+        qrLabel: settings?.tvQrLabel ?? "Scan for Google Review",
+      },
+      {
         id: "timings",
-        tag: "CLINIC SCHEDULE",
-        title: `${branch.name}`,
-        body: `Monday – Saturday: ${settings?.openingTime ?? "08:00"} – ${settings?.closingTime ?? "20:00"}\nSunday: By prior booking`,
+        tag: "CLINIC HOURS",
+        title: branch.name,
+        body: `Monday – Saturday: ${openingTime} – ${closingTime}\nSunday: By prior appointment\nWalk-in consultations welcome based on slot availability.`,
         subtitle: `Helpline: ${branch.phone ?? "+91 98765 43210"}`,
       },
       {
         id: "tip-neck",
-        tag: "EXERCISE & ERGONOMICS",
-        title: "Posture Tip: Screen Level",
-        body: "Position displays directly at eye level. Every 45 minutes, perform 5 gentle chin tucks and scapular retractions to reduce neck strain.",
-        subtitle: "Movement Hub Clinical Advice",
+        tag: "DAILY MOBILITY TIP",
+        title: "Screen Posture Reset",
+        body: "Keep screens at eye level. Every 45 minutes, stand up, roll your shoulders back 5 times, and perform gentle chin tucks for 10 seconds.",
+        subtitle: "Movement Hub Clinical Team",
       },
       {
         id: "packages",
-        tag: "REHAB PACKAGES",
-        title: "Save on Long-Term Recovery",
-        body: "Ask reception about 6 & 12 session rehab plans. Includes guided manual therapy, modalities (IFT / Traction), and supervised exercise.",
+        tag: "RECOVERY PLANS",
+        title: "6 & 12 Session Rehab Packages",
+        body: "Consistent therapy speeds up recovery. Ask reception about discounted rehab plans including manual therapy, modalities, and guided exercise.",
         subtitle: "Inquire at the front desk",
-      },
-      {
-        id: "qr",
-        tag: "PATIENT FEEDBACK",
-        title: "Share Your Experience",
-        body: "We strive to give you the highest standard of physical care. Scan to leave a quick Google review or message our desk on WhatsApp.",
-        qrUrl: settings?.tvQrUrl ?? "https://g.page/r/movement-hub/review",
-        qrLabel: settings?.tvQrLabel ?? "Scan for Google Review",
       },
     ];
 
-    const slides = (settings?.tvSlides as unknown as typeof defaultSlides) || defaultSlides;
+    const customSlides = settings?.tvSlides as unknown as typeof defaultSlides | null;
+    const slides = Array.isArray(customSlides) && customSlides.length > 0 ? customSlides : defaultSlides;
 
     res.json({
       success: true,
@@ -228,14 +268,19 @@ tvRouter.get("/board", async (req, res, next) => {
           name: branch.name,
           code: branch.code,
           phone: branch.phone,
-          openingTime: settings?.openingTime ?? "08:00",
-          closingTime: settings?.closingTime ?? "20:00",
+          openingTime,
+          closingTime,
+          isClinicOpen,
         },
         summary,
         therapists: physioStatusList,
         nowInSession,
         nextUp,
         slides,
+        qr: {
+          url: settings?.tvQrUrl ?? "https://g.page/r/movement-hub/review",
+          label: settings?.tvQrLabel ?? "Scan for Google Review",
+        },
         serverTime: new Date().toISOString(),
       },
     });
@@ -290,23 +335,28 @@ tvRouter.get("/staff", async (req, res, next) => {
     const walkInCount = allToday.filter((a) => a.source === "WALK_IN").length;
     const totalCount = allToday.length;
 
-    const columns = therapists.map((t) => ({
-      id: t.id,
-      name: t.user.name,
-      colorTag: t.colorTag ?? "#1e3a8a",
-      appointmentCount: t.appointments.length,
-      appointments: t.appointments.map((a) => ({
-        id: a.id,
-        appointmentNo: a.appointmentNo,
-        patientName: `${a.patient.firstName} ${a.patient.lastName ?? ""}`.trim(),
-        patientCode: a.patient.patientCode,
-        status: a.status,
-        source: a.source,
-        type: a.type,
-        time: localTimeString(a.startAt),
-        planTitle: a.treatmentPlan?.title ?? null,
-      })),
-    }));
+    const columns = therapists.map((t) => {
+      const done = t.appointments.filter((a) => a.status === "COMPLETED").length;
+      return {
+        id: t.id,
+        name: t.user.name,
+        colorTag: t.colorTag ?? "#173b69",
+        appointmentCount: t.appointments.length,
+        completedCount: done,
+        appointments: t.appointments.map((a) => ({
+          id: a.id,
+          appointmentNo: a.appointmentNo,
+          patientName: `${a.patient.firstName} ${a.patient.lastName ?? ""}`.trim(),
+          patientCode: a.patient.patientCode,
+          status: a.status,
+          source: a.source,
+          type: a.type,
+          roomOrBay: a.roomOrBay ?? null,
+          time: localTimeString(a.startAt),
+          planTitle: a.treatmentPlan?.title ?? null,
+        })),
+      };
+    });
 
     res.json({
       success: true,
@@ -329,19 +379,33 @@ tvRouter.get("/staff", async (req, res, next) => {
 });
 
 /**
- * 3. Quick Call Trigger (Staff Action)
- * Used by a physio or receptionist to flash-call a patient to their bay/cabin.
+ * 3. Quick Call / Re-Call Trigger (Staff Action)
+ * Protected by either staff Authorization header or tvStaffKey (query or body `key`).
+ * Updates updatedAt so calling an already IN_PROGRESS patient re-flashes the waiting-room TV.
  */
 tvRouter.post("/call", async (req, res, next) => {
   try {
-    const { appointmentId, roomOrBay } = req.body;
+    const { appointmentId, roomOrBay, key: bodyKey } = req.body ?? {};
     if (!appointmentId) throw notFound("appointmentId required");
+
+    const existing = await prisma.appointment.findUnique({
+      where: { id: appointmentId },
+      include: { branch: { include: { settings: true } } },
+    });
+    if (!existing) throw notFound("Appointment not found");
+
+    const staffKey = existing.branch.settings?.tvStaffKey ?? "staff-wall-access";
+    const key = (req.query.key as string | undefined) || bodyKey;
+    const authHeader = req.get("authorization");
+    if (!authHeader && key !== staffKey) {
+      throw unauthorized("Access denied. Provide a valid staff key or sign in.");
+    }
 
     const appt = await prisma.appointment.update({
       where: { id: appointmentId },
       data: {
         status: "IN_PROGRESS",
-        roomOrBay: roomOrBay || undefined,
+        roomOrBay: roomOrBay ? String(roomOrBay).trim().slice(0, 40) : existing.roomOrBay,
         updatedAt: new Date(),
       },
       include: {
@@ -356,11 +420,11 @@ tvRouter.post("/call", async (req, res, next) => {
         called: true,
         patientName: formatPrivacyName(appt.patient.firstName, appt.patient.lastName),
         therapistName: appt.therapist.user.name,
-        roomOrBay: appt.roomOrBay,
+        roomOrBay: appt.roomOrBay ?? (appt.type === "INITIAL_CONSULTATION" ? "Cabin" : "Bay"),
+        calledAt: appt.updatedAt.toISOString(),
       },
     });
   } catch (err) {
     next(err);
   }
 });
-

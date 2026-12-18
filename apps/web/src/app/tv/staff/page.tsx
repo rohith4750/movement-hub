@@ -2,10 +2,19 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { ArrowLeft, Bell, CheckCircle2, Clock, Key, ShieldCheck, UserCheck, Users } from "lucide-react";
-import { api } from "@/lib/api";
+import {
+  ArrowLeft,
+  Bell,
+  Key,
+  LogOut,
+  Maximize2,
+  Minimize2,
+  RefreshCw,
+  Wifi,
+  WifiOff,
+} from "lucide-react";
 import { refresh } from "@/lib/invalidate";
 import { qk } from "@/lib/query-keys";
 
@@ -17,6 +26,7 @@ interface StaffAppointment {
   status: string;
   source: string;
   type: string;
+  roomOrBay?: string | null;
   time: string;
   planTitle: string | null;
 }
@@ -26,6 +36,7 @@ interface StaffColumn {
   name: string;
   colorTag: string;
   appointmentCount: number;
+  completedCount?: number;
   appointments: StaffAppointment[];
 }
 
@@ -42,12 +53,18 @@ interface StaffData {
   serverTime: string;
 }
 
+type StatusFilter = "ALL" | "CHECKED_IN" | "IN_PROGRESS" | "COMPLETED";
+const ROOM_OPTIONS = ["", "Cabin 1", "Cabin 2", "Bay 1", "Bay 2", "Bay 3", "Rehab Gym"];
+
 export default function TvStaffWallPage() {
   const qc = useQueryClient();
   const [clock, setClock] = useState("");
   const [dateStr, setDateStr] = useState("");
   const [keyInput, setKeyInput] = useState("");
   const [savedKey, setSavedKey] = useState<string | null>(null);
+  const [selectedRoom, setSelectedRoom] = useState("");
+  const [filter, setFilter] = useState<StatusFilter>("ALL");
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
   // Digital clock
   useEffect(() => {
@@ -61,26 +78,36 @@ export default function TvStaffWallPage() {
     return () => clearInterval(timer);
   }, []);
 
-  // Load key from localStorage or query string
+  // Load key from query string or localStorage
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const urlKey = new URLSearchParams(window.location.search).get("key");
-      const local = localStorage.getItem("mh_tv_staff_key");
-      if (urlKey) {
-        setSavedKey(urlKey);
-        localStorage.setItem("mh_tv_staff_key", urlKey);
-      } else if (local) {
-        setSavedKey(local);
-      }
+    if (typeof window === "undefined") return;
+    const urlKey = new URLSearchParams(window.location.search).get("key");
+    const local = localStorage.getItem("mh_tv_staff_key");
+    if (urlKey) {
+      setSavedKey(urlKey);
+      localStorage.setItem("mh_tv_staff_key", urlKey);
+    } else if (local) {
+      setSavedKey(local);
     }
   }, []);
 
-  // Fetch staff wall feed
-  const { data, error, isLoading } = useQuery<StaffData>({
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
+
+  const toggleFullscreen = () => {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+    else document.exitFullscreen().catch(() => {});
+  };
+
+  // Fetch staff wall feed every 15s
+  const { data, error, isError, isLoading, isFetching } = useQuery<StaffData>({
     queryKey: qk.tv.staff(savedKey ?? ""),
     queryFn: async () => {
       const url = savedKey ? `/api/v1/tv/staff?key=${encodeURIComponent(savedKey)}` : `/api/v1/tv/staff`;
-      const res = await fetch(url);
+      const res = await fetch(url, { cache: "no-store" });
       if (!res.ok) {
         if (res.status === 401) throw new Error("INVALID_KEY");
         throw new Error("Failed to load staff wall");
@@ -88,22 +115,30 @@ export default function TvStaffWallPage() {
       const json = await res.json();
       return json.data;
     },
-    refetchInterval: 20_000,
+    refetchInterval: 15_000,
     retry: false,
   });
 
-  // Call patient to waiting room screen
+  // Call or Re-call patient to waiting-room TV screen (authenticated with staff key)
   const callPatient = useMutation({
-    mutationFn: async ({ appointmentId }: { appointmentId: string }) => {
-      const res = await fetch("/api/v1/tv/call", {
+    mutationFn: async ({ appointmentId, roomOrBay }: { appointmentId: string; roomOrBay?: string }) => {
+      const url = savedKey ? `/api/v1/tv/call?key=${encodeURIComponent(savedKey)}` : `/api/v1/tv/call`;
+      const res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ appointmentId }),
+        body: JSON.stringify({
+          appointmentId,
+          roomOrBay: roomOrBay || undefined,
+          key: savedKey || undefined,
+        }),
       });
-      if (!res.ok) throw new Error("Call failed");
+      if (!res.ok) {
+        const err = await res.json().catch(() => null);
+        throw new Error(err?.message ?? "Failed to call patient");
+      }
       return res.json();
     },
-    meta: { successMessage: "Patient called to waiting room screen." },
+    meta: { successMessage: "Patient called to waiting-room TV!" },
     onSuccess: () => {
       void refresh(qc, "tv");
     },
@@ -116,17 +151,26 @@ export default function TvStaffWallPage() {
     setSavedKey(keyInput.trim());
   };
 
-  // If Key is required
+  const handleLock = () => {
+    localStorage.removeItem("mh_tv_staff_key");
+    setSavedKey(null);
+    setKeyInput("");
+  };
+
+  // Key required screen
   if (error && (error as Error).message === "INVALID_KEY") {
     return (
-      <div className="flex h-screen w-screen items-center justify-center bg-[#070D1E] p-6 text-white font-sans">
-        <form onSubmit={handleSaveKey} className="w-full max-w-md rounded-2xl border border-slate-800 bg-[#0E1A38] p-8 shadow-2xl">
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-amber-500/20 text-amber-400 mb-4 border border-amber-500/30">
-            <Key size={24} />
+      <div className="flex h-screen w-screen items-center justify-center bg-[#061224] p-6 text-white font-sans">
+        <form
+          onSubmit={handleSaveKey}
+          className="w-full max-w-md rounded-[12px] border border-[#1c3358] bg-[#0a1c38] p-7 shadow-2xl"
+        >
+          <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-[8px] border border-[#e5c67f]/40 bg-[#c9a14a]/15 text-[#e5c67f]">
+            <Key size={22} />
           </div>
-          <h2 className="text-xl font-bold text-white mb-2">Staff Wall Access Key</h2>
-          <p className="text-xs text-slate-400 mb-6">
-            This screen displays confidential clinic metrics and staff workloads. Enter the TV staff key configured in Admin Settings.
+          <h2 className="text-xl font-extrabold text-white">Staff Wall Access Key</h2>
+          <p className="mt-1.5 mb-5 text-xs leading-relaxed text-slate-300/80">
+            This display shows confidential clinic workloads and patient names. Enter the TV staff key from Admin Settings.
           </p>
 
           <input
@@ -134,16 +178,19 @@ export default function TvStaffWallPage() {
             placeholder="Enter Staff Key"
             value={keyInput}
             onChange={(e) => setKeyInput(e.target.value)}
-            className="w-full rounded-xl border border-slate-700 bg-slate-900 px-4 py-3 text-sm text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none mb-4"
+            className="mb-4 w-full rounded-[6px] border border-[#243f6a] bg-[#061326] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-[#e5c67f] focus:outline-none"
             autoFocus
           />
 
-          <button type="submit" className="w-full rounded-xl bg-amber-500 py-3 text-sm font-bold text-slate-950 hover:bg-amber-400 transition">
+          <button
+            type="submit"
+            className="w-full cursor-pointer rounded-[6px] bg-[#c9a14a] py-2.5 text-sm font-extrabold text-[#071a33] transition hover:bg-[#e5c67f]"
+          >
             Unlock Staff Wall
           </button>
 
           <div className="mt-4 text-center">
-            <Link href="/tv" className="text-xs text-slate-400 hover:text-white underline">
+            <Link href="/tv" className="text-xs font-medium text-slate-300 underline hover:text-white">
               Back to Patient Waiting Board
             </Link>
           </div>
@@ -153,158 +200,278 @@ export default function TvStaffWallPage() {
   }
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#070D1E] text-slate-100 select-none font-sans">
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#061224] text-slate-100 select-none font-sans">
       {/* ── TOP HEADER ── */}
-      <header className="flex h-20 shrink-0 items-center justify-between border-b border-slate-800/80 bg-[#0B142B] px-8 shadow-lg">
-        <div className="flex items-center gap-4">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[#1c3358] bg-[#08172e] px-6 py-3 shadow-lg">
+        <div className="flex items-center gap-3">
           <Link
             href="/tv"
-            className="flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:text-white"
+            className="flex items-center gap-1.5 rounded-[6px] border border-[#1c3358] bg-[#0b1d38] px-3 py-1.5 text-xs font-bold text-slate-200 transition hover:border-[#e5c67f]/50 hover:text-white"
           >
-            <ArrowLeft size={16} />
+            <ArrowLeft size={14} />
             <span>Waiting Board</span>
           </Link>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-2xl font-bold tracking-tight text-white">Staff Operations Wall</h1>
-              <span className="rounded bg-rose-500/20 px-2 py-0.5 text-xs font-semibold text-rose-300 border border-rose-500/30">
+              <h1 className="text-xl font-extrabold tracking-tight text-white">Staff Operations Wall</h1>
+              <span className="rounded-[4px] border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-300">
                 INTERNAL
               </span>
             </div>
-            <p className="text-xs font-medium text-slate-400">
-              {data?.clinic.name} · Real-time Physio Load &amp; Schedule
+            <p className="text-[11px] font-medium text-slate-300/75">
+              {data?.clinic.name ?? "Movement Hub"} · Live Physio Workload &amp; Calling Console
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-6">
-          {/* KPI Summary Tiles */}
+        <div className="flex flex-wrap items-center gap-3">
+          {/* KPI Tiles */}
           {data?.stats && (
-            <div className="flex items-center gap-3">
-              <div className="rounded-xl border border-slate-800 bg-[#122045] px-3.5 py-1.5 text-center">
-                <div className="text-xs text-slate-400">Total Visits</div>
-                <div className="text-lg font-bold text-white">{data.stats.total}</div>
-              </div>
-              <div className="rounded-xl border border-amber-500/30 bg-amber-950/40 px-3.5 py-1.5 text-center">
-                <div className="text-xs text-amber-300">In Lounge</div>
-                <div className="text-lg font-bold text-amber-300">{data.stats.checkedIn}</div>
-              </div>
-              <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/40 px-3.5 py-1.5 text-center">
-                <div className="text-xs text-emerald-300">In Session</div>
-                <div className="text-lg font-bold text-emerald-300">{data.stats.inProgress}</div>
-              </div>
-              <div className="rounded-xl border border-blue-500/30 bg-blue-950/40 px-3.5 py-1.5 text-center">
-                <div className="text-xs text-blue-300">Completed</div>
-                <div className="text-lg font-bold text-blue-300">{data.stats.completed}</div>
-              </div>
-              <div className="rounded-xl border border-purple-500/30 bg-purple-950/40 px-3.5 py-1.5 text-center">
-                <div className="text-xs text-purple-300">Walk-Ins</div>
-                <div className="text-lg font-bold text-purple-300">{data.stats.walkIns}</div>
-              </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <StatPill label="Total" value={data.stats.total} cls="border-[#1c3358] bg-[#0b1f3c] text-white" />
+              <StatPill label="Waiting" value={data.stats.checkedIn} cls="border-amber-500/40 bg-amber-950/50 text-amber-300" />
+              <StatPill label="Active" value={data.stats.inProgress} cls="border-emerald-500/40 bg-emerald-950/50 text-emerald-300" />
+              <StatPill label="Done" value={data.stats.completed} cls="border-blue-500/40 bg-blue-950/50 text-blue-300" />
+              <StatPill label="Walk-ins" value={data.stats.walkIns} cls="border-[#e5c67f]/40 bg-[#c9a14a]/15 text-[#f7e7ba]" />
             </div>
           )}
 
-          {/* Clock */}
-          <div className="text-right border-l border-slate-800 pl-6">
-            <div className="font-mono text-2xl font-extrabold text-white">{clock}</div>
-            <div className="text-xs text-slate-400">{dateStr}</div>
+          {/* Clock + Controls */}
+          <div className="flex items-center gap-2 border-l border-[#1c3358] pl-3">
+            <div className="text-right">
+              <div className="font-mono text-xl font-extrabold leading-none text-white tabular-nums">{clock}</div>
+              <div className="mt-0.5 text-[10px] text-[#e5c67f]/85">{dateStr}</div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void refresh(qc, "tv")}
+              title="Refresh now"
+              className="cursor-pointer rounded-[6px] border border-[#1c3358] bg-[#0b1d38] p-1.5 text-slate-300 hover:text-white"
+            >
+              <RefreshCw size={14} className={isFetching ? "animate-spin" : ""} />
+            </button>
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              title="Toggle fullscreen"
+              className="cursor-pointer rounded-[6px] border border-[#1c3358] bg-[#0b1d38] p-1.5 text-slate-300 hover:text-white"
+            >
+              {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+            </button>
+            {savedKey && (
+              <button
+                type="button"
+                onClick={handleLock}
+                title="Lock staff wall"
+                className="cursor-pointer rounded-[6px] border border-[#1c3358] bg-[#0b1d38] p-1.5 text-slate-300 hover:text-rose-300"
+              >
+                <LogOut size={14} />
+              </button>
+            )}
           </div>
         </div>
       </header>
 
-      {/* ── MAIN WORKLOAD BOARD (Columns per Physiotherapist) ── */}
-      <main className="flex-1 overflow-x-auto p-6 min-h-0">
-        <div className="flex h-full gap-5 min-w-max">
-          {data?.columns && data.columns.length > 0 ? (
-            data.columns.map((col) => (
-              <div
-                key={col.id}
-                className="flex w-80 flex-col rounded-2xl border border-slate-800/90 bg-[#0E1A38] p-4 shadow-xl min-h-0"
-              >
-                {/* Column Header */}
-                <div className="mb-3 flex items-center justify-between border-b border-slate-800 pb-3">
-                  <div className="flex items-center gap-2.5">
-                    <span className="h-4 w-4 rounded-full" style={{ backgroundColor: col.colorTag || "#3b82f6" }} />
-                    <h3 className="font-bold text-white text-base truncate max-w-[170px]" title={col.name}>
-                      {col.name}
-                    </h3>
-                  </div>
-                  <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-bold text-slate-300">
-                    {col.appointmentCount} visits
-                  </span>
-                </div>
-
-                {/* Appointment Cards */}
-                <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
-                  {col.appointments.length > 0 ? (
-                    col.appointments.map((appt) => (
-                      <div
-                        key={appt.id}
-                        className={clsx(
-                          "rounded-xl border p-3.5 shadow-sm transition",
-                          appt.status === "IN_PROGRESS"
-                            ? "border-emerald-500/60 bg-emerald-950/30"
-                            : appt.status === "CHECKED_IN"
-                            ? "border-amber-500/50 bg-amber-950/20"
-                            : appt.status === "COMPLETED"
-                            ? "border-slate-800/80 bg-slate-900/60 opacity-60"
-                            : "border-slate-800 bg-[#122045]"
-                        )}
-                      >
-                        <div className="flex items-center justify-between mb-1.5">
-                          <span className="font-mono text-xs font-bold text-white">{appt.time}</span>
-                          <span
-                            className={clsx(
-                              "rounded px-2 py-0.5 text-[10px] font-bold uppercase",
-                              appt.status === "IN_PROGRESS"
-                                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                                : appt.status === "CHECKED_IN"
-                                ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
-                                : appt.status === "COMPLETED"
-                                ? "bg-slate-700 text-slate-300"
-                                : "bg-slate-800 text-slate-400"
-                            )}
-                          >
-                            {appt.status.replace("_", " ")}
-                          </span>
-                        </div>
-
-                        <div className="font-semibold text-white text-sm">{appt.patientName}</div>
-                        <div className="text-xs text-slate-400 font-mono mt-0.5">{appt.patientCode}</div>
-
-                        {appt.planTitle && (
-                          <div className="text-[11px] text-amber-400/90 truncate mt-1">{appt.planTitle}</div>
-                        )}
-
-                        {/* Quick Call to Screen Action */}
-                        {appt.status === "CHECKED_IN" && (
-                          <button
-                            onClick={() => callPatient.mutate({ appointmentId: appt.id })}
-                            disabled={callPatient.isPending}
-                            className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg bg-amber-500/20 py-1.5 text-xs font-bold text-amber-300 border border-amber-500/30 hover:bg-amber-500/30 transition"
-                          >
-                            <Bell size={13} />
-                            <span>Call to Screen</span>
-                          </button>
-                        )}
-                      </div>
-                    ))
-                  ) : (
-                    <div className="flex h-32 items-center justify-center text-xs text-slate-500">
-                      No visits scheduled today
-                    </div>
-                  )}
-                </div>
-              </div>
-            ))
-          ) : (
-            <div className="flex h-64 items-center justify-center text-slate-400">
-              {isLoading ? "Loading staff schedule..." : "No active physiotherapists found for this branch."}
-            </div>
-          )}
+      {/* ── TOOLBAR: Status Filter + Quick Room Picker for Calls ── */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[#1c3358]/80 bg-[#0a1c38]/90 px-6 py-2 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(["ALL", "CHECKED_IN", "IN_PROGRESS", "COMPLETED"] as StatusFilter[]).map((s) => (
+            <button
+              key={s}
+              type="button"
+              onClick={() => setFilter(s)}
+              className={clsx(
+                "cursor-pointer rounded-[6px] border px-2.5 py-1 text-[11px] font-bold transition",
+                filter === s
+                  ? "border-[#e5c67f]/60 bg-[#c9a14a] text-[#071a33]"
+                  : "border-[#1c3358] bg-[#061326] text-slate-300 hover:text-white",
+              )}
+            >
+              {s === "ALL" ? "All Visits" : s === "CHECKED_IN" ? "Waiting" : s === "IN_PROGRESS" ? "In Session" : "Completed"}
+            </button>
+          ))}
         </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-semibold text-slate-300/80">Call to Room:</span>
+          <div className="flex flex-wrap items-center gap-1">
+            {ROOM_OPTIONS.map((r) => (
+              <button
+                key={r || "auto"}
+                type="button"
+                onClick={() => setSelectedRoom(r)}
+                className={clsx(
+                  "cursor-pointer rounded-[5px] border px-2 py-0.5 text-[11px] font-semibold transition",
+                  selectedRoom === r
+                    ? "border-emerald-400/60 bg-emerald-950 text-emerald-300"
+                    : "border-[#1c3358] bg-[#061326] text-slate-400 hover:text-white",
+                )}
+              >
+                {r || "Auto"}
+              </button>
+            ))}
+          </div>
+          <span
+            className={clsx(
+              "ml-2 inline-flex items-center gap-1 rounded-[5px] px-2 py-0.5 font-mono text-[10px] font-bold",
+              isError ? "bg-amber-950/70 text-amber-300" : "bg-emerald-950/70 text-emerald-300",
+            )}
+          >
+            {isError ? <WifiOff size={11} /> : <Wifi size={11} />}
+            {isError ? "OFFLINE" : "LIVE"}
+          </span>
+        </div>
+      </div>
+
+      {/* ── MAIN WORKLOAD BOARD ── */}
+      <main className="flex-1 min-h-0 overflow-auto p-5">
+        {data?.columns && data.columns.length > 0 ? (
+          <div
+            className={clsx(
+              "grid h-full gap-4",
+              data.columns.length <= 2
+                ? "grid-cols-1 md:grid-cols-2"
+                : data.columns.length === 3
+                ? "grid-cols-1 lg:grid-cols-3"
+                : "grid-cols-1 md:grid-cols-2 xl:grid-cols-4",
+            )}
+          >
+            {data.columns.map((col) => {
+              const list = filter === "ALL" ? col.appointments : col.appointments.filter((a) => a.status === filter);
+              const done = col.completedCount ?? col.appointments.filter((a) => a.status === "COMPLETED").length;
+              const pct = col.appointmentCount > 0 ? Math.round((done / col.appointmentCount) * 100) : 0;
+
+              return (
+                <div
+                  key={col.id}
+                  className="flex min-h-0 flex-col rounded-[12px] border border-[#1c3358] bg-[#0a1c38]/95 p-4 shadow-xl"
+                >
+                  <div className="mb-3 border-b border-[#1c3358] pb-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span
+                          className="h-3.5 w-3.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: col.colorTag || "#3b82f6" }}
+                        />
+                        <h3 className="truncate text-base font-extrabold text-white" title={col.name}>
+                          {col.name}
+                        </h3>
+                      </div>
+                      <span className="shrink-0 rounded-[5px] bg-[#102546] px-2 py-0.5 font-mono text-[11px] font-bold text-[#f7e7ba]">
+                        {done}/{col.appointmentCount}
+                      </span>
+                    </div>
+                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#13294a]">
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{ width: `${pct}%`, background: col.colorTag || "#c9a14a" }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex-1 space-y-2.5 overflow-y-auto pr-1">
+                    {list.length > 0 ? (
+                      list.map((appt) => (
+                        <div
+                          key={appt.id}
+                          className={clsx(
+                            "rounded-[8px] border p-3 transition",
+                            appt.status === "IN_PROGRESS"
+                              ? "border-emerald-500/55 bg-emerald-950/30"
+                              : appt.status === "CHECKED_IN"
+                              ? "border-amber-500/50 bg-amber-950/25"
+                              : appt.status === "COMPLETED"
+                              ? "border-[#1c3358]/60 bg-[#061326]/60 opacity-60"
+                              : "border-[#1c3358] bg-[#0d2240]",
+                          )}
+                        >
+                          <div className="mb-1 flex items-center justify-between gap-2">
+                            <span className="font-mono text-xs font-extrabold text-white">{appt.time}</span>
+                            <div className="flex items-center gap-1">
+                              {appt.source === "WALK_IN" && (
+                                <span className="rounded-[4px] border border-[#e5c67f]/40 bg-[#c9a14a]/15 px-1.5 py-0.5 text-[9px] font-extrabold text-[#f7e7ba]">
+                                  WALK-IN
+                                </span>
+                              )}
+                              <span
+                                className={clsx(
+                                  "rounded-[4px] px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase",
+                                  appt.status === "IN_PROGRESS"
+                                    ? "bg-emerald-500/20 text-emerald-300"
+                                    : appt.status === "CHECKED_IN"
+                                    ? "bg-amber-500/20 text-amber-300"
+                                    : appt.status === "COMPLETED"
+                                    ? "bg-slate-700 text-slate-300"
+                                    : "bg-slate-800 text-slate-300",
+                                )}
+                              >
+                                {appt.status.replace("_", " ")}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="text-sm font-bold text-white">{appt.patientName}</div>
+                          <div className="mt-0.5 flex items-center justify-between text-[11px] text-slate-400">
+                            <span className="font-mono">{appt.patientCode}</span>
+                            {appt.roomOrBay && <span className="text-[#e5c67f]">{appt.roomOrBay}</span>}
+                          </div>
+
+                          {appt.planTitle && (
+                            <div className="mt-1 truncate text-[11px] text-[#e5c67f]/85">{appt.planTitle}</div>
+                          )}
+
+                          {/* Call to Screen / Call Again */}
+                          {(appt.status === "CHECKED_IN" || appt.status === "IN_PROGRESS") && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                callPatient.mutate({
+                                  appointmentId: appt.id,
+                                  roomOrBay: selectedRoom || appt.roomOrBay || undefined,
+                                })
+                              }
+                              disabled={callPatient.isPending}
+                              className={clsx(
+                                "mt-2.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-[6px] border py-1.5 text-xs font-bold transition",
+                                appt.status === "IN_PROGRESS"
+                                  ? "border-emerald-500/40 bg-emerald-950/70 text-emerald-200 hover:bg-emerald-900/70"
+                                  : "border-[#e5c67f]/50 bg-[#c9a14a]/20 text-[#f7e7ba] hover:bg-[#c9a14a]/35",
+                              )}
+                            >
+                              <Bell size={13} />
+                              <span>
+                                {appt.status === "IN_PROGRESS" ? "Call Again" : "Call to TV"}
+                                {selectedRoom ? ` · ${selectedRoom}` : ""}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                      ))
+                    ) : (
+                      <div className="flex h-28 items-center justify-center text-xs text-slate-400">
+                        {filter === "ALL" ? "No visits scheduled today" : "No matching visits"}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="flex h-64 items-center justify-center text-sm text-slate-300">
+            {isLoading ? "Loading staff schedule…" : "No active physiotherapists found for this branch."}
+          </div>
+        )}
       </main>
     </div>
   );
 }
 
+function StatPill({ label, value, cls }: { label: string; value: number; cls: string }) {
+  return (
+    <div className={clsx("flex items-center gap-2 rounded-[6px] border px-3 py-1", cls)}>
+      <span className="text-[10.5px] font-semibold opacity-80">{label}</span>
+      <span className="font-mono text-sm font-black tabular-nums">{value}</span>
+    </div>
+  );
+}
