@@ -2,25 +2,35 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { Plus } from "lucide-react";
 import { PlanForm } from "@/components/plan-form";
 import { hasRole, useAuth } from "@/lib/auth-store";
 import { Empty, ErrorText, Modal, PageHeader, Pager, Spinner, StatusBadge } from "@/components/ui";
+import { MuiSelect } from "@/components/mui-controls";
 import { api } from "@/lib/api";
 import { date, fullName, label } from "@/lib/format";
 import type { TreatmentPlan } from "@/lib/types";
+import { staleClass, usePagedQuery } from "@/lib/list-query";
+import { useListState } from "@/lib/list-state";
+import { qk } from "@/lib/query-keys";
+import { useDebounced } from "@/lib/use-debounced";
 
 export default function TreatmentPlansPage() {
-  const [status, setStatus] = useState("ACTIVE");
-  const [search, setSearch] = useState("");
-  const [page, setPage] = useState(1);
+  // Remembered while signed in, so coming back from a plan shows the same list.
+  const [status, setStatus] = useListState("plans", "status", "ACTIVE");
+  const [search, setSearch] = useListState("plans", "search", "");
+  const [page, setPage] = useListState("plans", "page", 1);
+  const term = useDebounced(search.trim());
   const [creating, setCreating] = useState(false);
   const router = useRouter();
   const user = useAuth((s) => s.user);
   const canManage = hasRole(user, "PHYSIOTHERAPIST", "ADMIN");
-  const q = useQuery({ queryKey: ["plans", status, search, page], queryFn: () => api.page<TreatmentPlan>("/treatment-plans", { status: status || undefined, search, page }) });
+  const q = usePagedQuery(
+    (pg) => qk.plans.list({ status, search: term, page: pg }),
+    (pg) => api.page<TreatmentPlan>("/treatment-plans", { status: status || undefined, search: term || undefined, page: pg }),
+    page,
+  );
 
   return (
     <>
@@ -35,12 +45,17 @@ export default function TreatmentPlansPage() {
       <div className="card">
         <div className="mb-4 flex flex-wrap gap-3">
           <input className="input max-w-xs" placeholder="Search title or plan no." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
-          <select className="input max-w-44" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
-            {["", "DRAFT", "ACTIVE", "COMPLETED", "CANCELLED"].map((s) => <option key={s} value={s}>{s ? label(s) : "All"}</option>)}
-          </select>
+          <div className="w-full sm:w-44">
+            <MuiSelect
+              value={status}
+              placeholder="All statuses"
+              onChange={(v) => { setStatus(v); setPage(1); }}
+              options={["", "DRAFT", "ACTIVE", "COMPLETED", "CANCELLED"].map((s) => ({ value: s, label: s ? label(s) : "All" }))}
+            />
+          </div>
         </div>
-        {q.isLoading ? <Spinner /> : q.error ? <ErrorText error={q.error} /> : !q.data?.data.length ? <Empty>No plans.</Empty> : (
-          <div className="table-wrap">
+        {q.isLoading ? <Spinner /> : q.error && !q.data ? <ErrorText error={q.error} /> : !q.data?.data.length ? <Empty>No plans.</Empty> : (
+          <div className={`table-wrap ${staleClass(q.isPlaceholderData)}`} aria-busy={q.isPlaceholderData}>
             <table className="table">
               <thead><tr><th>Plan</th><th>Patient</th><th>Physiotherapist</th><th>Sessions</th><th>Frequency</th><th>Status</th><th>Created</th></tr></thead>
               <tbody>

@@ -7,6 +7,7 @@ import Link from "next/link";
 import { ErrorText, Field, PageHeader, Spinner } from "@/components/ui";
 import { PIN_LENGTH, PinFields, pinProblem } from "@/components/pin";
 import { api } from "@/lib/api";
+import { qk } from "@/lib/query-keys";
 import { useAuth, type SessionUser } from "@/lib/auth-store";
 import { label } from "@/lib/format";
 
@@ -22,7 +23,7 @@ interface Me {
 /** Staff profile and their own app PIN (patients have no PIN). */
 export default function AccountPage() {
   const setSession = useAuth((s) => s.setSession);
-  const q = useQuery({ queryKey: ["me"], queryFn: () => api.get<Me>("/auth/me") });
+  const q = useQuery({ queryKey: qk.me(), queryFn: () => api.get<Me>("/auth/me") });
 
   const [changing, setChanging] = useState(false);
   const [current, setCurrent] = useState("");
@@ -32,6 +33,7 @@ export default function AccountPage() {
 
   const change = useMutation({
     mutationFn: () => api.post<{ accessToken: string; refreshToken: string; user: SessionUser }>("/auth/pin/change", { currentPin: current, newPin: next }),
+    meta: { successMessage: "PIN changed. Other devices signed out." },
     onSuccess: (session) => {
       setSession(session); // other devices are signed out; this one keeps a fresh session
       setChanging(false);

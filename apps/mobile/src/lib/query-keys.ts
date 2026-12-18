@@ -30,6 +30,8 @@ export const qk = {
   patients: {
     all: () => ["patients"] as const,
     list: (scope: string, params: Params) => ["patients", scope, params] as const,
+    /** Page-by-page lists (useInfiniteQuery: a different cache shape, so never the same key as `list`). */
+    paged: (scope: string, params: Params) => ["patients", "paged", scope, params] as const,
   },
   patient: (id: string) => ["patient", id] as const,
   patientProgress: (id: string) => ["progress", id] as const,
@@ -40,6 +42,7 @@ export const qk = {
   plans: {
     all: () => ["plans"] as const,
     list: (params: Params) => ["plans", "list", params] as const,
+    paged: (params: Params) => ["plans", "paged", params] as const,
     activeFor: (patientId: string) => ["plans", "active", patientId] as const,
   },
   plan: (id: string) => ["plan", id] as const,
@@ -51,13 +54,14 @@ export const qk = {
   session: (id: string) => ["session", id] as const,
 
   /* Finance */
-  invoices: { all: () => ["invoices"] as const, list: (params: Params) => ["invoices", "list", params] as const },
+  invoices: { all: () => ["invoices"] as const, list: (params: Params) => ["invoices", "list", params] as const, paged: (params: Params) => ["invoices", "paged", params] as const },
   invoice: (id: string) => ["invoice", id] as const,
   invoicePreview: (body: unknown) => ["invoice-preview", body] as const,
   packages: (scope: "all" | "active") => ["packages", scope] as const,
   patientPackages: {
     all: () => ["patient-packages"] as const,
     list: (params: Params) => ["patient-packages", "list", params] as const,
+    paged: (params: Params) => ["patient-packages", "paged", params] as const,
     activeFor: (patientId: string) => ["patient-packages", "active", patientId] as const,
   },
   report: (name: string, params: Params = {}) => ["report", name, params] as const,

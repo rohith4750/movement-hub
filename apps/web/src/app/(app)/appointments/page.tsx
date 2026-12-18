@@ -2,14 +2,18 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, CalendarPlus, CheckCircle2, ClipboardCheck, Pencil, Trash2 } from "lucide-react";
 import { ConfirmDelete, Empty, ErrorText, Field, Modal, PageHeader, Pager, Spinner, StatusBadge } from "@/components/ui";
+import { MuiDatePicker, MuiSelect } from "@/components/mui-controls";
 import { api } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth-store";
 import { date, fullName, label, time, today } from "@/lib/format";
 import type { Appointment } from "@/lib/types";
 import { refresh } from "@/lib/invalidate";
+import { staleClass, usePagedQuery } from "@/lib/list-query";
+import { useListState } from "@/lib/list-state";
+import { qk } from "@/lib/query-keys";
 
 const STATUSES = ["", "SCHEDULED", "CONFIRMED", "CHECKED_IN", "IN_PROGRESS", "COMPLETED", "CANCELLED", "NO_SHOW", "RESCHEDULED"];
 
@@ -17,24 +21,28 @@ export default function AppointmentsPage() {
   const qc = useQueryClient();
   const user = useAuth((s) => s.user);
   const isPatient = user?.role === "PATIENT";
-  const [day, setDay] = useState(isPatient ? "" : today());
-  const [status, setStatus] = useState("");
-  const [page, setPage] = useState(1);
+  // Remembered while signed in, so coming back from a visit shows the same day, filter and page.
+  const [day, setDay] = useListState("appointments", "day", isPatient ? "" : today());
+  const [status, setStatus] = useListState("appointments", "status", "");
+  const [page, setPage] = useListState("appointments", "page", 1);
   const [cancelling, setCancelling] = useState<Appointment | null>(null);
 
-  const list = useQuery({
-    queryKey: ["appointments", day, status, page],
-    queryFn: () => api.page<Appointment>("/appointments", { date: day || undefined, status: status || undefined, page, sort: isPatient ? "startAt:desc" : undefined }),
-  });
+  const list = usePagedQuery(
+    (pg) => qk.appointments.list({ date: day, status, page: pg, desc: isPatient }),
+    (pg) => api.page<Appointment>("/appointments", { date: day || undefined, status: status || undefined, page: pg, sort: isPatient ? "startAt:desc" : undefined }),
+    page,
+  );
 
   const act = useMutation({
     mutationFn: ({ id, action }: { id: string; action: string }) => api.patch(`/appointments/${id}/${action}`),
+    meta: { successMessage: "Appointment status updated." },
     onSuccess: () => refresh(qc, "appointments"),
   });
 
   const [deleting, setDeleting] = useState<Appointment | null>(null);
   const remove = useMutation({
     mutationFn: (a: Appointment) => api.del(`/appointments/${a.id}`),
+    meta: { successMessage: "Appointment deleted." },
     onSuccess: () => {
       refresh(qc, "appointments");
       setDeleting(null);
@@ -126,44 +134,51 @@ export default function AppointmentsPage() {
       />
       <div className="card">
         <div className="mb-4 flex flex-wrap items-center gap-2.5">
-          <input
-            type="date"
-            className="input w-full sm:w-44"
-            value={day}
-            onChange={(e) => {
-              setDay(e.target.value);
-              setPage(1);
-            }}
-          />
+          <div className="w-full sm:w-44">
+            <MuiDatePicker
+              value={day}
+              clearable
+              placeholder="All dates"
+              onChange={(v) => {
+                setDay(v);
+                setPage(1);
+              }}
+            />
+          </div>
           {day && (
-            <button className="btn-ghost btn-sm" onClick={() => setDay("")}>
+            <button
+              className="btn-ghost btn-sm"
+              onClick={() => {
+                setDay("");
+                setPage(1);
+              }}
+            >
               All dates
             </button>
           )}
-          <select
-            className="input w-full sm:w-48"
-            value={status}
-            onChange={(e) => {
-              setStatus(e.target.value);
-              setPage(1);
-            }}
-          >
-            {STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {s ? label(s) : "All statuses"}
-              </option>
-            ))}
-          </select>
+          <div className="w-full sm:w-48">
+            <MuiSelect
+              value={status}
+              placeholder="All statuses"
+              onChange={(v) => {
+                setStatus(v);
+                setPage(1);
+              }}
+              options={STATUSES.map((s) => ({ value: s, label: s ? label(s) : "All statuses" }))}
+            />
+          </div>
         </div>
 
         <ErrorText error={act.error} />
 
         {list.isLoading ? (
           <Spinner />
+        ) : list.error && !list.data ? (
+          <ErrorText error={list.error} />
         ) : !list.data?.data.length ? (
           <Empty icon={CalendarClock}>No appointments found for these filters.</Empty>
         ) : (
-          <>
+          <div className={staleClass(list.isPlaceholderData)} aria-busy={list.isPlaceholderData}>
             {/* Tablet / Desktop Table */}
             <div className="hidden table-wrap md:block">
               <table className="table">
@@ -233,7 +248,7 @@ export default function AppointmentsPage() {
                 </div>
               ))}
             </div>
-          </>
+          </div>
         )}
         {list.data && <Pager page={page} totalPages={list.data.meta.totalPages} onChange={setPage} />}
       </div>
@@ -271,6 +286,7 @@ function CancelModal({ appt, onClose }: { appt: Appointment | null; onClose: () 
   const [reason, setReason] = useState("");
   const m = useMutation({
     mutationFn: () => api.post(`/appointments/${appt!.id}/cancel`, { reason }),
+    meta: { successMessage: "Appointment cancelled." },
     onSuccess: () => {
       refresh(qc, "appointments");
       setReason("");

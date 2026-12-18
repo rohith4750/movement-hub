@@ -15,7 +15,8 @@ export class ApiError extends Error {
 
 export interface Paged<T> {
   data: T[];
-  meta: { page: number; limit: number; total: number; totalPages: number };
+  /** Some lists add their own totals here (e.g. billing's outstanding amount). */
+  meta: { page: number; limit: number; total: number; totalPages: number; [extra: string]: unknown };
 }
 
 // A weak signal can take a while but still get there, so the app waits longer before giving up

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CalendarCheck2,
   CalendarDays,
@@ -14,10 +14,14 @@ import {
 } from "lucide-react";
 import { AttendanceWidget, type AttendanceRecord } from "@/components/attendance-widget";
 import { Empty, ErrorText, Field, Modal, PageHeader, Spinner, Stat, StatusBadge, Tabs } from "@/components/ui";
+import { MuiDatePicker, MuiTimePicker } from "@/components/mui-controls";
+import { RoleGuard } from "@/components/role-guard";
 import { api } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth-store";
 import { addDays, date as fmtDate, label, today } from "@/lib/format";
 import { refresh } from "@/lib/invalidate";
+import { useListState } from "@/lib/list-state";
+import { qk } from "@/lib/query-keys";
 
 type AttStatus = "PRESENT" | "LATE" | "ABSENT" | "ON_LEAVE" | "OFF" | "NOT_YET";
 
@@ -83,26 +87,29 @@ function monthLabel(ym: string) {
 export default function AttendancePage() {
   const user = useAuth((s) => s.user);
   const isAdmin = hasRole(user, "ADMIN");
-  const [tab, setTab] = useState<"me" | "team">(isAdmin ? "team" : "me");
-  const [regDate, setRegDate] = useState(today());
-  const [month, setMonth] = useState(today().slice(0, 7));
+  const [tab, setTab] = useListState<"me" | "team">("attendance", "tab", isAdmin ? "team" : "me");
+  const [regDate, setRegDate] = useListState("attendance", "date", today());
+  const [month, setMonth] = useListState("attendance", "month", today().slice(0, 7));
   const [historyUser, setHistoryUser] = useState<{ id: string; name: string } | null>(null);
   const [editing, setEditing] = useState<RegisterRow | null>(null);
 
   const register = useQuery({
-    queryKey: ["attendance-register", regDate],
+    queryKey: qk.attendance.register(regDate),
     queryFn: () => api.get<RegisterRes>("/attendance", { date: regDate }),
+    placeholderData: keepPreviousData, // the previous day stays while the next loads
     enabled: isAdmin && tab === "team",
   });
 
   const targetUserId = historyUser?.id ?? user?.id;
   const history = useQuery({
-    queryKey: ["attendance-history", targetUserId, month],
+    queryKey: qk.attendance.history(targetUserId, month),
     queryFn: () => api.get<HistoryRes>("/attendance/history", { month, ...(historyUser ? { userId: historyUser.id } : {}) }),
+    placeholderData: keepPreviousData,
     enabled: tab === "me" || !!historyUser,
   });
 
   return (
+    <RoleGuard permission="attendance.me">
     <div className="space-y-5 animate-fade-in">
       <PageHeader
         title="Staff attendance"
@@ -134,13 +141,9 @@ export default function AttendancePage() {
                 <ChevronLeft size={16} />
               </button>
               <button className="btn-ghost btn-sm" onClick={() => setRegDate(today())}>Today</button>
-              <input
-                type="date"
-                className="input w-40 py-1.5"
-                value={regDate}
-                max={today()}
-                onChange={(e) => setRegDate(e.target.value)}
-              />
+              <div className="w-40">
+                <MuiDatePicker value={regDate} max={today()} onChange={(v) => v && setRegDate(v)} />
+              </div>
               <button
                 className="btn-ghost btn-sm"
                 disabled={regDate >= today()}
@@ -279,6 +282,7 @@ export default function AttendancePage() {
         />
       )}
     </div>
+    </RoleGuard>
   );
 }
 
@@ -393,6 +397,7 @@ function EditAttendanceModal({ row, date, onClose }: { row: RegisterRow; date: s
 
   const save = useMutation({
     mutationFn: () => api.put("/attendance", { userId: row.userId, date, checkIn, checkOut: checkOut || null }),
+    meta: { successMessage: "Attendance times saved!" },
     onSuccess: () => {
       refresh(qc, "attendance");
       onClose();
@@ -401,6 +406,7 @@ function EditAttendanceModal({ row, date, onClose }: { row: RegisterRow; date: s
 
   const clear = useMutation({
     mutationFn: () => api.post("/attendance/clear", { userId: row.userId, date }),
+    meta: { successMessage: "Attendance entry cleared." },
     onSuccess: () => {
       refresh(qc, "attendance");
       onClose();
@@ -416,10 +422,10 @@ function EditAttendanceModal({ row, date, onClose }: { row: RegisterRow; date: s
         </p>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="Check-in time *">
-            <input className="input" type="time" value={checkIn} onChange={(e) => setCheckIn(e.target.value)} />
+            <MuiTimePicker value={checkIn} onChange={setCheckIn} />
           </Field>
           <Field label="Check-out time">
-            <input className="input" type="time" value={checkOut} onChange={(e) => setCheckOut(e.target.value)} />
+            <MuiTimePicker value={checkOut} onChange={setCheckOut} />
           </Field>
         </div>
         <ErrorText error={save.error ?? clear.error} />

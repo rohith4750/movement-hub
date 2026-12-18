@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Clock, LogIn, LogOut, CalendarOff, ArrowRight } from "lucide-react";
 import { api } from "@/lib/api";
 import { refresh } from "@/lib/invalidate";
+import { qk } from "@/lib/query-keys";
 import { ErrorText, StatusBadge } from "./ui";
 
 export interface AttendanceRecord {
@@ -28,18 +29,20 @@ export interface MyAttendance {
 export function AttendanceWidget({ compact = false }: { compact?: boolean }) {
   const qc = useQueryClient();
   const q = useQuery({
-    queryKey: ["attendance-me"],
+    queryKey: qk.attendance.me(),
     queryFn: () => api.get<MyAttendance>("/attendance/me"),
     refetchInterval: 60_000,
   });
 
   const checkIn = useMutation({
     mutationFn: () => api.post("/attendance/check-in"),
+    meta: { successMessage: "Checked in successfully!" },
     onSuccess: () => refresh(qc, "attendance"),
   });
 
   const checkOut = useMutation({
     mutationFn: () => api.post("/attendance/check-out"),
+    meta: { successMessage: "Check-out recorded!" },
     onSuccess: () => refresh(qc, "attendance"),
   });
 
@@ -48,7 +51,7 @@ export function AttendanceWidget({ compact = false }: { compact?: boolean }) {
   const busy = checkIn.isPending || checkOut.isPending;
 
   if (q.isLoading) {
-    return <div className="skeleton h-28 w-full rounded-2xl" />;
+    return <div className={compact ? "skeleton h-16 w-full rounded-[10px]" : "skeleton h-24 w-full rounded-[12px]"} />;
   }
   if (!d) return err ? <ErrorText error={err} /> : null;
 
@@ -59,27 +62,27 @@ export function AttendanceWidget({ compact = false }: { compact?: boolean }) {
     <div
       className={
         compact
-          ? "card-cream flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+          ? "flex flex-col gap-2.5 rounded-[10px] border border-cream-border bg-gradient-to-r from-[#fffdf7] via-cream to-[#faf3df] px-4 py-3 shadow-[0_1px_2px_rgba(148,112,42,0.05)] sm:flex-row sm:items-center sm:justify-between"
           : "card-hero flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
       }
     >
       {!compact && (
         <div className="pointer-events-none absolute -right-12 -top-12 h-40 w-40 rounded-full bg-gold-500/15 blur-2xl" />
       )}
-      <div className="relative flex min-w-0 items-start gap-3.5 sm:items-center">
+      <div className="relative flex min-w-0 items-start gap-3 sm:items-center">
         <div
           className={
             compact
-              ? "flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gold-100 text-gold-700"
-              : "flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white/12 text-gold-300"
+              ? "flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] bg-gold-100 text-gold-700 ring-1 ring-inset ring-gold-300/70"
+              : "flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] bg-white/12 text-gold-300"
           }
         >
           {d.onLeave ? (
-            <CalendarOff size={22} />
+            <CalendarOff size={compact ? 18 : 20} />
           ) : checkedIn ? (
-            <CheckCircle2 size={22} />
+            <CheckCircle2 size={compact ? 18 : 20} />
           ) : (
-            <Clock size={22} />
+            <Clock size={compact ? 18 : 20} />
           )}
         </div>
         <div className="min-w-0">

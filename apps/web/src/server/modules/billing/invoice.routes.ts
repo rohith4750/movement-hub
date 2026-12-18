@@ -36,7 +36,10 @@ const invoiceBody = z.object({
 });
 
 const listQuery = paginationQuery.extend({
-  status: z.enum(["DRAFT", "ISSUED", "PARTIALLY_PAID", "PAID", "CANCELLED", "REFUNDED"]).optional(),
+  /** DUE = still to collect (ISSUED or PARTIALLY_PAID). */
+  status: z.enum(["DRAFT", "ISSUED", "PARTIALLY_PAID", "PAID", "CANCELLED", "REFUNDED", "DUE"]).optional(),
+  /** Add totals for the whole filtered list (not just this page) to `meta`: outstanding amount, bills to collect, drafts. */
+  summary: z.enum(["true", "false"]).optional(),
   patientId: z.string().uuid().optional(),
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -51,20 +54,29 @@ invoiceRouter.get(
   handler(async (req, res) => {
     const query = q<z.infer<typeof listQuery>>(req);
     const scope = billingScope(req.user, query.therapistId);
-    const where: Prisma.InvoiceWhereInput = {
+    const wanted: Prisma.InvoiceWhereInput["status"] = query.status === "DUE" ? { in: ["ISSUED", "PARTIALLY_PAID"] } : query.status;
+    const base: Prisma.InvoiceWhereInput = {
       deletedAt: null,
-      // A patient never sees a bill the clinic has not issued yet (the front desk may still be editing it).
-      status: isPatient(req) ? (query.status && query.status !== "DRAFT" ? query.status : { not: "DRAFT" }) : query.status,
       ...(scope ? { therapistId: scope === "none" ? null : scope } : {}),
       patientId: scopePatient(req, query.patientId),
       ...(query.from || query.to ? { createdAt: { ...(query.from ? { gte: dayRange(query.from).gte } : {}), ...(query.to ? { lt: dayRange(query.to).lt } : {}) } } : {}),
       ...(query.search ? { OR: [{ invoiceNo: { contains: query.search, mode: "insensitive" } }, { patient: { firstName: { contains: query.search, mode: "insensitive" } } }] } : {}),
     };
-    const [data, total] = await Promise.all([
+    // A patient never sees a bill the clinic has not issued yet (the front desk may still be editing it).
+    const where: Prisma.InvoiceWhereInput = { ...base, status: isPatient(req) ? (query.status && query.status !== "DRAFT" ? wanted : { not: "DRAFT" }) : wanted };
+    const [data, total, summary] = await Promise.all([
       prisma.invoice.findMany({ where, ...paging(query), orderBy: { createdAt: "desc" }, include: { patient: { select: { id: true, patientCode: true, firstName: true, lastName: true } }, therapist: { select: { id: true, user: { select: { name: true } } } } } }),
       prisma.invoice.count({ where }),
+      // Same physio / patient / date / search filters, across every page, whatever status chip is selected.
+      query.summary === "true" && !isPatient(req)
+        ? Promise.all([
+            prisma.invoice.aggregate({ where: { ...base, status: { in: ["ISSUED", "PARTIALLY_PAID"] } }, _sum: { dueAmount: true }, _count: true }),
+            prisma.invoice.count({ where: { ...base, status: "DRAFT" } }),
+          ])
+        : null,
     ]);
-    ok(res, data, meta(query, total));
+    const extra = summary ? { outstanding: Number(summary[0]._sum.dueAmount ?? 0), dueCount: summary[0]._count, draftCount: summary[1] } : {};
+    ok(res, data, { ...meta(query, total), ...extra });
   }),
 );
 

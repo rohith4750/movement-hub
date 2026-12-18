@@ -2,10 +2,13 @@
 
 import { Suspense, useRef, useState, type FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import { ErrorText, Field, PageHeader, Spinner } from "@/components/ui";
+import { MuiCheckbox, MuiDatePicker, MuiSelect, MuiSlider } from "@/components/mui-controls";
 import { api } from "@/lib/api";
+import { refresh } from "@/lib/invalidate";
+import { qk } from "@/lib/query-keys";
 import { fullName } from "@/lib/format";
 import type { Appointment } from "@/lib/types";
 
@@ -23,9 +26,10 @@ export default function NewConsultationPage() {
 /** Consultation + clinical assessment, optionally creating the treatment plan in the same step. */
 function ConsultationForm() {
   const router = useRouter();
+  const qc = useQueryClient();
   const searchParams = useSearchParams();
   const appointmentId = searchParams?.get("appointmentId") ?? "";
-  const appt = useQuery({ queryKey: ["appointment", appointmentId], queryFn: () => api.get<Appointment>(`/appointments/${appointmentId}`), enabled: !!appointmentId });
+  const appt = useQuery({ queryKey: qk.appointment(appointmentId), queryFn: () => api.get<Appointment>(`/appointments/${appointmentId}`), enabled: !!appointmentId });
 
   const [c, setC] = useState({ chiefComplaint: "", symptoms: "", historyOfIllness: "", clinicalImpression: "", recommendations: "", followUpDate: "" });
   const [a, setA] = useState({ painScore: 5, painLocation: "", painType: "", aggravatingFactors: "", relievingFactors: "", posture: "", mobilityStatus: "", gait: "", observations: "", diagnosis: "" });
@@ -39,6 +43,7 @@ function ConsultationForm() {
   const createdPlanId = useRef<string | null>(null);
 
   const save = useMutation({
+    meta: { successMessage: "Consultation saved." },
     mutationFn: async () => {
       const clean = <T extends object>(o: T) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== "" && v !== undefined));
       const planItems = items.filter((i) => i.name.trim()).map((i, n) => ({ ...i, name: i.name.trim(), sortOrder: n }));
@@ -82,7 +87,11 @@ function ConsultationForm() {
       if (current.status !== "COMPLETED") await api.patch(`/appointments/${appointmentId}/complete`);
       return planId ? `/treatment-plans/${planId}` : `/patients/${current.patient.id}`;
     },
-    onSuccess: (to) => router.push(to),
+    // Notes saved, maybe a plan made and the visit completed: the visit, plan and patient pages must show it.
+    onSuccess: (to) => {
+      void refresh(qc, "clinical", "appointments");
+      router.push(to);
+    },
   });
 
   if (!appointmentId) return <ErrorText error="Open this page from an appointment." />;
@@ -105,12 +114,12 @@ function ConsultationForm() {
         <Field label="History of present illness"><textarea className="input" rows={2} value={c.historyOfIllness} onChange={(e) => setC({ ...c, historyOfIllness: e.target.value })} /></Field>
         <Field label="Clinical impression"><textarea className="input" rows={2} value={c.clinicalImpression} onChange={(e) => setC({ ...c, clinicalImpression: e.target.value })} /></Field>
         <Field label="Recommendations"><textarea className="input" rows={2} value={c.recommendations} onChange={(e) => setC({ ...c, recommendations: e.target.value })} /></Field>
-        <Field label="Follow-up date"><input className="input" type="date" value={c.followUpDate} onChange={(e) => setC({ ...c, followUpDate: e.target.value })} /></Field>
+        <Field label="Follow-up date"><MuiDatePicker value={c.followUpDate} clearable onChange={(v) => setC({ ...c, followUpDate: v })} /></Field>
       </div>
 
       <div className="card mb-6 grid gap-4 md:grid-cols-3">
         <h2 className="font-bold md:col-span-3">Clinical assessment</h2>
-        <Field label={`Pain score: ${a.painScore}/10`}><input type="range" min={0} max={10} className="w-full accent-[#c9a14a]" value={a.painScore} onChange={(e) => setA({ ...a, painScore: Number(e.target.value) })} /></Field>
+        <Field label={`Pain score: ${a.painScore}/10`}><MuiSlider min={0} max={10} value={a.painScore} onChange={(v) => setA({ ...a, painScore: v })} /></Field>
         <Field label="Pain location"><input className="input" value={a.painLocation} onChange={(e) => setA({ ...a, painLocation: e.target.value })} /></Field>
         <Field label="Pain type"><input className="input" placeholder="sharp, dull, radiating…" value={a.painType} onChange={(e) => setA({ ...a, painType: e.target.value })} /></Field>
         <Field label="Aggravating factors"><input className="input" value={a.aggravatingFactors} onChange={(e) => setA({ ...a, aggravatingFactors: e.target.value })} /></Field>
@@ -150,7 +159,9 @@ function ConsultationForm() {
       </div>
 
       <div className="card mb-6">
-        <label className="mb-4 flex items-center gap-2 font-bold"><input type="checkbox" checked={makePlan} onChange={(e) => setMakePlan(e.target.checked)} /> Create treatment plan now</label>
+        <div className="mb-4">
+          <MuiCheckbox checked={makePlan} onChange={setMakePlan} label={<span className="font-bold">Create treatment plan now</span>} />
+        </div>
         {makePlan && (
           <div className="grid gap-4 md:grid-cols-3">
             <Field label="Plan title"><input className="input" placeholder="Optional — defaults to the diagnosis" value={plan.title} onChange={(e) => setPlan({ ...plan, title: e.target.value })} /></Field>
@@ -164,9 +175,13 @@ function ConsultationForm() {
               <span className="label">Prescribed treatments</span>
               {items.map((it, i) => (
                 <div key={i} className="mb-2 grid grid-cols-12 gap-2">
-                  <select className="input col-span-3" value={it.category} onChange={(e) => setItems(items.map((x, j) => (j === i ? { ...x, category: e.target.value } : x)))}>
-                    {CATEGORIES.map((cat) => <option key={cat}>{cat}</option>)}
-                  </select>
+                  <div className="col-span-3">
+                    <MuiSelect
+                      value={it.category}
+                      onChange={(v) => setItems(items.map((x, j) => (j === i ? { ...x, category: v } : x)))}
+                      options={CATEGORIES.map((cat) => ({ value: cat, label: cat }))}
+                    />
+                  </div>
                   <input className="input col-span-4" placeholder="Treatment / exercise" value={it.name} onChange={(e) => setItems(items.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
                   <input className="input col-span-1" type="number" placeholder="Sets" value={it.sets ?? ""} onChange={(e) => setItems(items.map((x, j) => (j === i ? { ...x, sets: e.target.value ? Number(e.target.value) : undefined } : x)))} />
                   <input className="input col-span-1" type="number" placeholder="Reps" value={it.reps ?? ""} onChange={(e) => setItems(items.map((x, j) => (j === i ? { ...x, reps: e.target.value ? Number(e.target.value) : undefined } : x)))} />

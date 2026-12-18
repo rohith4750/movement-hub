@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Eye, EyeOff, KeyRound } from "lucide-react";
 import { api } from "@/lib/api";
+import { refresh } from "@/lib/invalidate";
 import { ErrorText, Field, Modal } from "./ui";
 
 export const PIN_LENGTH = 6;
@@ -53,10 +54,10 @@ export function SetPinModal({ user, onClose }: { user: { id: string; name: strin
   const [pin, setPin] = useState("");
   const [confirm, setConfirm] = useState("");
   const m = useMutation({
+    meta: { successMessage: "Mobile app PIN updated!" },
     mutationFn: () => api.post(`/users/${user!.id}/pin`, { pin }),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["users"] });
-      qc.invalidateQueries({ queryKey: ["therapists"] });
+      void refresh(qc, "staff");
       setPin("");
       setConfirm("");
       onClose();

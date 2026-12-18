@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { hasRole, useAuth } from "./auth";
+import { pagedListOptions } from "./paged";
 import { qk } from "./query-keys";
 import type {
   VisitCharge,
@@ -171,11 +172,10 @@ export function usePatient(id: string | undefined) {
   return useQuery({ ...patientOptions(id ?? ""), enabled: !!id });
 }
 
-/** The Patients tab's list. `mine` = a physio's own patients; a typed search always looks at everyone (see the tab). */
-export const patientListOptions = (search: string, mine: boolean) => ({
-  queryKey: qk.patients.list("tab", { search, mine }),
-  queryFn: () => api.page<PatientListItem>("/patients", { search: search || undefined, limit: 40, sort: "createdAt:desc", mine: mine ? "true" : undefined }),
-});
+/** The Patients tab's list, page by page. `mine` = a physio's own patients; a typed search always looks at everyone (see the tab). */
+export const patientListKey = (search: string, mine: boolean) => qk.patients.paged("tab", { search, mine });
+export const patientListParams = (search: string, mine: boolean) => ({ search: search || undefined, sort: "createdAt:desc", mine: mine ? "true" : undefined });
+export const patientListOptions = (search: string, mine: boolean) => pagedListOptions<PatientListItem>(patientListKey(search, mine), "/patients", patientListParams(search, mine));
 
 export function useActivePlans(patientId: string | undefined) {
   return useQuery({

@@ -55,18 +55,52 @@ export function useRefresh() {
  * background, so navigation isn't delayed), then runs `onSuccess`. Errors stay on `.error`
  * for the screen's ErrorBox.
  */
+type Snapshot = [QueryKey, unknown][];
+/** Edit every cached query matching `filter` (e.g. { queryKey: qk.appointments.all() }) with `update`. */
+export type OptimisticEdit = (filter: { queryKey: QueryKey }, update: (data: any) => unknown) => void;
+
 export function useAction<TData = unknown, TVars = void>(
   fn: (vars: TVars) => Promise<TData>,
-  opts: { refresh?: RefreshGroup[]; onSuccess?: (data: TData, vars: TVars) => void; onError?: (e: Error, vars: TVars) => void } = {},
+  opts: {
+    refresh?: RefreshGroup[];
+    onSuccess?: (data: TData, vars: TVars) => void;
+    onError?: (e: Error, vars: TVars) => void;
+    /**
+     * Change the cached data straight away, before the server answers, so a tap shows its result instantly on a slow
+     * connection. Return nothing; if the request fails, every query touched here is put back as it was.
+     */
+    optimistic?: (edit: OptimisticEdit, vars: TVars) => void;
+  } = {},
 ) {
   const qc = useQueryClient();
-  const m = useMutation<TData, Error, TVars>({
+  const m = useMutation<TData, Error, TVars, Snapshot>({
     mutationFn: fn,
+    onMutate: opts.optimistic
+      ? async (vars) => {
+          const snapshot: Snapshot = [];
+          const optimistic = opts.optimistic;
+          if (optimistic) {
+            const edit: OptimisticEdit = (filter, update) => {
+              void qc.cancelQueries(filter);
+              for (const [key, data] of qc.getQueriesData(filter)) {
+                snapshot.push([key, data]);
+                if (data !== undefined) qc.setQueryData(key, update(data));
+              }
+            };
+            optimistic(edit, vars);
+          }
+          return snapshot;
+        }
+      : undefined,
     onSuccess: (data, vars) => {
       if (opts.refresh?.length) void refresh(qc, ...opts.refresh);
       opts.onSuccess?.(data, vars);
     },
-    onError: opts.onError,
+    onError: (e, vars, snapshot) => {
+      for (const [key, data] of snapshot ?? []) qc.setQueryData(key, data);
+      if (opts.refresh?.length) void refresh(qc, ...opts.refresh);
+      opts.onError?.(e, vars);
+    },
   });
   // While an error is showing, the first edit to any field on the screen clears it.
   const hasError = m.isError;

@@ -7,6 +7,7 @@ import clsx from "clsx";
 import { AlertCircle, CalendarCheck2, Phone } from "lucide-react";
 import { Empty, ErrorText, PageHeader, Spinner, Stat, StatusBadge, Tabs } from "@/components/ui";
 import { api } from "@/lib/api";
+import { qk } from "@/lib/query-keys";
 import { date as fmtDate, fullName, label, time, today } from "@/lib/format";
 
 type AttendanceMark = "PRESENT" | "ABSENT" | "CANCELLED" | "NOT_MARKED" | "UPCOMING";
@@ -60,9 +61,9 @@ export default function PatientAttendancePage({ params }: { params: Promise<{ id
   const { id } = use(params);
   const [scope, setScope] = useState<"plan" | "all">("plan");
 
-  const patient = useQuery({ queryKey: ["patient", id], queryFn: () => api.get<PatientLite>(`/patients/${id}`) });
+  const patient = useQuery({ queryKey: qk.patient(id), queryFn: () => api.get<PatientLite>(`/patients/${id}`) });
   const q = useQuery({
-    queryKey: ["patient-attendance", id],
+    queryKey: qk.patientAttendance(id),
     queryFn: () => api.get<PatientAttendanceRes>(`/patients/${id}/attendance`),
   });
 

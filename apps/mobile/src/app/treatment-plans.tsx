@@ -1,13 +1,13 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { goBack, RequireRole } from "@/components/form";
-import { Badge, Button, Card, Chips, Empty, ErrorBox, Input, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
+import { Badge, Button, Card, Chips, Empty, ErrorBox, Input, LoadMore, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
 import { useHasRole } from "@/lib/auth";
-import { api } from "@/lib/api";
 import { fullName, shortDate } from "@/lib/format";
+import { useListValue } from "@/lib/list-state";
+import { usePagedList } from "@/lib/paged";
 import { qk } from "@/lib/query-keys";
 import { colors, radius, space } from "@/theme";
 
@@ -35,25 +35,24 @@ export default function TreatmentPlans() {
 
 function PlansList() {
   const canCreate = useHasRole("PHYSIOTHERAPIST", "ADMIN");
-  const [status, setStatus] = useState<Status>("ACTIVE");
-  const [search, setSearch] = useState("");
-  const [debounced, setDebounced] = useState("");
+  // Remembered while signed in, so opening a plan and coming back shows the same list.
+  const [status, setStatus] = useListValue<Status>("plans", "status", "ACTIVE");
+  const [search, setSearch] = useListValue<string>("plans", "search", "");
+  const [debounced, setDebounced] = useState(search.trim());
   useEffect(() => {
     const t = setTimeout(() => setDebounced(search.trim()), 300);
     return () => clearTimeout(t);
   }, [search]);
 
-  const q = useQuery({
-    queryKey: qk.plans.list({ status, search: debounced }),
-    queryFn: () => api.page<PlanRow>("/treatment-plans", { status: status === "all" ? undefined : status, search: debounced || undefined, limit: 100 }),
-  });
-  const rows = q.data?.data ?? [];
+  const q = usePagedList<PlanRow>(qk.plans.paged({ status, search: debounced }), "/treatment-plans", { status: status === "all" ? undefined : status, search: debounced || undefined });
+  const rows = q.items;
 
   return (
     <Screen
       edges={["top", "bottom"]}
-      refreshing={q.isRefetching}
+      refreshing={q.isRefetching && !q.isFetchingNextPage}
       onRefresh={() => q.refetch()}
+      onEndReached={q.loadMore}
       footer={canCreate ? <Button title="New plan" variant="gold" icon="add-circle-outline" onPress={() => router.push("/plan/new")} /> : undefined}
     >
       <TopBar title="Treatment plans" onBack={() => goBack("/more")} />
@@ -88,8 +87,7 @@ function PlansList() {
       ) : rows.length === 0 ? (
         <Empty icon="clipboard-outline" title="No plans" message={debounced ? "Try a different search." : undefined} />
       ) : (
-        <View style={{ gap: space.sm }}>
-          {q.data && q.data.meta.total > rows.length ? <Muted style={{ fontSize: 12 }}>Showing {rows.length} of {q.data.meta.total}. Search to narrow down.</Muted> : null}
+        <View style={[{ gap: space.sm }, q.stale && { opacity: 0.6 }]}>
           {rows.map((p) => (
             <Pressable key={p.id} onPress={() => router.push({ pathname: "/plan/[id]", params: { id: p.id } })} accessibilityRole="button" accessibilityLabel={`${p.title}, ${fullName(p.patient)}`}>
               <Card>
@@ -107,6 +105,7 @@ function PlansList() {
               </Card>
             </Pressable>
           ))}
+          <LoadMore shown={rows.length} total={q.total} hasMore={!!q.hasNextPage} loading={q.isFetchingNextPage} onPress={q.loadMore} />
         </View>
       )}
     </Screen>

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { CalendarPlus, Search, Trash2, UserPlus, Users } from "lucide-react";
 import { PatientForm } from "@/components/patient-form";
@@ -11,25 +11,33 @@ import { hasRole, useAuth } from "@/lib/auth-store";
 import { ageFrom, date, fullName, label } from "@/lib/format";
 import type { Patient } from "@/lib/types";
 import { refresh } from "@/lib/invalidate";
+import { staleClass, usePagedQuery } from "@/lib/list-query";
+import { useListState } from "@/lib/list-state";
+import { qk } from "@/lib/query-keys";
+import { useDebounced } from "@/lib/use-debounced";
 
 export default function PatientsPage() {
   const qc = useQueryClient();
   const user = useAuth((s) => s.user);
   const canDelete = hasRole(user, "ADMIN");
   const canBook = hasRole(user, "ADMIN", "RECEPTIONIST");
-  const [search, setSearch] = useState("");
-  const [page, setPage] = useState(1);
+  // Search, page and filter are remembered while signed in, so coming back from a patient shows the same list.
+  const [search, setSearch] = useListState("patients", "search", "");
+  const [page, setPage] = useListState("patients", "page", 1);
   // Physios start on their own regular patients.
   const isPhysio = user?.role === "PHYSIOTHERAPIST";
-  const [mine, setMine] = useState(isPhysio);
+  const [mine, setMine] = useListState("patients", "mine", isPhysio);
+  const term = useDebounced(search.trim());
   const [open, setOpen] = useState(false);
   const [deleting, setDeleting] = useState<Patient | null>(null);
-  const { data, isLoading, error } = useQuery({
-    queryKey: ["patients", search, page, mine],
-    queryFn: () => api.page<Patient>("/patients", { search, page, mine: isPhysio && mine ? "true" : undefined }),
-  });
+  const { data, isLoading, error, isPlaceholderData } = usePagedQuery(
+    (pg) => qk.patients.list({ search: term, page: pg, mine: isPhysio && mine }),
+    (pg) => api.page<Patient>("/patients", { search: term || undefined, page: pg, mine: isPhysio && mine ? "true" : undefined }),
+    page,
+  );
   const remove = useMutation({
     mutationFn: (p: Patient) => api.del(`/patients/${p.id}`),
+    meta: { successMessage: "Patient deleted." },
     onSuccess: () => {
       refresh(qc, "patients");
       setDeleting(null);
@@ -94,7 +102,7 @@ export default function PatientsPage() {
         ) : !data?.data.length ? (
           <Empty icon={Users}>No patients found.</Empty>
         ) : (
-          <>
+          <div className={staleClass(isPlaceholderData)} aria-busy={isPlaceholderData}>
             {/* Tablet / Desktop table */}
             <div className="hidden table-wrap md:block">
               <table className="table">
@@ -231,7 +239,7 @@ export default function PatientsPage() {
                 </div>
               ))}
             </div>
-          </>
+          </div>
         )}
         {data && <Pager page={page} totalPages={data.meta.totalPages} onChange={setPage} />}
       </div>

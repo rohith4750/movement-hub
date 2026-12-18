@@ -5,6 +5,7 @@ import { useState, type FormEvent } from "react";
 import { CalendarCheck2, ClipboardCheck, Eye, EyeOff, ShieldCheck, Smartphone, Tv } from "lucide-react";
 import { Logo } from "@/components/shell";
 import { ErrorText, Field } from "@/components/ui";
+import { useFeedback } from "@/components/providers";
 import { api } from "@/lib/api";
 import { useAuth, type SessionUser } from "@/lib/auth-store";
 
@@ -21,6 +22,7 @@ const HIGHLIGHTS = [
 export default function LoginPage() {
   const router = useRouter();
   const setSession = useAuth((s) => s.setSession);
+  const { notify } = useFeedback();
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
@@ -34,9 +36,11 @@ export default function LoginPage() {
     try {
       const s = await api.post<Session>("/auth/login", { identifier: identifier.trim(), password });
       setSession(s);
+      notify(`Welcome back, ${s.user.name.split(" ")[0]}!`);
       router.replace("/dashboard");
     } catch (err) {
       setError(err);
+      notify(err instanceof Error ? err.message : "Sign in failed", "error");
     } finally {
       setBusy(false);
     }

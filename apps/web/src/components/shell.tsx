@@ -14,6 +14,7 @@ import {
   CalendarClock,
   CalendarDays,
   CalendarOff,
+  CalendarPlus,
   ClipboardCheck,
   ClipboardList,
   CreditCard,
@@ -30,61 +31,60 @@ import {
   X,
 } from "lucide-react";
 import { api } from "@/lib/api";
-import { hasRole, useAuth, type Role } from "@/lib/auth-store";
+import { qk } from "@/lib/query-keys";
+import { useAuth } from "@/lib/auth-store";
 import { dateTime, label } from "@/lib/format";
+import { can, homeForRole, type Permission } from "@/lib/permissions";
 import { Avatar } from "./ui";
+import { useFeedback } from "./providers";
 
-type NavItem = { href: string; label: string; icon: typeof Home; roles: Role[] };
+type NavItem = { href: string; label: string; icon: typeof Home; perm: Permission; external?: boolean };
 
-/** Sidebar, grouped the way the clinic works. Sections with no visible items are hidden. */
-const NAV: { section: string; items: NavItem[] }[] = [
-  {
-    section: "Overview",
-    items: [
-      { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, roles: ["ADMIN", "RECEPTIONIST", "PHYSIOTHERAPIST", "ACCOUNTANT"] },
-      { href: "/planner", label: "Day Planner", icon: ClipboardCheck, roles: ["ADMIN", "RECEPTIONIST"] },
-      { href: "/schedule", label: "Schedule", icon: CalendarDays, roles: ["ADMIN", "RECEPTIONIST", "PHYSIOTHERAPIST"] },
-    ],
-  },
-  {
-    section: "Front desk",
-    items: [
-      { href: "/appointments", label: "Appointments", icon: CalendarClock, roles: ["ADMIN", "RECEPTIONIST", "PHYSIOTHERAPIST", "PATIENT"] },
-      { href: "/patients", label: "Patients", icon: Users, roles: ["ADMIN", "RECEPTIONIST", "PHYSIOTHERAPIST", "ACCOUNTANT"] },
-      { href: "/home-visits", label: "Home Visits", icon: Home, roles: ["ADMIN", "RECEPTIONIST", "PHYSIOTHERAPIST"] },
-      { href: "/tv", label: "Waiting TV Board", icon: Tv, roles: ["ADMIN", "RECEPTIONIST", "PHYSIOTHERAPIST"] },
-    ],
-  },
-  {
-    section: "Clinical",
-    items: [
-      { href: "/therapy-sessions", label: "Therapy Sessions", icon: Activity, roles: ["ADMIN", "PHYSIOTHERAPIST", "RECEPTIONIST"] },
-      { href: "/treatment-plans", label: "Treatment Plans", icon: ClipboardList, roles: ["ADMIN", "PHYSIOTHERAPIST", "RECEPTIONIST", "PATIENT"] },
-    ],
-  },
-  {
-    section: "Team & HR",
-    items: [
-      { href: "/attendance", label: "Attendance", icon: CalendarCheck2, roles: ["ADMIN", "RECEPTIONIST", "PHYSIOTHERAPIST", "ACCOUNTANT"] },
-      { href: "/leave", label: "Leave", icon: CalendarOff, roles: ["ADMIN", "PHYSIOTHERAPIST"] },
-    ],
-  },
-  {
-    section: "Finance",
-    items: [
-      { href: "/billing", label: "Billing", icon: CreditCard, roles: ["ADMIN", "ACCOUNTANT", "RECEPTIONIST", "PATIENT"] },
-      { href: "/packages", label: "Packages", icon: Package, roles: ["ADMIN", "RECEPTIONIST", "ACCOUNTANT", "PATIENT"] },
-      { href: "/reports", label: "Reports & Analytics", icon: BarChart3, roles: ["ADMIN", "ACCOUNTANT"] },
-    ],
-  },
-  {
-    section: "Administration",
-    items: [
-      { href: "/therapists", label: "Therapists", icon: Stethoscope, roles: ["ADMIN", "RECEPTIONIST"] },
-      { href: "/staff", label: "Staff", icon: UserCog, roles: ["ADMIN"] },
-      { href: "/settings", label: "Settings", icon: Settings, roles: ["SUPER_ADMIN"] },
-    ],
-  },
+const ITEMS = {
+  dashboard: { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, perm: "dashboard.view" },
+  planner: { href: "/planner", label: "Day Planner", icon: ClipboardCheck, perm: "planner.use" },
+  schedule: { href: "/schedule", label: "Schedule", icon: CalendarDays, perm: "schedule.view" },
+  book: { href: "/appointments/book", label: "Book Visit", icon: CalendarPlus, perm: "appointments.book" },
+  appointments: { href: "/appointments", label: "Appointments", icon: CalendarClock, perm: "appointments.view" },
+  patients: { href: "/patients", label: "Patients", icon: Users, perm: "patients.view" },
+  homeVisits: { href: "/home-visits", label: "Home Visits", icon: Home, perm: "homeVisits.view" },
+  tv: { href: "/tv", label: "Waiting TV Board", icon: Tv, perm: "tv.view", external: true },
+  sessions: { href: "/therapy-sessions", label: "Therapy Sessions", icon: Activity, perm: "sessions.view" },
+  plans: { href: "/treatment-plans", label: "Treatment Plans", icon: ClipboardList, perm: "plans.view" },
+  attendance: { href: "/attendance", label: "Attendance", icon: CalendarCheck2, perm: "attendance.me" },
+  myAttendance: { href: "/attendance", label: "My Attendance", icon: CalendarCheck2, perm: "attendance.me" },
+  leave: { href: "/leave", label: "Leave Approvals", icon: CalendarOff, perm: "leave.manage" },
+  myLeave: { href: "/leave", label: "My Leave", icon: CalendarOff, perm: "leave.me" },
+  billing: { href: "/billing", label: "Billing", icon: CreditCard, perm: "billing.view" },
+  packages: { href: "/packages", label: "Packages", icon: Package, perm: "packages.view" },
+  reports: { href: "/reports", label: "Reports & Analytics", icon: BarChart3, perm: "reports.view" },
+  therapists: { href: "/therapists", label: "Therapists", icon: Stethoscope, perm: "therapists.view" },
+  staff: { href: "/staff", label: "Staff & Permissions", icon: UserCog, perm: "staff.manage" },
+  settings: { href: "/settings", label: "Settings", icon: Settings, perm: "settings.manage" },
+} satisfies Record<string, NavItem>;
+
+const ADMIN_NAV: { section: string; items: NavItem[] }[] = [
+  { section: "Overview", items: [ITEMS.dashboard, ITEMS.planner, ITEMS.schedule] },
+  { section: "Front desk", items: [ITEMS.appointments, ITEMS.patients, ITEMS.homeVisits, ITEMS.tv] },
+  { section: "Clinical", items: [ITEMS.sessions, ITEMS.plans] },
+  { section: "Team & HR", items: [ITEMS.attendance, ITEMS.leave] },
+  { section: "Finance", items: [ITEMS.billing, ITEMS.packages, ITEMS.reports] },
+  { section: "Administration", items: [ITEMS.therapists, ITEMS.staff, ITEMS.settings] },
+];
+
+/**
+ * Clean, no-scroll physiotherapist navigation: only the tools a physio uses daily.
+ * (Book Visit, My Attendance, TV Board stay 1 click away via Dashboard / top check-in pill / action buttons.)
+ */
+const THERAPIST_NAV: { section: string; items: NavItem[] }[] = [
+  { section: "My work", items: [ITEMS.dashboard, ITEMS.appointments, ITEMS.sessions, ITEMS.plans, ITEMS.myLeave] },
+  { section: "Clinic", items: [ITEMS.patients, ITEMS.planner, ITEMS.schedule, ITEMS.homeVisits] },
+  { section: "Finance", items: [ITEMS.billing, ITEMS.packages, ITEMS.reports] },
+];
+
+const PATIENT_NAV: { section: string; items: NavItem[] }[] = [
+  { section: "My care", items: [ITEMS.appointments, ITEMS.plans] },
+  { section: "Billing", items: [ITEMS.billing, ITEMS.packages] },
 ];
 
 export function Logo({ size = 44 }: { size?: number }) {
@@ -114,6 +114,7 @@ interface MyAttendanceLite {
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { user, accessToken, refreshToken, clear } = useAuth();
+  const { notify } = useFeedback();
   const router = useRouter();
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
@@ -141,20 +142,20 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const isStaff = !!user && user.role !== "PATIENT";
   const myAtt = useQuery({
-    queryKey: ["attendance-me"],
+    queryKey: qk.attendance.me(),
     queryFn: () => api.get<MyAttendanceLite>("/attendance/me"),
     enabled: hydrated && !!accessToken && isStaff,
     staleTime: 60_000,
   });
   const notifs = useQuery({
-    queryKey: ["notifications-me"],
+    queryKey: qk.notificationsMe(),
     queryFn: () => api.page<NotifItem>("/notifications/me", { page: 1, limit: 8 }),
     enabled: hydrated && !!accessToken && notifOpen,
   });
   const pendingLeaves = useQuery({
-    queryKey: ["leave-pending-count"],
+    queryKey: qk.leave.pendingCount(),
     queryFn: () => api.get<{ id: string }[]>("/leave/requests", { status: "PENDING" }),
-    enabled: hydrated && !!accessToken && hasRole(user, "ADMIN"),
+    enabled: hydrated && !!accessToken && can(user, "leave.manage"),
     staleTime: 60_000,
   });
 
@@ -167,23 +168,53 @@ export function AppShell({ children }: { children: ReactNode }) {
       /* already logged out */
     }
     clear();
+    notify("Signed out", "info");
     router.replace("/login");
   };
 
-  const sections = NAV.map((s) => ({ ...s, items: s.items.filter((n) => hasRole(user, ...n.roles)) })).filter((s) => s.items.length);
-  const isActive = (href: string) => pathname === href || !!pathname?.startsWith(`${href}/`);
+  const baseNav =
+    user.role === "PHYSIOTHERAPIST"
+      ? THERAPIST_NAV
+      : user.role === "PATIENT"
+      ? PATIENT_NAV
+      : ADMIN_NAV;
+
+  const sections = baseNav
+    .map((s) => ({ ...s, items: s.items.filter((n) => can(user, n.perm)) }))
+    .filter((s) => s.items.length);
+
+  const isActive = (href: string) => {
+    if (href === "/appointments/book") return pathname === "/appointments/book";
+    if (href === "/appointments") return pathname === "/appointments" || (!!pathname?.startsWith("/appointments/") && pathname !== "/appointments/book");
+    return pathname === href || !!pathname?.startsWith(`${href}/`);
+  };
+
   const allItems = sections.flatMap((s) => s.items);
   const currentNav = allItems.find((n) => isActive(n.href));
   const pendingLeaveCount = pendingLeaves.data?.length ?? 0;
 
-  // Bottom bar items for phones/tablets (< lg)
-  const mobileTabDefs: NavItem[] = [
-    { href: "/dashboard", label: "Home", icon: LayoutDashboard, roles: ["ADMIN", "RECEPTIONIST", "PHYSIOTHERAPIST", "ACCOUNTANT"] },
-    { href: "/appointments", label: "Visits", icon: CalendarClock, roles: ["ADMIN", "RECEPTIONIST", "PHYSIOTHERAPIST", "PATIENT"] },
-    { href: "/patients", label: "Patients", icon: Users, roles: ["ADMIN", "RECEPTIONIST", "PHYSIOTHERAPIST", "ACCOUNTANT"] },
-    { href: "/attendance", label: "Check-in", icon: CalendarCheck2, roles: ["ADMIN", "RECEPTIONIST", "PHYSIOTHERAPIST", "ACCOUNTANT"] },
-  ];
-  const mobileTabs = mobileTabDefs.filter((t) => hasRole(user, ...t.roles));
+  // Tailored mobile bottom navigation per role
+  const mobileTabs: NavItem[] =
+    user.role === "PHYSIOTHERAPIST"
+      ? [
+          { ...ITEMS.dashboard, label: "My day" },
+          { ...ITEMS.appointments, label: "Visits" },
+          { ...ITEMS.patients, label: "Patients" },
+          { ...ITEMS.sessions, label: "Sessions" },
+        ]
+      : user.role === "PATIENT"
+      ? [
+          { ...ITEMS.appointments, label: "Visits" },
+          { ...ITEMS.plans, label: "Plans" },
+          { ...ITEMS.billing, label: "Bills" },
+          { ...ITEMS.packages, label: "Packages" },
+        ]
+      : [
+          { ...ITEMS.dashboard, label: "Home" },
+          { ...ITEMS.appointments, label: "Visits" },
+          { ...ITEMS.patients, label: "Patients" },
+          { ...ITEMS.attendance, label: "Check-in" },
+        ].filter((t) => can(user, t.perm));
 
   const attPill = (() => {
     if (!myAtt.data) return null;
@@ -199,16 +230,16 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Fixed navy sidebar (desktop static, mobile slide-over drawer) */}
       <aside
         className={clsx(
-          "fixed inset-y-0 left-0 z-40 flex w-68 shrink-0 transform flex-col bg-gradient-to-b from-navy-900 via-navy-800 to-navy-950 text-white shadow-2xl transition-transform duration-200 lg:static lg:w-64 lg:translate-x-0 lg:shadow-none",
+          "fixed inset-y-0 left-0 z-40 flex w-60 shrink-0 transform flex-col bg-gradient-to-b from-navy-900 via-navy-800 to-navy-950 text-white shadow-2xl transition-transform duration-200 lg:static lg:w-56 lg:translate-x-0 lg:shadow-none",
           open ? "translate-x-0" : "-translate-x-full",
         )}
       >
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-4 py-4">
-          <Link href="/dashboard" className="flex min-w-0 items-center gap-3">
-            <Logo size={40} />
+        <div className="flex shrink-0 items-center justify-between gap-2.5 border-b border-white/10 px-3 py-3">
+          <Link href={homeForRole(user.role)} className="flex min-w-0 items-center gap-2.5">
+            <Logo size={34} />
             <div className="min-w-0">
-              <div className="truncate text-sm font-bold tracking-wider text-white">MOVEMENT HUB</div>
-              <div className="truncate text-[10px] font-medium uppercase tracking-[0.16em] text-gold-300">
+              <div className="truncate text-[13px] font-bold tracking-wider text-white">MOVEMENT HUB</div>
+              <div className="truncate text-[9px] font-medium uppercase tracking-[0.15em] text-gold-300">
                 Physiotherapy &amp; Rehab
               </div>
             </div>
@@ -216,37 +247,37 @@ export function AppShell({ children }: { children: ReactNode }) {
           <button
             type="button"
             onClick={() => setOpen(false)}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-white/70 hover:bg-white/10 hover:text-white lg:hidden"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-white/70 hover:bg-white/10 hover:text-white lg:hidden"
             aria-label="Close menu"
           >
-            <X size={18} />
+            <X size={16} />
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-3">
+        <nav className="flex-1 overflow-y-auto px-2 py-2">
           {sections.map(({ section, items }) => (
-            <div key={section} className="mb-3">
-              <div className="px-3 pb-1.5 pt-2 text-[10px] font-bold uppercase tracking-[0.16em] text-gold-300/75">
+            <div key={section} className="mb-1.5">
+              <div className="px-2.5 pb-1 pt-1.5 text-[9.5px] font-bold uppercase tracking-[0.15em] text-gold-300/70">
                 {section}
               </div>
               <div className="space-y-0.5">
-                {items.map(({ href, label: l, icon: Icon }) => {
+                {items.map(({ href, label: l, icon: Icon, external }) => {
                   const active = isActive(href);
-                  const badgeCount = href === "/leave" ? pendingLeaveCount : 0;
+                  const badgeCount = href === "/leave" && can(user, "leave.manage") ? pendingLeaveCount : 0;
                   return (
                     <Link
-                      key={href}
+                      key={`${section}-${href}-${l}`}
                       href={href}
-                      target={href === "/tv" ? "_blank" : undefined}
+                      target={external ? "_blank" : undefined}
                       aria-current={active ? "page" : undefined}
                       className={clsx(
-                        "group flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] font-medium transition",
+                        "group flex items-center gap-2.5 rounded-[6px] px-2.5 py-1.5 text-[12.5px] font-medium transition",
                         active
-                          ? "bg-gold-500 font-semibold text-navy-950 shadow-[0_4px_14px_rgba(201,161,74,0.35)]"
+                          ? "bg-gold-500 font-semibold text-navy-950 shadow-[0_2px_10px_rgba(201,161,74,0.3)]"
                           : "text-white/80 hover:bg-white/10 hover:text-white",
                       )}
                     >
-                      <Icon size={17} className={active ? "text-navy-950" : "text-white/65 group-hover:text-gold-300"} />
+                      <Icon size={15} className={active ? "text-navy-950" : "text-white/65 group-hover:text-gold-300"} />
                       <span className="flex-1 truncate">{l}</span>
                       {badgeCount > 0 && (
                         <span
@@ -267,8 +298,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         </nav>
 
         {/* Bottom user card */}
-        <div className="shrink-0 border-t border-white/10 p-3">
-          <div className="flex items-center gap-3 rounded-xl bg-white/8 px-3 py-2.5">
+        <div className="shrink-0 border-t border-white/10 p-2">
+          <div className="flex items-center gap-2 rounded-[6px] bg-white/8 px-2.5 py-1.5">
             <Link href="/account" className="flex min-w-0 flex-1 items-center gap-2.5 hover:opacity-90">
               <Avatar name={user.name} color="#c9a14a" size="sm" />
               <div className="min-w-0">
@@ -299,7 +330,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Main area */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Sticky translucent top toolbar */}
-        <header className="z-20 flex shrink-0 items-center justify-between gap-3 border-b border-[#e3e8f0] bg-white/90 px-3 py-2.5 backdrop-blur-md sm:px-5 sm:py-3">
+        <header className="z-20 flex shrink-0 items-center justify-between gap-3 border-b border-[#e3e8f0] bg-white/90 px-3 py-1.5 backdrop-blur-md sm:px-4 sm:py-2">
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
@@ -317,7 +348,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 {currentNav?.label ?? "Movement Hub"}
               </div>
               <div className="hidden text-[11px] font-medium text-muted sm:block">
-                Move better. Live better.
+                {label(user.role)} · Move better. Live better.
               </div>
             </div>
           </div>
@@ -409,13 +440,13 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         {/* Scrollable page body */}
         <main className="flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-[1440px] p-3.5 pb-6 sm:p-5 lg:p-6">
+          <div className="mx-auto w-full max-w-[1440px] p-3 pb-5 sm:p-4">
             {children}
           </div>
         </main>
 
         {/* Desktop footer */}
-        <footer className="hidden shrink-0 items-center justify-between gap-2 border-t border-[#e3e8f0] bg-white px-5 py-2 text-[11px] text-muted lg:flex">
+        <footer className="hidden shrink-0 items-center justify-between gap-2 border-t border-[#e3e8f0] bg-white px-4 py-1.5 text-[11px] text-muted lg:flex">
           <span>© {new Date().getFullYear()} Movement Hub – Physiotherapy &amp; Rehab</span>
           <span className="font-semibold text-gold-700">Move better. Live better.</span>
         </footer>

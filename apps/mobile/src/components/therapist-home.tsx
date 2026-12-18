@@ -10,6 +10,7 @@ import { Badge, BrandHeader, Button, Caption, Card, Chips, Empty, ErrorBox, Mute
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { confirm } from "@/lib/confirm";
+import { qk } from "@/lib/query-keys";
 import { useAction } from "@/lib/refresh";
 import { addDays, date, fullName, greeting, label, time, today } from "@/lib/format";
 import { appointmentsOnOptions, patientListOptions, patientOptions, sessionOptions, useAppointmentsOn } from "@/lib/queries";
@@ -86,7 +87,7 @@ export function TherapistHome() {
   useEffect(() => {
     if (!loaded || everyone || !myTherapistId) return;
     void qc.prefetchQuery(appointmentsOnOptions(addDays(today(), 1), myTherapistId));
-    void qc.prefetchQuery(patientListOptions("", true));
+    void qc.prefetchInfiniteQuery(patientListOptions("", true));
   }, [loaded, everyone, myTherapistId, qc]);
 
   return (
@@ -238,12 +239,20 @@ function UpcomingCard({ a, step, showPhysio, canMark }: { a: Appointment; step: 
  */
 function MarkAttendance({ a, dark }: { a: Appointment; dark?: boolean }) {
   const mark = useAction(
-    async (to: "check-in" | "no-show") => {
-      if (to === "no-show" && !(await confirm(`${fullName(a.patient)} did not come?`, "This session is marked absent.", "Absent", true))) return null;
-      return api.patch(`/appointments/${a.id}/${to}`);
+    (to: "check-in" | "no-show") => api.patch(`/appointments/${a.id}/${to}`),
+    {
+      refresh: ["appointments"],
+      // The card moves on at once (Arrived / into Finished); put back if the server says no.
+      optimistic: (edit, to) =>
+        edit({ queryKey: qk.appointments.all() }, (page: { data?: Appointment[] } | undefined) =>
+          page && Array.isArray(page.data) ? { ...page, data: page.data.map((x) => (x.id === a.id ? { ...x, status: to === "check-in" ? "CHECKED_IN" : "NO_SHOW" } : x)) } : page,
+        ),
     },
-    { refresh: ["appointments"] },
   );
+  // Ask before the card changes, so "Cancel" leaves it untouched.
+  const markAbsent = async () => {
+    if (await confirm(`${fullName(a.patient)} did not come?`, "This session is marked absent.", "Absent", true)) mark.mutate("no-show");
+  };
   if (!REGULAR.includes(a.type) || (a.status !== "SCHEDULED" && a.status !== "CONFIRMED")) return null;
   const busy = mark.isPending;
   return (
@@ -254,7 +263,7 @@ function MarkAttendance({ a, dark }: { a: Appointment; dark?: boolean }) {
           <Ionicons name="checkmark" size={16} color={colors.success} />
           <Text weight="bold" style={{ fontSize: 13, color: colors.success }}>Present</Text>
         </Pressable>
-        <Pressable onPress={() => mark.mutate("no-show")} disabled={busy} accessibilityRole="button" accessibilityLabel={`Mark ${fullName(a.patient)} absent`} style={[styles.markBtn, { backgroundColor: colors.dangerBg, borderColor: "#FECDD3" }, busy && { opacity: 0.5 }]}>
+        <Pressable onPress={() => void markAbsent()} disabled={busy} accessibilityRole="button" accessibilityLabel={`Mark ${fullName(a.patient)} absent`} style={[styles.markBtn, { backgroundColor: colors.dangerBg, borderColor: "#FECDD3" }, busy && { opacity: 0.5 }]}>
           <Ionicons name="close" size={16} color={colors.danger} />
           <Text weight="bold" style={{ fontSize: 13, color: colors.danger }}>Absent</Text>
         </Pressable>

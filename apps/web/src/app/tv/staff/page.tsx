@@ -6,6 +6,8 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
 import { ArrowLeft, Bell, CheckCircle2, Clock, Key, ShieldCheck, UserCheck, Users } from "lucide-react";
 import { api } from "@/lib/api";
+import { refresh } from "@/lib/invalidate";
+import { qk } from "@/lib/query-keys";
 
 interface StaffAppointment {
   id: string;
@@ -75,7 +77,7 @@ export default function TvStaffWallPage() {
 
   // Fetch staff wall feed
   const { data, error, isLoading } = useQuery<StaffData>({
-    queryKey: ["tv-staff", savedKey],
+    queryKey: qk.tv.staff(savedKey ?? ""),
     queryFn: async () => {
       const url = savedKey ? `/api/v1/tv/staff?key=${encodeURIComponent(savedKey)}` : `/api/v1/tv/staff`;
       const res = await fetch(url);
@@ -101,9 +103,9 @@ export default function TvStaffWallPage() {
       if (!res.ok) throw new Error("Call failed");
       return res.json();
     },
+    meta: { successMessage: "Patient called to waiting room screen." },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["tv-staff"] });
-      qc.invalidateQueries({ queryKey: ["tv-board"] });
+      void refresh(qc, "tv");
     },
   });
 

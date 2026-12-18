@@ -24,6 +24,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { enableAudioOnFirstInteraction, playClinicChime } from "@/lib/tv-chime";
+import { qk } from "@/lib/query-keys";
 
 interface SessionItem {
   id: string;
@@ -171,7 +172,7 @@ export default function TvWaitingBoardPage() {
 
   // 2. Fetch Board data every 20 seconds
   const { data, isError, isLoading } = useQuery<BoardData>({
-    queryKey: ["tv-board"],
+    queryKey: qk.tv.board(),
     queryFn: async () => {
       const res = await fetch("/api/v1/tv/board");
       if (!res.ok) throw new Error("Failed to load TV board data");

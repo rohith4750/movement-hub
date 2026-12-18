@@ -6,7 +6,10 @@ import { Pencil, Trash2 } from "lucide-react";
 import { PlanForm } from "@/components/plan-form";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ConfirmDelete, ErrorText, Field, Modal, PageHeader, Spinner, Stat, StatusBadge } from "@/components/ui";
+import { MuiSelect } from "@/components/mui-controls";
 import { api } from "@/lib/api";
+import { refresh as refreshGroups } from "@/lib/invalidate";
+import { qk } from "@/lib/query-keys";
 import { hasRole, useAuth } from "@/lib/auth-store";
 import { date, fullName, today } from "@/lib/format";
 import { OUTCOME_LABEL, type PlanProgress, type TreatmentOutcome, type TreatmentPlan } from "@/lib/types";
@@ -21,23 +24,23 @@ export default function PlanPage({ params }: { params: Promise<{ id: string }> }
   const { id } = use(params);
   const qc = useQueryClient();
   const user = useAuth((s) => s.user);
-  const q = useQuery({ queryKey: ["plan", id], queryFn: () => api.get<PlanDetail>(`/treatment-plans/${id}`) });
+  const q = useQuery({ queryKey: qk.plan(id), queryFn: () => api.get<PlanDetail>(`/treatment-plans/${id}`) });
   const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [reason, setReason] = useState("");
   const [deleting, setDeleting] = useState(false);
-  const refresh = () => {
-    qc.invalidateQueries({ queryKey: ["plan", id] });
-    qc.invalidateQueries({ queryKey: ["plans"] });
-  };
+  // A plan's status shows on the patient file, the booking page and the visit pages too.
+  const refresh = () => refreshGroups(qc, "clinical");
   const [completing, setCompleting] = useState(false);
   const act = useMutation({
     mutationFn: (action: "activate") => api.post(`/treatment-plans/${id}/${action}`),
+    meta: { successMessage: "Treatment plan activated." },
     onSuccess: refresh,
   });
   const cancel = useMutation({
     mutationFn: () => api.post(`/treatment-plans/${id}/cancel`, { reason: reason.trim() }),
+    meta: { successMessage: "Treatment plan cancelled." },
     onSuccess: () => {
       refresh();
       setCancelling(false);
@@ -46,9 +49,11 @@ export default function PlanPage({ params }: { params: Promise<{ id: string }> }
   });
   const remove = useMutation({
     mutationFn: () => api.del(`/treatment-plans/${id}`),
+    meta: { successMessage: "Treatment plan deleted." },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["plans"] });
+      qc.removeQueries({ queryKey: qk.plan(id) });
       router.push("/treatment-plans");
+      void refreshGroups(qc, "clinical");
     },
   });
 
@@ -140,7 +145,7 @@ export default function PlanPage({ params }: { params: Promise<{ id: string }> }
         </div>
       </div>
       <Modal open={completing} onClose={() => setCompleting(false)} title={`Complete treatment · ${p.planNo}`}>
-        {completing && <CompleteTreatment plan={p} onDone={() => { setCompleting(false); refresh(); qc.invalidateQueries({ queryKey: ["appointments"] }); qc.invalidateQueries({ queryKey: ["patient", p.patient.id] }); }} onCancel={() => setCompleting(false)} />}
+        {completing && <CompleteTreatment plan={p} onDone={() => { setCompleting(false); void refreshGroups(qc, "clinical", "appointments"); }} onCancel={() => setCompleting(false)} />}
       </Modal>
       <Modal open={editing} onClose={() => setEditing(false)} title={`Edit plan · ${p.planNo}`} wide>
         {editing && <PlanForm plan={p} onSaved={() => setEditing(false)} onCancel={() => setEditing(false)} />}
@@ -194,6 +199,7 @@ function CompleteTreatment({ plan, onDone, onCancel }: { plan: PlanDetail; onDon
         homeProgram: homeProgram.trim() || undefined,
         cancelUpcoming: booked > 0,
       }),
+    meta: { successMessage: "Treatment plan completed." },
     onSuccess: onDone,
   });
   const painOk = finalPain === "" || (/^\d+$/.test(finalPain) && Number(finalPain) <= 10);
@@ -210,9 +216,11 @@ function CompleteTreatment({ plan, onDone, onCancel }: { plan: PlanDetail; onDon
         </div>
       )}
       <Field label="Outcome">
-        <select className="input" value={outcome} onChange={(e) => setOutcome(e.target.value as TreatmentOutcome)}>
-          {OUTCOMES.map((o) => <option key={o} value={o}>{OUTCOME_LABEL[o]}</option>)}
-        </select>
+        <MuiSelect
+          value={outcome}
+          onChange={(v) => setOutcome(v as TreatmentOutcome)}
+          options={OUTCOMES.map((o) => ({ value: o, label: OUTCOME_LABEL[o] }))}
+        />
       </Field>
       <Field label="Final pain score (0–10)">
         <input className="input" inputMode="numeric" value={finalPain} onChange={(e) => setFinalPain(e.target.value.replace(/\D/g, "").slice(0, 2))} placeholder="e.g. 2" />
@@ -243,7 +251,7 @@ const STATUS_CLASS = { IMPROVED: "text-emerald-700", SAME: "text-navy-500", WORS
  * until a new entry changes them.
  */
 function DailyProgress({ planId, canRecord }: { planId: string; canRecord: boolean }) {
-  const q = useQuery({ queryKey: ["progress-log", planId], queryFn: () => api.get<{ days: ProgressDay[]; entries: number; editable: boolean }>(`/treatment-plans/${planId}/progress-log`) });
+  const q = useQuery({ queryKey: qk.progressLog(planId), queryFn: () => api.get<{ days: ProgressDay[]; entries: number; editable: boolean }>(`/treatment-plans/${planId}/progress-log`) });
   const [showAll, setShowAll] = useState(false);
   const [editing, setEditing] = useState<ProgressDay | null>(null);
   const days = q.data?.days ?? [];
@@ -307,9 +315,10 @@ function ProgressForm({ planId, day, onDone }: { planId: string; day: ProgressDa
         status,
         notes: notes.trim() || null,
       }),
+    meta: { successMessage: "Daily progress saved." },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["progress-log", planId] });
-      qc.invalidateQueries({ queryKey: ["plan", planId] });
+      // The day's entry also changes the patient's trend and progress pages.
+      void refreshGroups(qc, "clinical");
       onDone();
     },
   });

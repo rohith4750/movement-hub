@@ -5,9 +5,13 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import { Empty, ErrorText, Field, Modal, PageHeader, Spinner, StatusBadge } from "@/components/ui";
+import { MuiSlider } from "@/components/mui-controls";
+import { useFeedback } from "@/components/providers";
 import { api } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth-store";
 import { fullName, time } from "@/lib/format";
+import { refresh as refreshGroups } from "@/lib/invalidate";
+import { qk } from "@/lib/query-keys";
 
 interface Session {
   id: string;
@@ -37,7 +41,7 @@ function Sessions() {
   const searchParams = useSearchParams();
   const openId = searchParams?.get("open") ?? null;
   const [selected, setSelected] = useState<string | null>(null);
-  const q = useQuery({ queryKey: ["sessions", "today"], queryFn: () => api.get<Session[]>("/therapy-sessions/today"), refetchInterval: 2 * 60_000 });
+  const q = useQuery({ queryKey: qk.sessions.today(), queryFn: () => api.get<Session[]>("/therapy-sessions/today"), refetchInterval: 2 * 60_000 });
 
   useEffect(() => {
     if (openId) setSelected(openId);
@@ -81,6 +85,7 @@ type Ex = { name: string; sets?: number; reps?: number; durationMinutes?: number
 function SessionModal({ session, onClose }: { session: Session; onClose: () => void }) {
   const qc = useQueryClient();
   const router = useRouter();
+  const { notify, confirm } = useFeedback();
   const [painBefore, setPainBefore] = useState(session.painBefore ?? 5);
   const [painAfter, setPainAfter] = useState(3);
   const [progressRating, setProgressRating] = useState(3);
@@ -91,7 +96,8 @@ function SessionModal({ session, onClose }: { session: Session; onClose: () => v
   );
   const user = useAuth((s) => s.user);
   const [coverReason, setCoverReason] = useState("");
-  const refresh = () => qc.invalidateQueries({ queryKey: ["sessions"] });
+  // Starting or completing a session moves the visit on, uses a package session and adds to the plan's progress.
+  const refresh = () => refreshGroups(qc, "clinical", "appointments");
 
   // Any physiotherapist (or Super Admin) can run a session; if it isn't theirs they must say why.
   // Same rule as the server: only the assigned physiotherapist (matched by therapist profile) skips the reason; a Super Admin covering must give one too.
@@ -100,23 +106,24 @@ function SessionModal({ session, onClose }: { session: Session; onClose: () => v
   const reasonMissing = needsReason && coverReason.trim().length < 3;
   const reason = coverReason.trim() || undefined;
 
-  const start = useMutation({ mutationFn: () => api.post(`/therapy-sessions/${session.id}/start`, { painBefore, coverReason: reason }), onSuccess: refresh });
+  const start = useMutation({ mutationFn: () => api.post(`/therapy-sessions/${session.id}/start`, { painBefore, coverReason: reason }), meta: { successMessage: "Session started!" }, onSuccess: refresh });
   const complete = useMutation({
     mutationFn: () => api.post<{ package: { remainingSessions: number } | null; plan: { id: string; planNo: string; prescribedSessions: number; readyToComplete: boolean } | null }>(`/therapy-sessions/${session.id}/complete`, { painBefore, coverReason: reason, painAfter, progressRating, notes: notes || undefined, homeAdvice: homeAdvice || undefined, exercises: exercises.filter((e) => e.name) }),
-    onSuccess: (r) => {
-      refresh();
-      qc.invalidateQueries({ queryKey: ["plans"] });
-      if (r.plan) qc.invalidateQueries({ queryKey: ["plan", r.plan.id] });
+    onSuccess: async (r) => {
+      void refresh();
       const pkgNote = r.package ? ` ${r.package.remainingSessions} package session(s) remaining.` : "";
       onClose();
       if (r.plan?.readyToComplete) {
-        // Last prescribed session done — offer to go straight to the plan and complete the treatment.
-        if (confirm(`Session completed.${pkgNote}
-
-All ${r.plan.prescribedSessions} prescribed sessions of plan ${r.plan.planNo} are done. Open the plan to complete the treatment?`)) {
-          router.push(`/treatment-plans/${r.plan.id}`);
-        }
-      } else if (r.package) alert(`Session completed.${pkgNote}`);
+        const go = await confirm(
+          `Session completed.${pkgNote}\n\nAll ${r.plan.prescribedSessions} prescribed sessions of plan ${r.plan.planNo} are done. Open the plan to complete the treatment?`,
+          "Treatment plan ready",
+        );
+        if (go) router.push(`/treatment-plans/${r.plan.id}`);
+      } else if (r.package) {
+        notify(`Session completed.${pkgNote}`);
+      } else {
+        notify("Session completed.");
+      }
     },
   });
 
@@ -142,9 +149,9 @@ All ${r.plan.prescribedSessions} prescribed sessions of plan ${r.plan.planNo} ar
           </div>
         )}
         <div className="grid gap-4 md:grid-cols-3">
-          <Field label={`Pain before: ${painBefore}/10`}><input type="range" min={0} max={10} className="w-full accent-[#1b2160]" value={painBefore} onChange={(e) => setPainBefore(Number(e.target.value))} /></Field>
-          {session.status === "IN_PROGRESS" && <Field label={`Pain after: ${painAfter}/10`}><input type="range" min={0} max={10} className="w-full accent-[#c9a14a]" value={painAfter} onChange={(e) => setPainAfter(Number(e.target.value))} /></Field>}
-          {session.status === "IN_PROGRESS" && <Field label={`Progress: ${progressRating}/5`}><input type="range" min={1} max={5} className="w-full" value={progressRating} onChange={(e) => setProgressRating(Number(e.target.value))} /></Field>}
+          <Field label={`Pain before: ${painBefore}/10`}><MuiSlider min={0} max={10} color="primary" value={painBefore} onChange={setPainBefore} /></Field>
+          {session.status === "IN_PROGRESS" && <Field label={`Pain after: ${painAfter}/10`}><MuiSlider min={0} max={10} color="secondary" value={painAfter} onChange={setPainAfter} /></Field>}
+          {session.status === "IN_PROGRESS" && <Field label={`Progress: ${progressRating}/5`}><MuiSlider min={1} max={5} color="secondary" value={progressRating} onChange={setProgressRating} /></Field>}
         </div>
 
         {session.status === "SCHEDULED" ? (

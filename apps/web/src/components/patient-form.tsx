@@ -5,9 +5,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth-store";
+import { refresh } from "@/lib/invalidate";
+import { qk } from "@/lib/query-keys";
 import { ageFrom, dobFromAge } from "@/lib/format";
 import type { Patient } from "@/lib/types";
 import { ErrorText, Field } from "./ui";
+import { MuiCheckbox, MuiDatePicker, MuiSelect } from "./mui-controls";
 
 const EMPTY = { firstName: "", lastName: "", gender: "MALE", patientType: "REGULAR" as "REGULAR" | "WALK_IN", dateOfBirth: "", phone: "", email: "", referredBy: "", line1: "", city: "", state: "", pincode: "", consentGiven: true };
 
@@ -24,7 +27,7 @@ export function PatientForm({ onCreated, onCancel, compact, submitLabel = "Add p
 
   // Regular physio: defaults to the physio registering the patient.
   const [physio, setPhysio] = useState<string | null>(null);
-  const therapists = useQuery({ queryKey: ["therapists"], queryFn: () => api.get<{ id: string; user: { name: string } }[]>("/therapists") });
+  const therapists = useQuery({ queryKey: qk.therapists.list(), queryFn: () => api.get<{ id: string; user: { name: string } }[]>("/therapists") });
   const primaryTherapistId = physio ?? (user?.role === "PHYSIOTHERAPIST" ? user.therapistId ?? "" : "");
   const [more, setMore] = useState(!compact);
 
@@ -54,6 +57,7 @@ export function PatientForm({ onCreated, onCancel, compact, submitLabel = "Add p
   const err = (k: string) => ((submitted || touched[k]) ? errors[k] : undefined);
 
   const m = useMutation({
+    meta: { successMessage: "Patient registered successfully!" },
     mutationFn: () =>
       api.post<Patient>("/patients", {
         firstName: f.firstName.trim() || undefined,
@@ -69,7 +73,7 @@ export function PatientForm({ onCreated, onCancel, compact, submitLabel = "Add p
         address: f.line1.trim() ? { line1: f.line1.trim(), city: f.city.trim(), state: f.state.trim(), pincode: f.pincode.trim() } : undefined,
       }),
     onSuccess: (p) => {
-      qc.invalidateQueries({ queryKey: ["patients"] });
+      void refresh(qc, "patients");
       setF(EMPTY);
       setPhysio(null);
       setSubmitted(false);
@@ -85,7 +89,7 @@ export function PatientForm({ onCreated, onCancel, compact, submitLabel = "Add p
     m.mutate();
   };
 
-  const grid = clsx("grid gap-3", compact ? "grid-cols-2" : "md:grid-cols-2 gap-4");
+  const grid = clsx("grid gap-2.5", compact ? "grid-cols-2" : "md:grid-cols-2 gap-3");
   const full = compact ? "col-span-2" : "md:col-span-2";
 
   return (
@@ -94,16 +98,36 @@ export function PatientForm({ onCreated, onCancel, compact, submitLabel = "Add p
       <Field label="Last name"><input className="input" value={f.lastName} onChange={set("lastName")} /></Field>
       <Field label="Phone *" error={err("phone")}><input className="input" inputMode="tel" placeholder="98765 43210" value={f.phone} onChange={set("phone")} onBlur={() => mark("phone")} /></Field>
       <Field label="Patient type">
-        <select className="input" value={f.patientType} onChange={set("patientType")}>
-          <option value="REGULAR">Regular</option>
-          <option value="WALK_IN">Walk-in</option>
-        </select>
+        <MuiSelect
+          value={f.patientType}
+          onChange={(v) => setF({ ...f, patientType: v as "REGULAR" | "WALK_IN" })}
+          options={[
+            { value: "REGULAR", label: "Regular" },
+            { value: "WALK_IN", label: "Walk-in" },
+          ]}
+        />
       </Field>
       <Field label="Gender">
-        <select className="input" value={f.gender} onChange={set("gender")}><option value="MALE">Male</option><option value="FEMALE">Female</option><option value="OTHER">Other</option></select>
+        <MuiSelect
+          value={f.gender}
+          onChange={(v) => setF({ ...f, gender: v })}
+          options={[
+            { value: "MALE", label: "Male" },
+            { value: "FEMALE", label: "Female" },
+            { value: "OTHER", label: "Other" },
+          ]}
+        />
       </Field>
-      <div className="grid grid-cols-[1fr_6rem] gap-2">
-        <Field label="Date of birth"><input className="input" type="date" max={new Date().toISOString().slice(0, 10)} value={f.dateOfBirth} onChange={set("dateOfBirth")} /></Field>
+      <div className={clsx(full, "grid min-w-0 grid-cols-[minmax(0,1fr)_5.5rem] gap-2")}>
+        <Field label="Date of birth">
+          <MuiDatePicker
+            value={f.dateOfBirth}
+            onChange={(v) => setF({ ...f, dateOfBirth: v })}
+            max={new Date().toISOString().slice(0, 10)}
+            clearable
+            placeholder="Select DOB"
+          />
+        </Field>
         <Field label="Age">
           <input
             className="input"
@@ -119,10 +143,15 @@ export function PatientForm({ onCreated, onCancel, compact, submitLabel = "Add p
       </div>
       <Field label="Email" error={err("email")}><input className="input" type="email" value={f.email} onChange={set("email")} onBlur={() => mark("email")} /></Field>
       <Field label="Regular physiotherapist">
-        <select className="input" value={primaryTherapistId} onChange={(e) => setPhysio(e.target.value)}>
-          <option value="">None</option>
-          {therapists.data?.map((t) => <option key={t.id} value={t.id}>{t.user.name}</option>)}
-        </select>
+        <MuiSelect
+          value={primaryTherapistId}
+          onChange={(v) => setPhysio(v)}
+          placeholder="None"
+          options={[
+            { value: "", label: "None" },
+            ...(therapists.data?.map((t) => ({ value: t.id, label: t.user.name })) ?? []),
+          ]}
+        />
       </Field>
 
       {compact && !more && (
@@ -140,9 +169,13 @@ export function PatientForm({ onCreated, onCancel, compact, submitLabel = "Add p
         </>
       )}
 
-      <label className={clsx(full, "flex items-center gap-2 text-sm")}>
-        <input type="checkbox" checked={f.consentGiven} onChange={set("consentGiven")} /> Patient consents to treatment and data processing
-      </label>
+      <div className={full}>
+        <MuiCheckbox
+          checked={f.consentGiven}
+          onChange={(checked) => setF({ ...f, consentGiven: checked })}
+          label="Patient consents to treatment and data processing"
+        />
+      </div>
       <div className={full}><ErrorText error={m.error} /></div>
       <div className={clsx(full, "flex justify-end gap-2")}>
         {onCancel && <button type="button" className="btn-ghost" onClick={onCancel}>Cancel</button>}

@@ -1,14 +1,19 @@
 "use client";
 
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileText, Plus, Trash2 } from "lucide-react";
 import { Empty, ErrorText, Field, Modal, PageHeader, Pager, Spinner, StatusBadge } from "@/components/ui";
+import { MuiSelect } from "@/components/mui-controls";
 import { api, openDocument } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth-store";
 import { date, dateTime, fullName, inr, label } from "@/lib/format";
 import type { Invoice, Patient } from "@/lib/types";
 import { refresh as refreshKeys } from "@/lib/invalidate";
+import { staleClass, usePagedQuery } from "@/lib/list-query";
+import { useListState } from "@/lib/list-state";
+import { qk } from "@/lib/query-keys";
+import { useDebounced } from "@/lib/use-debounced";
 
 declare global {
   interface Window {
@@ -25,12 +30,18 @@ interface InvoiceDetail extends Invoice {
 export default function BillingPage() {
   const user = useAuth((s) => s.user);
   const isPatient = user?.role === "PATIENT";
-  const [status, setStatus] = useState("");
-  const [search, setSearch] = useState("");
-  const [page, setPage] = useState(1);
+  // Remembered while signed in, so the list is the same after opening a bill elsewhere and coming back.
+  const [status, setStatus] = useListState("billing", "status", "");
+  const [search, setSearch] = useListState("billing", "search", "");
+  const [page, setPage] = useListState("billing", "page", 1);
+  const term = useDebounced(search.trim());
   const [openId, setOpenId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const q = useQuery({ queryKey: ["invoices", status, search, page], queryFn: () => api.page<Invoice>("/invoices", { status: status || undefined, search, page }) });
+  const q = usePagedQuery(
+    (pg) => qk.invoices.list({ status, search: term, page: pg }),
+    (pg) => api.page<Invoice>("/invoices", { status: status || undefined, search: term || undefined, page: pg }),
+    page,
+  );
 
   return (
     <>
@@ -38,12 +49,17 @@ export default function BillingPage() {
       <div className="card">
         <div className="mb-4 flex flex-wrap gap-3">
           {!isPatient && <input className="input max-w-xs" placeholder="Invoice no. or patient" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />}
-          <select className="input max-w-48" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
-            {["", "DRAFT", "ISSUED", "PARTIALLY_PAID", "PAID", "CANCELLED", "REFUNDED"].map((s) => <option key={s} value={s}>{s ? label(s) : "All statuses"}</option>)}
-          </select>
+          <div className="w-48">
+            <MuiSelect
+              value={status}
+              placeholder="All statuses"
+              onChange={(v) => { setStatus(v); setPage(1); }}
+              options={["", "DRAFT", "ISSUED", "PARTIALLY_PAID", "PAID", "CANCELLED", "REFUNDED"].map((s) => ({ value: s, label: s ? label(s) : "All statuses" }))}
+            />
+          </div>
         </div>
-        {q.isLoading ? <Spinner /> : !q.data?.data.length ? <Empty>No invoices.</Empty> : (
-          <>
+        {q.isLoading ? <Spinner /> : q.error && !q.data ? <ErrorText error={q.error} /> : !q.data?.data.length ? <Empty>No invoices.</Empty> : (
+          <div className={staleClass(q.isPlaceholderData)} aria-busy={q.isPlaceholderData}>
             <div className="hidden table-wrap md:block">
               <table className="table">
                 <thead><tr><th>Invoice</th>{!isPatient && <th>Patient</th>}<th>Date</th><th className="text-right">Total</th><th className="text-right">Paid</th><th className="text-right">Due</th><th>Status</th><th /></tr></thead>
@@ -85,7 +101,7 @@ export default function BillingPage() {
                 </div>
               ))}
             </div>
-          </>
+          </div>
         )}
         {q.data && <Pager page={page} totalPages={q.data.meta.totalPages} onChange={setPage} />}
       </div>
@@ -109,12 +125,13 @@ function InvoiceModal({ id, onClose }: { id: string; onClose: () => void }) {
   const [method, setMethod] = useState("UPI");
   const [amount, setAmount] = useState("");
   const [ref, setRef] = useState("");
-  const q = useQuery({ queryKey: ["invoice", id], queryFn: () => api.get<InvoiceDetail>(`/invoices/${id}`) });
+  const q = useQuery({ queryKey: qk.invoice(id), queryFn: () => api.get<InvoiceDetail>(`/invoices/${id}`) });
   const refresh = () => refreshKeys(qc, "billing");
 
-  const pay = useMutation({ mutationFn: () => api.post("/payments", { invoiceId: id, method, amount: Number(amount || q.data?.dueAmount), referenceNo: ref || undefined }), onSuccess: refresh });
-  const issue = useMutation({ mutationFn: () => api.post(`/invoices/${id}/issue`), onSuccess: refresh });
+  const pay = useMutation({ mutationFn: () => api.post("/payments", { invoiceId: id, method, amount: Number(amount || q.data?.dueAmount), referenceNo: ref || undefined }), meta: { successMessage: "Payment recorded!" }, onSuccess: refresh });
+  const issue = useMutation({ mutationFn: () => api.post(`/invoices/${id}/issue`), meta: { successMessage: "Invoice issued!" }, onSuccess: refresh });
   const online = useMutation({
+    meta: { successMessage: "Online payment successful!" },
     mutationFn: async () => {
       if (!(await loadRazorpay())) throw new Error("Could not load Razorpay checkout");
       const order = await api.post<{ orderId: string; amount: number; currency: string; keyId: string }>("/payments/razorpay/order", { invoiceId: id });
@@ -171,7 +188,13 @@ function InvoiceModal({ id, onClose }: { id: string; onClose: () => void }) {
           <div className="rounded-lg bg-navy-50 p-3">
             <h3 className="mb-2 font-bold">Record payment</h3>
             <div className="grid grid-cols-3 gap-2">
-              <Field label="Method"><select className="input" value={method} onChange={(e) => setMethod(e.target.value)}>{["CASH", "UPI", "CARD", "NET_BANKING"].map((m) => <option key={m} value={m}>{label(m)}</option>)}</select></Field>
+              <Field label="Method">
+                <MuiSelect
+                  value={method}
+                  onChange={setMethod}
+                  options={["CASH", "UPI", "CARD", "NET_BANKING"].map((m) => ({ value: m, label: label(m) }))}
+                />
+              </Field>
               <Field label="Amount"><input className="input" type="number" placeholder={inv.dueAmount} value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>
               <Field label="Reference"><input className="input" value={ref} onChange={(e) => setRef(e.target.value)} /></Field>
             </div>
@@ -198,15 +221,23 @@ function NewInvoice({ onClose }: { onClose: () => void }) {
   const [patientId, setPatientId] = useState("");
   const [lines, setLines] = useState<Line[]>([{ type: "CONSULTATION", description: "Initial consultation", quantity: 1, unitPrice: 500 }]);
   const [discount, setDiscount] = useState(0);
-  const patients = useQuery({ queryKey: ["patients", "inv", search], queryFn: () => api.page<Patient>("/patients", { search, limit: 6 }) });
+  const term = useDebounced(search.trim());
+  const patients = useQuery({ queryKey: qk.patients.search("invoice", term), queryFn: () => api.page<Patient>("/patients", { search: term || undefined, limit: 6 }), placeholderData: keepPreviousData });
+  // The total is worked out by the server: ask once typing pauses (a string, so an unchanged bill is the same value).
+  const draft = useDebounced(JSON.stringify({ lines, discount }));
   const preview = useQuery({
-    queryKey: ["invoice-preview", patientId, lines, discount],
-    queryFn: () => api.post<{ totalAmount: string; taxableAmount: string }>("/invoices/preview", { patientId, items: lines, discountAmount: discount }),
+    queryKey: qk.invoicePreview({ patientId, draft }),
+    queryFn: () => {
+      const d = JSON.parse(draft) as { lines: Line[]; discount: number };
+      return api.post<{ totalAmount: string; taxableAmount: string }>("/invoices/preview", { patientId, items: d.lines, discountAmount: d.discount });
+    },
     enabled: !!patientId && lines.every((l) => l.description),
+    placeholderData: keepPreviousData,
   });
   const save = useMutation({
     mutationFn: (issue: boolean) => api.post("/invoices", { patientId, items: lines, discountAmount: discount, issue }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["invoices"] }); onClose(); },
+    meta: { successMessage: "Invoice saved." },
+    onSuccess: () => { void refreshKeys(qc, "billing"); onClose(); },
   });
 
   return (
@@ -220,9 +251,13 @@ function NewInvoice({ onClose }: { onClose: () => void }) {
         </Field>
         {lines.map((l, i) => (
           <div key={i} className="grid grid-cols-12 gap-2">
-            <select className="input col-span-3" value={l.type} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, type: e.target.value } : x)))}>
-              {["CONSULTATION", "THERAPY_SESSION", "PACKAGE", "HOME_VISIT", "TRAVEL_CHARGE", "OTHER"].map((t) => <option key={t} value={t}>{label(t)}</option>)}
-            </select>
+            <div className="col-span-3">
+              <MuiSelect
+                value={l.type}
+                onChange={(v) => setLines(lines.map((x, j) => (j === i ? { ...x, type: v } : x)))}
+                options={["CONSULTATION", "THERAPY_SESSION", "PACKAGE", "HOME_VISIT", "TRAVEL_CHARGE", "OTHER"].map((t) => ({ value: t, label: label(t) }))}
+              />
+            </div>
             <input className="input col-span-5" value={l.description} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, description: e.target.value } : x)))} />
             <input className="input col-span-1" type="number" min={1} value={l.quantity} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, quantity: Number(e.target.value) } : x)))} />
             <input className="input col-span-2" type="number" min={0} value={l.unitPrice} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, unitPrice: Number(e.target.value) } : x)))} />

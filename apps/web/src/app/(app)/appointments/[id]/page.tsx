@@ -6,11 +6,13 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, CalendarClock, CheckCircle2, Save, Trash2 } from "lucide-react";
 import { ConfirmDelete, ErrorText, Field, PageHeader, Spinner, StatusBadge } from "@/components/ui";
+import { MuiSelect, MuiSlider } from "@/components/mui-controls";
 import { api } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth-store";
 import { dateTime, fullName, label } from "@/lib/format";
 import type { Appointment, TreatmentPlan } from "@/lib/types";
 import { refresh } from "@/lib/invalidate";
+import { qk } from "@/lib/query-keys";
 
 type AppointmentDetail = Appointment & {
   history: { id: string; fromStatus: string | null; toStatus: string; note: string | null; createdAt: string }[];
@@ -39,17 +41,19 @@ export default function AppointmentPage({ params }: { params: Promise<{ id: stri
   const canManage = hasRole(user, "ADMIN", "RECEPTIONIST");
   const canClinical = hasRole(user, "ADMIN", "PHYSIOTHERAPIST");
 
-  const q = useQuery({ queryKey: ["appointment", id], queryFn: () => api.get<AppointmentDetail>(`/appointments/${id}`) });
+  const q = useQuery({ queryKey: qk.appointment(id), queryFn: () => api.get<AppointmentDetail>(`/appointments/${id}`) });
   const a = q.data;
   const open = a ? ["SCHEDULED", "CONFIRMED"].includes(a.status) : false;
 
+  const patientId = a ? a.patient.id : "";
+  const consultationId = a && a.consultation ? a.consultation.id : "";
   const plans = useQuery({
-    queryKey: ["plans", a?.patient.id, "active"],
+    queryKey: qk.plans.activeFor(patientId),
     queryFn: () => api.page<TreatmentPlan>("/treatment-plans", { patientId: a!.patient.id, status: "ACTIVE" }),
     enabled: !!a && open && canManage,
   });
   const consult = useQuery({
-    queryKey: ["consultation", a?.consultation?.id],
+    queryKey: qk.consultation(consultationId),
     queryFn: () => api.get<Consultation>(`/consultations/${a!.consultation!.id}`),
     enabled: !!a?.consultation && canClinical,
   });
@@ -60,6 +64,7 @@ export default function AppointmentPage({ params }: { params: Promise<{ id: stri
     if (a) setForm({ type: a.type, treatmentPlanId: a.treatmentPlan?.id ?? "", notes: a.notes ?? "" });
   }, [a]);
   const saveAppt = useMutation({
+    meta: { successMessage: "Appointment updated!" },
     mutationFn: () =>
       api.patch(`/appointments/${id}`, {
         notes: form.notes,
@@ -86,6 +91,7 @@ export default function AppointmentPage({ params }: { params: Promise<{ id: stri
       });
   }, [consult.data]);
   const saveConsult = useMutation({
+    meta: { successMessage: "Consultation notes saved!" },
     mutationFn: async () => {
       const cid = a!.consultation!.id;
       await api.patch(`/consultations/${cid}`, {
@@ -97,12 +103,14 @@ export default function AppointmentPage({ params }: { params: Promise<{ id: stri
       });
       await api.put(`/consultations/${cid}/assessment`, { painScore: Number(c.painScore), painLocation: c.painLocation || undefined, observations: c.observations || undefined, diagnosis: c.diagnosis.trim() || undefined });
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["consultation"] }),
+    // The notes feed the patient file, the plan and the visit itself.
+    onSuccess: () => refresh(qc, "clinical"),
   });
 
   /* ── status actions ── */
   const act = useMutation({
     mutationFn: (action: "check-in" | "no-show" | "complete") => api.patch(`/appointments/${id}/${action}`),
+    meta: { successMessage: "Appointment status updated!" },
     onSuccess: () => refresh(qc, "appointments"),
   });
 
@@ -110,6 +118,7 @@ export default function AppointmentPage({ params }: { params: Promise<{ id: stri
   const [deleting, setDeleting] = useState(false);
   const remove = useMutation({
     mutationFn: () => api.del(`/appointments/${id}`),
+    meta: { successMessage: "Appointment deleted." },
     onSuccess: () => {
       refresh(qc, "appointments");
       router.push("/appointments");
@@ -182,15 +191,22 @@ export default function AppointmentPage({ params }: { params: Promise<{ id: stri
           {open && canManage && a.type !== "HOME_VISIT" && !a.consultation ? (
             <div className="grid gap-4 md:grid-cols-2">
               <Field label="Appointment type">
-                <select className="input" value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}>
-                  {TYPES.filter((t) => t !== "HOME_VISIT").map((t) => <option key={t} value={t}>{label(t)}</option>)}
-                </select>
+                <MuiSelect
+                  value={form.type}
+                  onChange={(v) => setForm({ ...form, type: v })}
+                  options={TYPES.filter((t) => t !== "HOME_VISIT").map((t) => ({ value: t, label: label(t) }))}
+                />
               </Field>
               <Field label={`Treatment plan${form.type === "THERAPY_SESSION" ? " *" : ""}`}>
-                <select className="input" value={form.treatmentPlanId} onChange={(e) => setForm({ ...form, treatmentPlanId: e.target.value })}>
-                  <option value="">{plans.data?.data.length ? "None" : "No active plan"}</option>
-                  {plans.data?.data.map((p) => <option key={p.id} value={p.id}>{p.title} · {p.therapist.user.name}</option>)}
-                </select>
+                <MuiSelect
+                  value={form.treatmentPlanId}
+                  onChange={(v) => setForm({ ...form, treatmentPlanId: v })}
+                  placeholder={plans.data?.data.length ? "None" : "No active plan"}
+                  options={[
+                    { value: "", label: plans.data?.data.length ? "None" : "No active plan" },
+                    ...(plans.data?.data.map((p) => ({ value: p.id, label: `${p.title} · ${p.therapist.user.name}` })) ?? []),
+                  ]}
+                />
               </Field>
             </div>
           ) : (
@@ -236,7 +252,7 @@ export default function AppointmentPage({ params }: { params: Promise<{ id: stri
                   <Field label="Clinical impression"><textarea className="input" rows={2} value={c.clinicalImpression} onChange={(e) => setC({ ...c, clinicalImpression: e.target.value })} /></Field>
                   <Field label="Recommendations"><textarea className="input" rows={2} value={c.recommendations} onChange={(e) => setC({ ...c, recommendations: e.target.value })} /></Field>
                   <Field label="Observations"><textarea className="input" rows={2} value={c.observations} onChange={(e) => setC({ ...c, observations: e.target.value })} /></Field>
-                  <Field label={`Pain score: ${c.painScore}/10`}><input type="range" min={0} max={10} className="w-full accent-[#c9a14a]" value={c.painScore} onChange={(e) => setC({ ...c, painScore: Number(e.target.value) })} /></Field>
+                  <Field label={`Pain score: ${c.painScore}/10`}><MuiSlider min={0} max={10} value={c.painScore} onChange={(v) => setC({ ...c, painScore: v })} /></Field>
                   <Field label="Pain location"><input className="input" value={c.painLocation} onChange={(e) => setC({ ...c, painLocation: e.target.value })} /></Field>
                   <div className="md:col-span-2">
                     <Field label="Diagnosis"><textarea className="input" rows={2} value={c.diagnosis} onChange={(e) => setC({ ...c, diagnosis: e.target.value })} /></Field>

@@ -1,13 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MapPin } from "lucide-react";
 import { Empty, ErrorText, PageHeader, Spinner, StatusBadge } from "@/components/ui";
+import { MuiDatePicker } from "@/components/mui-controls";
 import { api } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth-store";
 import { date, fullName, inr, time, today } from "@/lib/format";
+import { refresh } from "@/lib/invalidate";
+import { useListState } from "@/lib/list-state";
+import { qk } from "@/lib/query-keys";
 
 interface Visit {
   id: string;
@@ -25,10 +28,12 @@ interface Visit {
 export default function HomeVisitsPage() {
   const qc = useQueryClient();
   const user = useAuth((s) => s.user);
-  const [day, setDay] = useState(today());
-  const q = useQuery({ queryKey: ["home-visits", day], queryFn: () => api.page<Visit>("/home-visits", { date: day || undefined, limit: 100 }) });
+  const [day, setDay] = useListState("home-visits", "day", today());
+  // The previous day stays on screen while the next one loads.
+  const q = useQuery({ queryKey: qk.homeVisits(day), queryFn: () => api.page<Visit>("/home-visits", { date: day || undefined, limit: 100 }), placeholderData: keepPreviousData });
 
   const step = useMutation({
+    meta: { successMessage: "Home visit status updated!" },
     mutationFn: async ({ id, action }: { id: string; action: string }) => {
       let coords: { latitude?: number; longitude?: number } = {};
       if ((action === "check-in" || action === "check-out") && "geolocation" in navigator) {
@@ -38,7 +43,8 @@ export default function HomeVisitsPage() {
       }
       return api.post(`/home-visits/${id}/${action}`, coords);
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["home-visits"] }),
+    // Checking in / out moves the visit on, so the day lists, planner and dashboard change too.
+    onSuccess: () => refresh(qc, "appointments"),
   });
 
   return (
@@ -47,7 +53,7 @@ export default function HomeVisitsPage() {
         title="Home physiotherapy"
         actions={
           <>
-            <input type="date" className="input w-44" value={day} onChange={(e) => setDay(e.target.value)} />
+            <div className="w-44"><MuiDatePicker value={day} onChange={(v) => v && setDay(v)} /></div>
             {hasRole(user, "RECEPTIONIST", "ADMIN") && <Link href="/appointments/book?type=HOME_VISIT" className="btn-primary">Book home visit</Link>}
           </>
         }

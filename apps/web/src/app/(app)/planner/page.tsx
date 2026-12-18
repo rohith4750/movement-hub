@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
 import {
   AlertTriangle,
@@ -16,9 +16,14 @@ import {
   X,
 } from "lucide-react";
 import { Avatar, Empty, ErrorText, Modal, PageHeader, ProgressBar, Spinner, StatusBadge, Tabs } from "@/components/ui";
+import { MuiCheckbox, MuiDatePicker, MuiSelect } from "@/components/mui-controls";
+import { useFeedback } from "@/components/providers";
+import { RoleGuard } from "@/components/role-guard";
 import { api } from "@/lib/api";
 import { addDays, date as fmtDate, fullName, label, time, today } from "@/lib/format";
 import { refresh } from "@/lib/invalidate";
+import { qk } from "@/lib/query-keys";
+import { useDebounced } from "@/lib/use-debounced";
 import type { Patient } from "@/lib/types";
 
 type VisitType = "INITIAL_CONSULTATION" | "FOLLOW_UP_CONSULTATION" | "THERAPY_SESSION";
@@ -99,6 +104,7 @@ interface BookResult {
 
 export default function PlannerPage() {
   const qc = useQueryClient();
+  const { notify } = useFeedback();
   const [day, setDay] = useState(addDays(today(), 1));
   const [therapistFilter, setTherapistFilter] = useState("");
   const [extraIds, setExtraIds] = useState<string[]>([]);
@@ -108,7 +114,8 @@ export default function PlannerPage() {
   const [lastResult, setLastResult] = useState<BookResult | null>(null);
 
   const q = useQuery({
-    queryKey: ["planner", day, therapistFilter, extraIds.join(",")],
+    // No placeholder on purpose: another day's plan must never be booked by mistake.
+    queryKey: qk.planner(day, therapistFilter, extraIds.join(",")),
     queryFn: () =>
       api.get<PlannerRes>("/planner", {
         date: day,
@@ -177,12 +184,18 @@ export default function PlannerPage() {
       setLastResult(res);
       setDrafts({});
       refresh(qc, "appointments");
+      if (res.failed > 0) {
+        notify(`Booked ${res.booked} visit(s), ${res.failed} could not be booked.`, "warning");
+      } else {
+        notify(`Booked ${res.booked} visit${res.booked === 1 ? "" : "s"} successfully!`);
+      }
     },
   });
 
   const therapistName = (id: string) => d?.therapists.find((t) => t.id === id)?.name ?? "Physiotherapist";
 
   return (
+    <RoleGuard permission="planner.use">
     <div className="space-y-5 animate-fade-in">
       <PageHeader
         title="Day planner"
@@ -194,12 +207,17 @@ export default function PlannerPage() {
             </button>
             <button className="btn-ghost btn-sm" onClick={() => { setDay(today()); setDrafts({}); setLastResult(null); }}>Today</button>
             <button className="btn-ghost btn-sm" onClick={() => { setDay(addDays(today(), 1)); setDrafts({}); setLastResult(null); }}>Tomorrow</button>
-            <input
-              type="date"
-              className="input w-40 py-1.5"
-              value={day}
-              onChange={(e) => { setDay(e.target.value); setDrafts({}); setLastResult(null); }}
-            />
+            <div className="w-40">
+              <MuiDatePicker
+                value={day}
+                onChange={(v) => {
+                  if (!v) return;
+                  setDay(v);
+                  setDrafts({});
+                  setLastResult(null);
+                }}
+              />
+            </div>
             <button className="btn-ghost btn-sm" onClick={() => { setDay(addDays(day, 1)); setDrafts({}); setLastResult(null); }} aria-label="Next day">
               <ChevronRight size={15} />
             </button>
@@ -353,12 +371,10 @@ export default function PlannerPage() {
                     <div className="flex flex-col gap-4 lg:flex-row lg:items-center">
                       {/* Checkbox + Patient Info */}
                       <div className="flex min-w-0 flex-1 items-start gap-3">
-                        <input
-                          type="checkbox"
-                          className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-navy-800"
+                        <MuiCheckbox
                           checked={ch.selected}
                           disabled={isPast}
-                          onChange={(e) => updateChoice(c, { selected: e.target.checked })}
+                          onChange={(checked) => updateChoice(c, { selected: checked })}
                         />
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
@@ -388,63 +404,61 @@ export default function PlannerPage() {
                             {c.usualTime && <span>Usual time: <b className="text-navy-700">{c.usualTime}</b></span>}
                           </div>
                           {c.package && (
-                            <label className="mt-1.5 inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-emerald-700">
-                              <input
-                                type="checkbox"
-                                className="accent-emerald-700"
+                            <div className="mt-1">
+                              <MuiCheckbox
                                 checked={ch.usePackage}
-                                onChange={(e) => updateChoice(c, { usePackage: e.target.checked })}
+                                onChange={(checked) => updateChoice(c, { usePackage: checked })}
+                                label={<span className="text-xs font-medium text-emerald-700">Use package: {c.package.name} ({c.package.remaining} left)</span>}
                               />
-                              Use package: {c.package.name} ({c.package.remaining} left)
-                            </label>
+                            </div>
                           )}
                         </div>
                       </div>
 
                       {/* Controls: Type, Physio, Slot */}
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 lg:w-[540px] lg:shrink-0">
-                        <select
-                          className="input py-1.5 text-xs"
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 lg:w-[560px] lg:shrink-0">
+                        <MuiSelect
                           value={ch.type}
-                          onChange={(e) => updateChoice(c, { type: e.target.value as VisitType })}
-                        >
-                          <option value="THERAPY_SESSION">Therapy session</option>
-                          <option value="INITIAL_CONSULTATION">Initial consult</option>
-                          <option value="FOLLOW_UP_CONSULTATION">Follow-up</option>
-                        </select>
+                          onChange={(v) => updateChoice(c, { type: v as VisitType })}
+                          options={[
+                            { value: "THERAPY_SESSION", label: "Therapy session" },
+                            { value: "INITIAL_CONSULTATION", label: "Initial consult" },
+                            { value: "FOLLOW_UP_CONSULTATION", label: "Follow-up" },
+                          ]}
+                        />
 
-                        <select
-                          className="input py-1.5 text-xs"
+                        <MuiSelect
                           value={ch.therapistId}
-                          onChange={(e) => {
-                            const tid = e.target.value;
+                          placeholder="Choose physio…"
+                          onChange={(tid) => {
                             const firstSlot = (slotsByTherapist.get(tid) ?? [])[0]?.id ?? "";
                             updateChoice(c, { therapistId: tid, slotId: firstSlot });
                           }}
-                        >
-                          <option value="">Choose physio…</option>
-                          {d.therapists.map((t) => (
-                            <option key={t.id} value={t.id}>
-                              {t.name}{t.onLeave ? " (leave)" : ` (${t.slots.free} free)`}
-                            </option>
-                          ))}
-                        </select>
+                          options={[
+                            { value: "", label: "Choose physio…" },
+                            ...d.therapists.map((t) => ({
+                              value: t.id,
+                              label: `${t.name}${t.onLeave ? " (leave)" : ` (${t.slots.free} free)`}`,
+                            })),
+                          ]}
+                        />
 
-                        <select
-                          className={clsx("input py-1.5 text-xs font-mono", !ch.slotId && ch.selected && "border-rose-400")}
+                        <MuiSelect
                           value={ch.slotId}
-                          onChange={(e) => updateChoice(c, { slotId: e.target.value, selected: !!e.target.value })}
-                        >
-                          <option value="">{availSlots.length ? "Pick time…" : "No free slots"}</option>
-                          {availSlots.map((s) => {
-                            const tStr = time(s.startAt);
-                            return (
-                              <option key={s.id} value={s.id}>
-                                {tStr}{s.id === c.suggestedSlotId && c.suggestedIsUsual ? " ★ usual" : ""}
-                              </option>
-                            );
-                          })}
-                        </select>
+                          error={!ch.slotId && ch.selected}
+                          placeholder={availSlots.length ? "Pick time…" : "No free slots"}
+                          onChange={(v) => updateChoice(c, { slotId: v, selected: !!v })}
+                          options={[
+                            { value: "", label: availSlots.length ? "Pick time…" : "No free slots" },
+                            ...availSlots.map((s) => {
+                              const tStr = time(s.startAt);
+                              return {
+                                value: s.id,
+                                label: `${tStr}${s.id === c.suggestedSlotId && c.suggestedIsUsual ? " ★ usual" : ""}`,
+                              };
+                            }),
+                          ]}
+                        />
                       </div>
                     </div>
                   </div>
@@ -524,6 +538,7 @@ export default function PlannerPage() {
         }}
       />
     </div>
+    </RoleGuard>
   );
 }
 
@@ -539,9 +554,12 @@ function AddPatientToPlannerModal({
   onAdd: (id: string) => void;
 }) {
   const [search, setSearch] = useState("");
+  const term = useDebounced(search.trim());
   const q = useQuery({
-    queryKey: ["patient-lite", search],
-    queryFn: () => api.page<Patient>("/patients", { search: search || undefined, page: 1, limit: 15 }),
+    // Its own key: this is a search result list, not one patient (it used to share a key shape with one).
+    queryKey: qk.patientLite.search(term),
+    queryFn: () => api.page<Patient>("/patients", { search: term || undefined, page: 1, limit: 15 }),
+    placeholderData: keepPreviousData,
     enabled: open,
   });
 

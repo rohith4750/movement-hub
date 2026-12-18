@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import { AppState, Platform, type AppStateStatus } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { useAuth } from "@/lib/auth";
+import { useListStore } from "@/lib/list-state";
 import { usePlannerStore } from "@/lib/planner-store";
 import { welcome } from "@/lib/welcome";
 import { ApiError, warmUp } from "@/lib/api";
@@ -107,6 +108,7 @@ export default function RootLayout() {
     if (status === "signedOut") {
       queryClient.clear();
       usePlannerStore.setState({ days: {} });
+      useListStore.setState({ lists: {} }); // the next person starts with clean searches and filters
     }
   }, [status, queryClient]);
 

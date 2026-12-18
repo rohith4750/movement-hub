@@ -3,16 +3,19 @@
 import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
 import { AlertCircle, ArrowLeft, CalendarCheck, ClipboardList, Clock, CreditCard, Home, Stethoscope, User, UserPlus, Users } from "lucide-react";
 import { PatientForm } from "@/components/patient-form";
 import { Empty, ErrorText, Field, PageHeader, Spinner } from "@/components/ui";
+import { MuiCheckbox, MuiDatePicker, MuiSelect } from "@/components/mui-controls";
 import { api } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth-store";
 import { ageFrom, date, fullName, label, time, today } from "@/lib/format";
 import type { Appointment, AvailabilityRow, Patient, PatientPackage, Therapist, TreatmentPlan } from "@/lib/types";
 import { refresh } from "@/lib/invalidate";
+import { qk } from "@/lib/query-keys";
+import { useDebounced } from "@/lib/use-debounced";
 
 type VisitType = "INITIAL_CONSULTATION" | "FOLLOW_UP_CONSULTATION" | "THERAPY_SESSION" | "HOME_VISIT";
 
@@ -80,7 +83,7 @@ function BookAppointment() {
   const [notes, setNotes] = useState("");
   const [creatingPlan, setCreatingPlan] = useState(false);
 
-  const original = useQuery({ queryKey: ["appointment", rescheduleId], queryFn: () => api.get<Appointment>(`/appointments/${rescheduleId}`), enabled: !!rescheduleId });
+  const original = useQuery({ queryKey: qk.appointment(rescheduleId ?? ""), queryFn: () => api.get<Appointment>(`/appointments/${rescheduleId}`), enabled: !!rescheduleId });
 
   /* ── derived core values ── */
   const patientId = original.data?.patient.id ?? fixedPatient ?? (isPatient ? user?.patientId ?? "" : patientChoice ?? "");
@@ -89,21 +92,23 @@ function BookAppointment() {
   const needsPlan = type === "THERAPY_SESSION";
   const usesPackage = type === "THERAPY_SESSION" || type === "HOME_VISIT";
 
+  const term = useDebounced(search.trim());
   const patients = useQuery({
-    queryKey: ["patients", "search", search],
-    queryFn: () => api.page<Patient>("/patients", { search, limit: 9 }),
+    queryKey: qk.patients.search("booking", term),
+    queryFn: () => api.page<Patient>("/patients", { search: term || undefined, limit: 9 }),
+    placeholderData: keepPreviousData, // results stay while the next search runs
     enabled: !fixedPatient && !isPatient && !rescheduleId,
   });
-  const selectedPatient = useQuery({ queryKey: ["patient-lite", patientId], queryFn: () => api.get<Patient>(`/patients/${patientId}`), enabled: !!patientId && !isPatient });
-  const plans = useQuery({ queryKey: ["plans", patientId, "active"], queryFn: () => api.page<TreatmentPlan>("/treatment-plans", { patientId, status: "ACTIVE" }), enabled: !!patientId && !rescheduleId });
-  const pkgs = useQuery({ queryKey: ["patient-packages", patientId, "active"], queryFn: () => api.page<PatientPackage>("/patient-packages", { patientId, status: "ACTIVE" }), enabled: !!patientId && !rescheduleId });
+  const selectedPatient = useQuery({ queryKey: qk.patientLite.byId(patientId), queryFn: () => api.get<Patient>(`/patients/${patientId}`), enabled: !!patientId && !isPatient });
+  const plans = useQuery({ queryKey: qk.plans.activeFor(patientId), queryFn: () => api.page<TreatmentPlan>("/treatment-plans", { patientId, status: "ACTIVE" }), enabled: !!patientId && !rescheduleId });
+  const pkgs = useQuery({ queryKey: qk.patientPackages.activeFor(patientId), queryFn: () => api.page<PatientPackage>("/patient-packages", { patientId, status: "ACTIVE" }), enabled: !!patientId && !rescheduleId });
   const addresses = useQuery({
-    queryKey: ["addresses", patientId],
+    queryKey: qk.addresses(patientId),
     queryFn: () => api.get<{ id: string; label: string; line1: string; city: string; isDefault: boolean }[]>(`/patients/${patientId}/addresses`),
     enabled: !!patientId && type === "HOME_VISIT" && !rescheduleId,
   });
   const therapists = useQuery({
-    queryKey: ["therapists", type === "HOME_VISIT"],
+    queryKey: qk.therapists.list({ homeVisit: type === "HOME_VISIT" }),
     queryFn: () => api.get<Therapist[]>("/therapists", { homeVisit: type === "HOME_VISIT" || undefined }),
   });
 
@@ -123,13 +128,14 @@ function BookAppointment() {
   const effectiveTherapist = therapistOk ? therapistId : "";
 
   const summary = useQuery({
-    queryKey: ["availability-summary", type, effectiveTherapist],
+    queryKey: qk.availabilitySummary({ type, therapistId: effectiveTherapist }),
     queryFn: () => api.get<{ date: string; free: number }[]>("/availability/summary", { from: today(), days: DAYS_SHOWN, type, therapistId: effectiveTherapist || undefined }),
   });
   // Start on the first day with free times instead of a full "today".
   const day = dayChoice ?? summary.data?.find((d) => d.free > 0)?.date ?? today();
   const avail = useQuery({
-    queryKey: ["availability", day, type, effectiveTherapist],
+    // No placeholder here on purpose: free times from another day or physio must never be clickable.
+    queryKey: qk.availability({ date: day, type, therapistId: effectiveTherapist }),
     queryFn: () => api.get<AvailabilityRow[]>("/availability", { date: day, type, therapistId: effectiveTherapist || undefined }),
   });
   const freeCount = (avail.data ?? []).reduce((n, t) => n + t.slots.length, 0);
@@ -153,7 +159,7 @@ function BookAppointment() {
   const weekdays = repeatDays ?? [slotWeekday];
   const weeks = repeatWeeks ?? Math.min(12, Math.max(1, Math.ceil((plan?.prescribedSessions ?? 4) / Math.max(1, plan?.frequencyPerWeek ?? 1))));
   const preview = useQuery({
-    queryKey: ["recurring-preview", patientId, slot?.therapistId, slotTime, slotDate, weekdays.join(","), weeks, packageId],
+    queryKey: qk.recurringPreview({ patientId, therapistId: slot ? slot.therapistId : "", time: slotTime, from: slotDate, weekdays: weekdays.join(","), weeks, packageId }),
     queryFn: () =>
       api.post<{ items: { date: string; startAt: string; slotId: string | null; ok: boolean; reason: string | null }[]; available: number; packageRemaining: number | null }>(
         "/appointments/recurring/preview",
@@ -182,6 +188,7 @@ function BookAppointment() {
       if (type === "HOME_VISIT") return (await api.post<{ appointmentId: string }>("/home-visits", { ...base, addressId, distanceKm: distanceKm ? Number(distanceKm) : undefined })).appointmentId;
       return (await api.post<{ id: string }>("/appointments", { ...base, type })).id;
     },
+    meta: { successMessage: rescheduleId ? "Appointment rescheduled." : repeating ? "Recurring appointments booked." : "Appointment booked." },
     onSuccess: (appointmentId) => {
       refresh(qc, "appointments");
       // Open the booked appointment itself (the list only shows today by default).
@@ -296,21 +303,20 @@ function BookAppointment() {
               ) : (
                 <div>
                   <Field label={`Treatment plan${needsPlan ? " *" : " (optional)"}`}>
-                    <select
-                      className="input"
+                    <MuiSelect
                       value={planId}
-                      onChange={(e) => {
-                        setPlanChoice(e.target.value);
+                      disabled={!patientId}
+                      placeholder={!patientId ? "Select the patient first" : plans.isLoading ? "Loading plans…" : planList.length ? (needsPlan ? "Select plan" : "None") : "No active plan"}
+                      onChange={(v) => {
+                        setPlanChoice(v);
                         setTherapistChoice(null);
                         resetSlot();
                       }}
-                      disabled={!patientId}
-                    >
-                      <option value="">{!patientId ? "Select the patient first" : plans.isLoading ? "Loading plans…" : planList.length ? (needsPlan ? "Select plan" : "None") : "No active plan"}</option>
-                      {planList.map((p) => (
-                        <option key={p.id} value={p.id}>{p.title} · {p.therapist.user.name}</option>
-                      ))}
-                    </select>
+                      options={[
+                        { value: "", label: !patientId ? "Select the patient first" : plans.isLoading ? "Loading plans…" : planList.length ? (needsPlan ? "Select plan" : "None") : "No active plan" },
+                        ...planList.map((p) => ({ value: p.id, label: `${p.title} · ${p.therapist.user.name}` })),
+                      ]}
+                    />
                   </Field>
                   {patientId && canCreatePlan && !creatingPlan && (
                     <button type="button" className="mt-2 text-xs font-semibold text-gold-700" onClick={() => setCreatingPlan(true)}>+ Create treatment plan</button>
@@ -335,10 +341,16 @@ function BookAppointment() {
 
               {usesPackage && (
                 <Field label="Payment">
-                  <select className="input" value={packageId} onChange={(e) => setPackageChoice(e.target.value)} disabled={!patientId}>
-                    <option value="">Pay per visit</option>
-                    {pkgList.map((p) => <option key={p.id} value={p.id}>{p.package.name} · {p.remainingSessions} sessions left</option>)}
-                  </select>
+                  <MuiSelect
+                    value={packageId}
+                    disabled={!patientId}
+                    placeholder="Pay per visit"
+                    onChange={(v) => setPackageChoice(v)}
+                    options={[
+                      { value: "", label: "Pay per visit" },
+                      ...pkgList.map((p) => ({ value: p.id, label: `${p.package.name} · ${p.remainingSessions} sessions left` })),
+                    ]}
+                  />
                 </Field>
               )}
 
@@ -346,10 +358,17 @@ function BookAppointment() {
                 <div className="grid gap-3 sm:grid-cols-3">
                   <div className="sm:col-span-2">
                     <Field label="Visit address *">
-                      <select className="input" value={addressId} onChange={(e) => setAddressChoice(e.target.value)} disabled={!patientId}>
-                        {!addressList.length && <option value="">No address on file</option>}
-                        {addressList.map((a) => <option key={a.id} value={a.id}>{a.label}: {a.line1}, {a.city}</option>)}
-                      </select>
+                      <MuiSelect
+                        value={addressId}
+                        disabled={!patientId}
+                        placeholder="No address on file"
+                        onChange={(v) => setAddressChoice(v)}
+                        options={
+                          addressList.length
+                            ? addressList.map((a) => ({ value: a.id, label: `${a.label}: ${a.line1}, ${a.city}` }))
+                            : [{ value: "", label: "No address on file" }]
+                        }
+                      />
                     </Field>
                     {patientId && !addresses.isLoading && (
                       addingAddress ? (
@@ -405,7 +424,7 @@ function BookAppointment() {
             {/* Dates with free-slot counts */}
             <div className="mb-1 flex items-center justify-between">
               <span className="label">Date</span>
-              <input type="date" className="input w-40 py-1 text-xs" min={today()} value={day} onChange={(e) => { if (e.target.value) { setDay(e.target.value); resetSlot(); } }} />
+              <div className="w-44"><MuiDatePicker value={day} min={today()} onChange={(v) => { if (v) { setDay(v); resetSlot(); } }} /></div>
             </div>
             <div className="grid grid-cols-7 gap-2">
               {(summary.data ?? []).map(({ date: d, free }) => {
@@ -483,13 +502,15 @@ function BookAppointment() {
               {!rescheduleId && usesPackage && <SummaryItem icon={CreditCard} k="Payment" v={pkg ? `${pkg.package.name} (${pkg.remainingSessions} left)` : "Pay per visit"} />}
             </div>
             {canRepeat && (
-              <div className="mt-4 rounded-lg border border-navy-100 p-3 text-sm">
-                <label className="flex items-center gap-2 font-semibold">
-                  <input type="checkbox" checked={repeat} onChange={(e) => setRepeat(e.target.checked)} /> Repeat weekly at {time(slot!.startAt)} with {slot!.therapist}
-                </label>
+              <div className="mt-4 rounded-xl border border-[#e3e8f0] p-3 text-sm">
+                <MuiCheckbox
+                  checked={repeat}
+                  onChange={setRepeat}
+                  label={<span className="font-semibold">Repeat weekly at {time(slot!.startAt)} with {slot!.therapist}</span>}
+                />
                 {repeat && (
                   <div className="mt-3 space-y-3">
-                    <div className="flex flex-wrap items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {WEEKDAYS.map((d) => {
                         const on = weekdays.includes(d);
                         return (
@@ -498,10 +519,15 @@ function BookAppointment() {
                           </button>
                         );
                       })}
-                      <span className="ml-3 text-navy-500">for</span>
-                      <select className="input w-auto py-1 text-xs" value={weeks} onChange={(e) => setRepeatWeeks(Number(e.target.value))}>
-                        {Array.from({ length: 12 }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n} week{n > 1 ? "s" : ""}</option>)}
-                      </select>
+                      <span className="ml-2 text-navy-500">for</span>
+                      <div className="w-32">
+                        <MuiSelect
+                          value={String(weeks)}
+                          fullWidth
+                          onChange={(v) => setRepeatWeeks(Number(v))}
+                          options={Array.from({ length: 12 }, (_, i) => i + 1).map((n) => ({ value: String(n), label: `${n} week${n > 1 ? "s" : ""}` }))}
+                        />
+                      </div>
                     </div>
                     {!weekdays.length ? (
                       <p className="text-xs text-amber-700">Pick at least one weekday.</p>
@@ -568,7 +594,7 @@ function QuickPlanForm({ patientId, defaultTherapistId, onCreated, onCancel }: {
   const qc = useQueryClient();
   const user = useAuth((s) => s.user);
   const isPhysio = user?.role === "PHYSIOTHERAPIST";
-  const therapists = useQuery({ queryKey: ["therapists"], queryFn: () => api.get<{ id: string; user: { name: string } }[]>("/therapists"), enabled: !isPhysio });
+  const therapists = useQuery({ queryKey: qk.therapists.list(), queryFn: () => api.get<{ id: string; user: { name: string } }[]>("/therapists"), enabled: !isPhysio });
   const [f, setF] = useState({ title: "", diagnosis: "", prescribedSessions: 10, frequencyPerWeek: 3, sessionMinutes: 30, therapistId: defaultTherapistId ?? "" });
   const [items, setItems] = useState<PlanItem[]>([{ category: "Exercise Therapy", name: "" }]);
 
@@ -589,8 +615,9 @@ function QuickPlanForm({ patientId, defaultTherapistId, onCreated, onCancel }: {
         activate: true,
         items: items.filter((i) => i.name.trim()).map((i, n) => ({ ...i, name: i.name.trim(), sortOrder: n })),
       }),
+    meta: { successMessage: "Treatment plan created & selected." },
     onSuccess: (p) => {
-      qc.invalidateQueries({ queryKey: ["plans"] });
+      void refresh(qc, "clinical");
       onCreated(p.id);
     },
   });
@@ -604,10 +631,15 @@ function QuickPlanForm({ patientId, defaultTherapistId, onCreated, onCancel }: {
       <Field label="Diagnosis"><input className="input" value={f.diagnosis} onChange={(e) => setF({ ...f, diagnosis: e.target.value })} /></Field>
       {!isPhysio && (
         <Field label="Treating physiotherapist *">
-          <select className="input" value={f.therapistId} onChange={(e) => setF({ ...f, therapistId: e.target.value })}>
-            <option value="">Select</option>
-            {therapists.data?.map((t) => <option key={t.id} value={t.id}>{t.user.name}</option>)}
-          </select>
+          <MuiSelect
+            value={f.therapistId}
+            placeholder="Select"
+            onChange={(v) => setF({ ...f, therapistId: v })}
+            options={[
+              { value: "", label: "Select" },
+              ...(therapists.data?.map((t) => ({ value: t.id, label: t.user.name })) ?? []),
+            ]}
+          />
         </Field>
       )}
       <div className="grid grid-cols-3 gap-2">
@@ -619,9 +651,13 @@ function QuickPlanForm({ patientId, defaultTherapistId, onCreated, onCancel }: {
         <span className="label">Treatments *</span>
         {items.map((it, i) => (
           <div key={i} className="mb-2 flex gap-2">
-            <select className="input w-40 shrink-0" value={it.category} onChange={(e) => setItems(items.map((x, j) => (j === i ? { ...x, category: e.target.value } : x)))}>
-              {PLAN_CATEGORIES.map((c) => <option key={c}>{c}</option>)}
-            </select>
+            <div className="w-44 shrink-0">
+              <MuiSelect
+                value={it.category}
+                onChange={(v) => setItems(items.map((x, j) => (j === i ? { ...x, category: v } : x)))}
+                options={PLAN_CATEGORIES.map((c) => ({ value: c, label: c }))}
+              />
+            </div>
             <input className="input" placeholder="e.g. Core strengthening, IFT" value={it.name} onChange={(e) => setItems(items.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
             {items.length > 1 && <button type="button" className="text-rose-600" onClick={() => setItems(items.filter((_, j) => j !== i))}>✕</button>}
           </div>
@@ -643,9 +679,11 @@ function QuickAddressForm({ patientId, onCreated, onCancel }: { patientId: strin
   const [f, setF] = useState({ line1: "", city: "", state: "", pincode: "" });
   const save = useMutation({
     mutationFn: () => api.post<{ id: string }>(`/patients/${patientId}/addresses`, { label: "Home", line1: f.line1.trim(), city: f.city.trim(), state: f.state.trim(), pincode: f.pincode.trim(), isDefault: true }),
+    meta: { successMessage: "Address saved." },
     onSuccess: async (a) => {
-      await qc.invalidateQueries({ queryKey: ["addresses", patientId] });
-      qc.invalidateQueries({ queryKey: ["patient", patientId] });
+      // Exact keys on purpose: only this patient's addresses changed, and the list must be fresh before the new one is picked.
+      await qc.invalidateQueries({ queryKey: qk.addresses(patientId) });
+      void qc.invalidateQueries({ queryKey: qk.patient(patientId) });
       onCreated(a.id);
     },
   });

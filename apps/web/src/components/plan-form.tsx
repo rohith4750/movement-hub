@@ -1,14 +1,18 @@
 "use client";
 
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
 import { Plus, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth-store";
+import { refresh } from "@/lib/invalidate";
+import { qk } from "@/lib/query-keys";
+import { useDebounced } from "@/lib/use-debounced";
 import { fullName } from "@/lib/format";
 import type { Patient, Therapist, TreatmentPlan } from "@/lib/types";
 import { ErrorText, Field } from "./ui";
+import { MuiCheckbox, MuiSelect } from "./mui-controls";
 
 export const PLAN_CATEGORIES = ["Exercise Therapy", "Manual Therapy", "Myofascial Release", "Mobility", "Strength & Conditioning", "Electrotherapy", "Taping", "Dry Needling", "Hot/Cold Therapy", "Traction", "Education"];
 
@@ -52,8 +56,9 @@ export function PlanForm({ plan, patientId: fixedPatient, onSaved, onCancel }: {
       : [{ category: "Exercise Therapy", name: "", sets: "", reps: "", durationMinutes: "" }],
   );
 
-  const patients = useQuery({ queryKey: ["patients", "plan-form", search], queryFn: () => api.page<Patient>("/patients", { search, limit: 6 }), enabled: !editing && !fixedPatient });
-  const therapists = useQuery({ queryKey: ["therapists"], queryFn: () => api.get<Therapist[]>("/therapists") });
+  const term = useDebounced(search.trim());
+  const patients = useQuery({ queryKey: qk.patients.search("plan-form", term), queryFn: () => api.page<Patient>("/patients", { search: term || undefined, limit: 6 }), enabled: !editing && !fixedPatient, placeholderData: keepPreviousData });
+  const therapists = useQuery({ queryKey: qk.therapists.list(), queryFn: () => api.get<Therapist[]>("/therapists") });
 
   const filled = items.filter((i) => i.name.trim());
   const sessions = Number(f.prescribedSessions);
@@ -76,6 +81,7 @@ export function PlanForm({ plan, patientId: fixedPatient, onSaved, onCancel }: {
                   : null;
 
   const save = useMutation({
+    meta: { successMessage: editing ? "Treatment plan updated!" : "Treatment plan created!" },
     mutationFn: async () => {
       const fields = {
         title: f.title.trim() || undefined,
@@ -102,9 +108,7 @@ export function PlanForm({ plan, patientId: fixedPatient, onSaved, onCancel }: {
       return plan.id;
     },
     onSuccess: (id) => {
-      qc.invalidateQueries({ queryKey: ["plans"] });
-      qc.invalidateQueries({ queryKey: ["plan", id] });
-      qc.invalidateQueries({ queryKey: ["patient"] });
+      void refresh(qc, "clinical");
       onSaved(id);
     },
   });
@@ -129,10 +133,15 @@ export function PlanForm({ plan, patientId: fixedPatient, onSaved, onCancel }: {
       <div className="grid gap-3 md:grid-cols-2">
         <Field label="Plan title"><input className="input" placeholder="Optional — defaults to the diagnosis" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /></Field>
         <Field label="Treating physiotherapist *">
-          <select className="input" value={f.therapistId} onChange={(e) => setF({ ...f, therapistId: e.target.value })}>
-            <option value="">Select</option>
-            {therapists.data?.map((t) => <option key={t.id} value={t.id}>{t.user.name}</option>)}
-          </select>
+          <MuiSelect
+            value={f.therapistId}
+            onChange={(v) => setF({ ...f, therapistId: v })}
+            placeholder="Select physiotherapist"
+            options={[
+              { value: "", label: "Select" },
+              ...(therapists.data?.map((t) => ({ value: t.id, label: t.user.name })) ?? []),
+            ]}
+          />
         </Field>
         <Field label="Diagnosis"><input className="input" value={f.diagnosis} onChange={(e) => setF({ ...f, diagnosis: e.target.value })} /></Field>
         <Field label="Goals"><input className="input" value={f.goals} onChange={(e) => setF({ ...f, goals: e.target.value })} /></Field>
@@ -149,9 +158,13 @@ export function PlanForm({ plan, patientId: fixedPatient, onSaved, onCancel }: {
         <div className="space-y-2">
           {items.map((it, i) => (
             <div key={it.id ?? `new-${i}`} className="grid grid-cols-12 gap-2">
-              <select className="input col-span-3" value={it.category} onChange={(e) => setItem(i, { category: e.target.value })}>
-                {PLAN_CATEGORIES.map((c) => <option key={c}>{c}</option>)}
-              </select>
+              <div className="col-span-3">
+                <MuiSelect
+                  value={it.category}
+                  onChange={(v) => setItem(i, { category: v })}
+                  options={PLAN_CATEGORIES.map((c) => ({ value: c, label: c }))}
+                />
+              </div>
               <input className="input col-span-4" placeholder="Treatment / exercise" value={it.name} onChange={(e) => setItem(i, { name: e.target.value })} />
               <input className="input col-span-1" type="number" min={1} placeholder="Sets" value={it.sets} onChange={(e) => setItem(i, { sets: e.target.value })} />
               <input className="input col-span-1" type="number" min={1} placeholder="Reps" value={it.reps} onChange={(e) => setItem(i, { reps: e.target.value })} />
@@ -166,9 +179,11 @@ export function PlanForm({ plan, patientId: fixedPatient, onSaved, onCancel }: {
       </div>
 
       {!editing && (
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={activate} onChange={(e) => setActivate(e.target.checked)} /> Start the plan now (active). Untick to save as a draft.
-        </label>
+        <MuiCheckbox
+          checked={activate}
+          onChange={setActivate}
+          label="Start the plan now (active). Untick to save as a draft."
+        />
       )}
 
       <ErrorText error={save.error} />

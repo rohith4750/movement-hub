@@ -5,11 +5,15 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarCog, KeyRound, Plus, Smartphone, Trash2 } from "lucide-react";
 import { PinBadge, PinFields, pinProblem, SetPinModal } from "@/components/pin";
 import { ConfirmDelete, Empty, ErrorText, Field, Modal, PageHeader, Spinner } from "@/components/ui";
+import { MuiCheckbox, MuiColorPicker, MuiDatePicker, MuiSelect, MuiTimePicker } from "@/components/mui-controls";
+import { useFeedback } from "@/components/providers";
+import { RoleGuard } from "@/components/role-guard";
 import { api } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth-store";
 import { addDays, today } from "@/lib/format";
 import type { Therapist } from "@/lib/types";
 import { refresh } from "@/lib/invalidate";
+import { qk } from "@/lib/query-keys";
 
 const DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"] as const;
 type Day = { dayOfWeek: string; on: boolean; startTime: string; endTime: string; breakStart: string; breakEnd: string; slotMinutes: number };
@@ -23,14 +27,15 @@ export default function TherapistsPage() {
   const [deleting, setDeleting] = useState<Therapist | null>(null);
   const [pinFor, setPinFor] = useState<{ id: string; name: string; hasPin?: boolean } | null>(null);
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ["therapists"], queryFn: () => api.get<Therapist[]>("/therapists", { includeInactive: isAdmin || undefined }) });
+  const q = useQuery({ queryKey: qk.therapists.list({ includeInactive: isAdmin }), queryFn: () => api.get<Therapist[]>("/therapists", { includeInactive: isAdmin || undefined }) });
   const remove = useMutation({
     mutationFn: (t: Therapist) => api.del(`/therapists/${t.id}`),
+    meta: { successMessage: "Physiotherapist removed." },
     onSuccess: () => { refresh(qc, "therapists"); setDeleting(null); },
   });
 
   return (
-    <>
+    <RoleGuard permission="therapists.view">
       <PageHeader
         title="Physiotherapists"
         subtitle="Manage team profiles, weekly schedules, PINs and leave."
@@ -78,17 +83,21 @@ export default function TherapistsPage() {
         busy={remove.isPending}
         error={remove.error}
       />
-    </>
+    </RoleGuard>
   );
 }
 
 function AddTherapist({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
-  const specs = useQuery({ queryKey: ["specializations"], queryFn: () => api.get<{ id: string; name: string }[]>("/specializations") });
+  const specs = useQuery({ queryKey: qk.specializations(), queryFn: () => api.get<{ id: string; name: string }[]>("/specializations") });
   const [f, setF] = useState({ name: "", email: "", phone: "", password: "", qualification: "BPT", experienceYears: 0, colorTag: "#1b2160", isAvailableForHomeVisit: false, specializationIds: [] as string[] });
   const [pin, setPin] = useState("");
   const [confirm, setConfirm] = useState("");
-  const m = useMutation({ mutationFn: () => api.post("/therapists", { ...f, pin }), onSuccess: () => { qc.invalidateQueries({ queryKey: ["therapists"] }); onClose(); } });
+  const m = useMutation({
+    mutationFn: () => api.post("/therapists", { ...f, pin }),
+    meta: { successMessage: "Physiotherapist added." },
+    onSuccess: () => { void refresh(qc, "therapists"); onClose(); },
+  });
   const invalid = !f.name.trim() || !f.email.trim() || !f.phone.trim() || f.password.length < 8 || !!pinProblem(pin, confirm);
   return (
     <Modal open onClose={onClose} title="Add physiotherapist" wide>
@@ -103,8 +112,10 @@ function AddTherapist({ onClose }: { onClose: () => void }) {
         </div>
         <Field label="Qualification"><input className="input" value={f.qualification} onChange={(e) => setF({ ...f, qualification: e.target.value })} /></Field>
         <Field label="Experience (years)"><input className="input" type="number" min={0} value={f.experienceYears} onChange={(e) => setF({ ...f, experienceYears: Number(e.target.value) })} /></Field>
-        <Field label="Calendar colour"><input className="input h-10" type="color" value={f.colorTag} onChange={(e) => setF({ ...f, colorTag: e.target.value })} /></Field>
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.isAvailableForHomeVisit} onChange={(e) => setF({ ...f, isAvailableForHomeVisit: e.target.checked })} /> Does home visits</label>
+        <Field label="Calendar colour"><MuiColorPicker value={f.colorTag} onChange={(hex) => setF({ ...f, colorTag: hex })} /></Field>
+        <div className="flex items-end pb-1">
+          <MuiCheckbox checked={f.isAvailableForHomeVisit} onChange={(checked) => setF({ ...f, isAvailableForHomeVisit: checked })} label="Does home visits" />
+        </div>
         <div className="md:col-span-2">
           <span className="label">Specializations</span>
           <div className="flex flex-wrap gap-2">
@@ -123,8 +134,9 @@ function AddTherapist({ onClose }: { onClose: () => void }) {
 
 function ScheduleEditor({ therapist, onClose }: { therapist: Therapist; onClose: () => void }) {
   const qc = useQueryClient();
+  const { notify } = useFeedback();
   const current = useQuery({
-    queryKey: ["schedule", therapist.id],
+    queryKey: qk.schedule(therapist.id),
     queryFn: () => api.get<{ dayOfWeek: string; startTime: string; endTime: string; breakStart: string | null; breakEnd: string | null; slotMinutes: number }[]>(`/therapists/${therapist.id}/schedule`),
   });
   const [days, setDays] = useState<Day[] | null>(null);
@@ -137,6 +149,7 @@ function ScheduleEditor({ therapist, onClose }: { therapist: Therapist; onClose:
   const upd = (i: number, patch: Partial<Day>) => setDays(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 
   const save = useMutation({
+    meta: { successMessage: "Weekly schedule saved & slots rebuilt!" },
     mutationFn: () =>
       api.put(`/therapists/${therapist.id}/schedule`, {
         regenerateDays: 30,
@@ -144,23 +157,30 @@ function ScheduleEditor({ therapist, onClose }: { therapist: Therapist; onClose:
       }),
     onSuccess: () => { refresh(qc, "therapists"); onClose(); },
   });
-  const generate = useMutation({ mutationFn: () => api.post<{ created: number }>(`/therapists/${therapist.id}/slots/generate`, { from: today(), to: addDays(today(), 30) }), onSuccess: (r) => alert(`${r.created} new slots created`) });
+  const generate = useMutation({ mutationFn: () => api.post<{ created: number }>(`/therapists/${therapist.id}/slots/generate`, { from: today(), to: addDays(today(), 30) }), onSuccess: (r) => notify(`${r.created} new slots created`) });
 
   return (
     <Modal open onClose={onClose} title={`Weekly schedule · ${therapist.user.name}`} wide>
       {current.isLoading ? <Spinner /> : (
         <div className="space-y-2">
           <div className="overflow-x-auto pb-1">
-            <div className="min-w-[600px] space-y-2">
+            <div className="min-w-[680px] space-y-2">
               <div className="grid grid-cols-12 gap-2 text-xs font-semibold text-navy-500"><span className="col-span-2">Day</span><span className="col-span-2">Start</span><span className="col-span-2">End</span><span className="col-span-2">Break from</span><span className="col-span-2">Break to</span><span className="col-span-2">Slot (min)</span></div>
               {rows.map((r, i) => (
                 <div key={r.dayOfWeek} className="grid grid-cols-12 items-center gap-2">
-                  <label className="col-span-2 flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={r.on} onChange={(e) => upd(i, { on: e.target.checked })} />{r.dayOfWeek}</label>
-                  <input className="input col-span-2" type="time" disabled={!r.on} value={r.startTime} onChange={(e) => upd(i, { startTime: e.target.value })} />
-                  <input className="input col-span-2" type="time" disabled={!r.on} value={r.endTime} onChange={(e) => upd(i, { endTime: e.target.value })} />
-                  <input className="input col-span-2" type="time" disabled={!r.on} value={r.breakStart} onChange={(e) => upd(i, { breakStart: e.target.value })} />
-                  <input className="input col-span-2" type="time" disabled={!r.on} value={r.breakEnd} onChange={(e) => upd(i, { breakEnd: e.target.value })} />
-                  <select className="input col-span-2" disabled={!r.on} value={r.slotMinutes} onChange={(e) => upd(i, { slotMinutes: Number(e.target.value) })}>{[15, 20, 30, 45, 60].map((m) => <option key={m}>{m}</option>)}</select>
+                  <div className="col-span-2"><MuiCheckbox checked={r.on} onChange={(checked) => upd(i, { on: checked })} label={<span className="text-xs font-bold">{r.dayOfWeek}</span>} /></div>
+                  <div className="col-span-2"><MuiTimePicker disabled={!r.on} value={r.startTime} onChange={(v) => upd(i, { startTime: v })} /></div>
+                  <div className="col-span-2"><MuiTimePicker disabled={!r.on} value={r.endTime} onChange={(v) => upd(i, { endTime: v })} /></div>
+                  <div className="col-span-2"><MuiTimePicker disabled={!r.on} value={r.breakStart} onChange={(v) => upd(i, { breakStart: v })} /></div>
+                  <div className="col-span-2"><MuiTimePicker disabled={!r.on} value={r.breakEnd} onChange={(v) => upd(i, { breakEnd: v })} /></div>
+                  <div className="col-span-2">
+                    <MuiSelect
+                      disabled={!r.on}
+                      value={String(r.slotMinutes)}
+                      onChange={(v) => upd(i, { slotMinutes: Number(v) })}
+                      options={[15, 20, 30, 45, 60].map((m) => ({ value: String(m), label: `${m} min` }))}
+                    />
+                  </div>
                 </div>
               ))}
             </div>
@@ -179,20 +199,22 @@ function ScheduleEditor({ therapist, onClose }: { therapist: Therapist; onClose:
 
 function LeaveForm({ therapist, onClose }: { therapist: Therapist; onClose: () => void }) {
   const qc = useQueryClient();
+  const { notify } = useFeedback();
   const [f, setF] = useState({ startDate: today(), endDate: today(), reason: "" });
   const m = useMutation({
     mutationFn: () => api.post<{ conflicts: { appointmentNo: string }[] }>(`/therapists/${therapist.id}/leaves`, { ...f, reason: f.reason || undefined }),
     onSuccess: (r) => {
       refresh(qc, "therapists");
-      if (r.conflicts.length) alert(`Leave saved. ${r.conflicts.length} appointment(s) need rescheduling: ${r.conflicts.map((c) => c.appointmentNo).join(", ")}`);
+      if (r.conflicts.length) notify(`Leave saved. ${r.conflicts.length} appointment(s) need rescheduling: ${r.conflicts.map((c) => c.appointmentNo).join(", ")}`, "warning");
+      else notify("Leave saved.");
       onClose();
     },
   });
   return (
     <Modal open onClose={onClose} title={`Leave · ${therapist.user.name}`}>
       <div className="grid grid-cols-2 gap-3">
-        <Field label="From"><input className="input" type="date" value={f.startDate} onChange={(e) => setF({ ...f, startDate: e.target.value })} /></Field>
-        <Field label="To"><input className="input" type="date" value={f.endDate} onChange={(e) => setF({ ...f, endDate: e.target.value })} /></Field>
+        <Field label="From"><MuiDatePicker value={f.startDate} onChange={(v) => v && setF({ ...f, startDate: v })} /></Field>
+        <Field label="To"><MuiDatePicker value={f.endDate} min={f.startDate} onChange={(v) => v && setF({ ...f, endDate: v })} /></Field>
         <div className="col-span-2"><Field label="Reason"><input className="input" value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} /></Field></div>
         <div className="col-span-2"><ErrorText error={m.error} /></div>
         <div className="col-span-2 flex justify-end gap-2"><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={m.isPending} onClick={() => m.mutate()}>Save leave</button></div>

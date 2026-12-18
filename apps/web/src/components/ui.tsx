@@ -2,8 +2,12 @@
 
 import clsx from "clsx";
 import Link from "next/link";
-import { ArrowLeft, Loader2, X, type LucideIcon } from "lucide-react";
-import { useEffect, type ReactNode } from "react";
+import Dialog from "@mui/material/Dialog";
+import DialogContent from "@mui/material/DialogContent";
+import DialogTitle from "@mui/material/DialogTitle";
+import IconButton from "@mui/material/IconButton";
+import { ArrowLeft, ArrowUpRight, Loader2, X, type LucideIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { label } from "@/lib/format";
 
 const STATUS_COLORS: Record<string, { badge: string; dot: string }> = {
@@ -76,20 +80,20 @@ export function PageHeader({
   backLabel?: string;
 }) {
   return (
-    <div className="mb-5 flex flex-col gap-3 sm:mb-6 sm:flex-row sm:items-end sm:justify-between">
+    <div className="mb-3.5 flex flex-col gap-2 sm:mb-4 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0">
         {backHref && (
           <Link
             href={backHref}
-            className="mb-1.5 inline-flex items-center gap-1 text-xs font-semibold text-navy-500 transition hover:text-navy-900"
+            className="mb-1 inline-flex items-center gap-1 text-xs font-semibold text-navy-500 transition hover:text-navy-900"
           >
             <ArrowLeft size={13} /> {backLabel}
           </Link>
         )}
-        <h1 className="truncate text-xl font-bold tracking-tight text-navy-900 sm:text-2xl">{title}</h1>
-        {subtitle && <p className="mt-0.5 text-xs text-muted sm:text-sm">{subtitle}</p>}
+        <h1 className="truncate text-lg font-bold tracking-tight text-navy-900 sm:text-xl">{title}</h1>
+        {subtitle && <p className="mt-0.5 text-xs text-muted">{subtitle}</p>}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-1.5">{actions}</div>}
     </div>
   );
 }
@@ -97,20 +101,29 @@ export function PageHeader({
 export type StatTone = "default" | "navy" | "gold" | "success" | "warning" | "danger";
 
 const STAT_ICON_STYLE: Record<StatTone, string> = {
-  default: "bg-navy-50 text-navy-700",
-  navy: "bg-navy-700 text-gold-300",
-  gold: "bg-gold-100 text-gold-700",
-  success: "bg-emerald-50 text-emerald-700",
-  warning: "bg-amber-50 text-amber-700",
-  danger: "bg-rose-50 text-rose-700",
+  default: "bg-navy-50 text-navy-700 ring-navy-100/80",
+  navy: "bg-navy-800 text-gold-300 ring-navy-700/20",
+  gold: "bg-gold-100 text-gold-700 ring-gold-300/70",
+  success: "bg-emerald-50 text-emerald-700 ring-emerald-200/80",
+  warning: "bg-amber-50 text-amber-700 ring-amber-200/80",
+  danger: "bg-rose-50 text-rose-700 ring-rose-200/80",
+};
+
+const STAT_ACCENT_BAR: Record<StatTone, string> = {
+  default: "bg-navy-500/40",
+  navy: "bg-navy-700",
+  gold: "bg-gold-500",
+  success: "bg-emerald-500",
+  warning: "bg-amber-500",
+  danger: "bg-rose-500",
 };
 
 const STAT_VALUE_STYLE: Record<StatTone, string> = {
   default: "text-navy-900",
-  navy: "text-navy-800",
-  gold: "text-gold-700",
-  success: "text-emerald-700",
-  warning: "text-amber-700",
+  navy: "text-navy-900",
+  gold: "text-navy-900",
+  success: "text-emerald-800",
+  warning: "text-amber-800",
   danger: "text-rose-700",
 };
 
@@ -132,21 +145,54 @@ export function Stat({
   const inner = (
     <div
       className={clsx(
-        "card flex h-full flex-col justify-between transition duration-150",
-        tone === "gold" && "border-cream-border bg-cream",
-        href && "hover:-translate-y-0.5 hover:border-gold-300 hover:shadow-[0_8px_24px_rgba(12,35,68,0.08)]",
+        "group relative flex h-full flex-col justify-between overflow-hidden rounded-[10px] border px-4 py-3.5 shadow-[0_1px_2px_rgba(12,35,68,0.04),0_4px_14px_rgba(12,35,68,0.03)] transition-all duration-150",
+        tone === "gold"
+          ? "border-cream-border bg-gradient-to-br from-[#fffdf7] to-cream"
+          : "border-[#e3e8f0] bg-white",
+        href &&
+          "hover:-translate-y-0.5 hover:border-navy-100 hover:shadow-[0_10px_24px_rgba(12,35,68,0.08)]",
       )}
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="text-[11px] font-bold uppercase tracking-wider text-muted">{l}</div>
+      <span
+        aria-hidden
+        className={clsx("absolute inset-y-0 left-0 w-[3px]", STAT_ACCENT_BAR[tone])}
+      />
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-[0.06em] text-muted">
+            <span className="truncate">{l}</span>
+            {href && (
+              <ArrowUpRight
+                size={13}
+                className="shrink-0 text-navy-500/0 transition-all duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-gold-600"
+              />
+            )}
+          </div>
+          <div
+            className={clsx(
+              "mt-1.5 text-2xl font-bold leading-none tracking-tight tabular-nums sm:text-[26px]",
+              STAT_VALUE_STYLE[tone],
+            )}
+          >
+            {value}
+          </div>
+        </div>
         {Icon && (
-          <div className={clsx("flex h-8 w-8 shrink-0 items-center justify-center rounded-xl", STAT_ICON_STYLE[tone])}>
-            <Icon size={16} />
+          <div
+            className={clsx(
+              "flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] ring-1 ring-inset transition-transform duration-150 group-hover:scale-105",
+              STAT_ICON_STYLE[tone],
+            )}
+          >
+            <Icon size={17} strokeWidth={2} />
           </div>
         )}
       </div>
-      <div className={clsx("mt-2 text-2xl font-bold tracking-tight sm:text-[26px]", STAT_VALUE_STYLE[tone])}>{value}</div>
-      {hint && <div className="mt-1 text-xs text-muted">{hint}</div>}
+      {hint && (
+        <div className="mt-2.5 flex items-center gap-1.5 border-t border-[#edf0f5]/80 pt-2 text-[11.5px] font-medium text-muted">
+          <span className="truncate">{hint}</span>
+        </div>
+      )}
     </div>
   );
   return href ? (
@@ -275,14 +321,21 @@ export function Spinner({ text }: { text?: string }) {
   );
 }
 
-export function SkeletonCards({ count = 4 }: { count?: number }) {
+export function SkeletonCards({ count = 6 }: { count?: number }) {
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {Array.from({ length: count }).map((_, i) => (
-        <div key={i} className="card space-y-3">
-          <div className="skeleton h-3 w-24" />
-          <div className="skeleton h-7 w-16" />
-          <div className="skeleton h-3 w-32" />
+        <div key={i} className="rounded-[10px] border border-[#e3e8f0] bg-white px-4 py-3.5 shadow-[0_1px_2px_rgba(12,35,68,0.04)]">
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-2">
+              <div className="skeleton h-3 w-24" />
+              <div className="skeleton h-7 w-16" />
+            </div>
+            <div className="skeleton h-9 w-9 rounded-[8px]" />
+          </div>
+          <div className="mt-3 border-t border-[#edf0f5] pt-2">
+            <div className="skeleton h-3 w-32" />
+          </div>
         </div>
       ))}
     </div>
@@ -314,7 +367,7 @@ export function Empty({ children, icon: Icon, action }: { children: ReactNode; i
 
 export function Field({ label: l, children, error, hint }: { label: string; children: ReactNode; error?: string | null; hint?: string }) {
   return (
-    <label className="block">
+    <label className="block min-w-0 max-w-full">
       <span className="label">{l}</span>
       {children}
       {error ? (
@@ -339,42 +392,46 @@ export function Modal({
   children: ReactNode;
   wide?: boolean;
 }) {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
-
-  if (!open) return null;
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center overflow-y-auto bg-navy-950/50 backdrop-blur-[2px] sm:items-center sm:p-4"
-      onClick={onClose}
+    <Dialog
+      open={open}
+      onClose={onClose}
+      fullWidth
+      maxWidth={wide ? "md" : "sm"}
+      scroll="paper"
+      slotProps={{
+        paper: {
+          sx: {
+            borderRadius: { xs: "20px", sm: "20px" },
+            m: { xs: 1.5, sm: 3 },
+            width: { xs: "calc(100% - 24px)", sm: "100%" },
+          },
+        },
+      }}
     >
-      <div
-        className={clsx(
-          "animate-fade-in w-full rounded-t-3xl border border-[#e3e8f0] bg-white p-5 shadow-2xl sm:my-8 sm:rounded-2xl sm:p-6",
-          wide ? "sm:max-w-3xl" : "sm:max-w-lg",
-        )}
-        onClick={(e) => e.stopPropagation()}
+      <DialogTitle
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 2,
+          fontWeight: 700,
+          fontSize: "1.1rem",
+          color: "#0c2344",
+          borderBottom: "1px solid #edf0f5",
+          py: 2,
+          px: 3,
+        }}
       >
-        <div className="mb-4 flex items-center justify-between gap-3 border-b border-[#edf0f5] pb-3">
-          <h2 className="text-lg font-bold text-navy-900">{title}</h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-muted transition hover:bg-navy-50 hover:text-navy-900"
-            aria-label="Close"
-          >
-            <X size={18} />
-          </button>
-        </div>
-        <div className="max-h-[75vh] overflow-y-auto pr-0.5">{children}</div>
-      </div>
-    </div>
+        <span className="truncate">{title}</span>
+        <IconButton size="small" onClick={onClose} aria-label="Close">
+          <X size={18} />
+        </IconButton>
+      </DialogTitle>
+      <DialogContent sx={{ p: { xs: 2, sm: 3 }, pt: { xs: "16px !important", sm: "20px !important" } }}>
+        {children}
+      </DialogContent>
+    </Dialog>
   );
 }
 

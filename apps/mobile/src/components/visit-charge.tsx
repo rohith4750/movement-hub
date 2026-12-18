@@ -1,4 +1,5 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
@@ -7,6 +8,7 @@ import { api, fieldErrors } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth";
 import { inr } from "@/lib/format";
 import { useVisitCharge } from "@/lib/queries";
+import { qk } from "@/lib/query-keys";
 import { useAction } from "@/lib/refresh";
 import type { VisitCharge } from "@/lib/types";
 import { amountProblem, useValidation } from "@/lib/validation";
@@ -80,9 +82,13 @@ export function VisitChargeCard({ appointmentId }: { appointmentId: string }) {
 
 function ChargeForm({ appointmentId, current, onDone }: { appointmentId: string; current: number | null; onDone: () => void }) {
   const [amount, setAmount] = useState(current === null ? "" : String(current));
+  const qc = useQueryClient();
   const save = useAction(() => api.put<VisitCharge>(`/appointments/${appointmentId}/charge`, { amount: Number(amount.trim()) }), {
     refresh: ["billing", "appointments"],
-    onSuccess: onDone,
+    onSuccess: (charge) => {
+      qc.setQueryData(qk.visitCharge(appointmentId), charge); // the new amount shows at once; the bill lists refresh behind it
+      onDone();
+    },
   });
   const v = useValidation({ amount: amountProblem(amount, "Amount") }, fieldErrors(save.error));
   return (

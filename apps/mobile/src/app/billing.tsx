@@ -1,13 +1,13 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { goBack, RequireRole } from "@/components/form";
-import { Badge, Button, Card, Chips, Empty, ErrorBox, Input, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
-import { api } from "@/lib/api";
+import { Badge, Button, Card, Chips, Empty, ErrorBox, Input, LoadMore, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
 import { hasRole, useAuth } from "@/lib/auth";
 import { fullName, inr, shortDate } from "@/lib/format";
+import { useListValue } from "@/lib/list-state";
+import { usePagedList } from "@/lib/paged";
 import { qk } from "@/lib/query-keys";
 import { TherapistFilter } from "@/components/therapist-filter";
 import { colors, radius, space } from "@/theme";
@@ -42,29 +42,34 @@ function BillingList() {
   const user = useAuth((s) => s.user);
   // Each physio bills and collects for their own patients; the Super Admin sees everyone's.
   const isPhysio = user?.role === "PHYSIOTHERAPIST";
-  const [physio, setPhysio] = useState("");
-  const [filter, setFilter] = useState<Filter>("due");
-  const [search, setSearch] = useState("");
-  const [debounced, setDebounced] = useState("");
+  // Remembered while signed in, so opening a bill and coming back shows the same list.
+  const [physio, setPhysio] = useListValue<string>("billing", "physio", "");
+  const [filter, setFilter] = useListValue<Filter>("billing", "filter", "due");
+  const [search, setSearch] = useListValue<string>("billing", "search", "");
+  const [debounced, setDebounced] = useState(search.trim());
   useEffect(() => {
     const t = setTimeout(() => setDebounced(search.trim()), 300);
     return () => clearTimeout(t);
   }, [search]);
 
-  // "To collect" spans two statuses, so it is fetched unfiltered and narrowed on the device.
-  const apiStatus = filter === "due" || filter === "all" ? undefined : filter;
-  const q = useQuery({
-    queryKey: qk.invoices.list({ status: apiStatus ?? "any", search: debounced, therapistId: isPhysio ? "me" : physio }),
-    queryFn: () => api.page<InvoiceRow>("/invoices", { status: apiStatus, search: debounced || undefined, therapistId: isPhysio ? undefined : physio || undefined, limit: 100 }),
-  });
-  const rows = (q.data?.data ?? []).filter((i) => (filter === "due" ? DUE.includes(i.status) : true));
-  const outstanding = rows.filter((i) => DUE.includes(i.status)).reduce((s, i) => s + Number(i.dueAmount), 0);
+  // Page by page as the list scrolls. "To collect" (issued or part-paid) is filtered on the server, and the totals
+  // (outstanding, bills to collect, drafts) come from the server too, so they cover every bill, not just the loaded rows.
+  const apiStatus = filter === "due" ? "DUE" : filter === "all" ? undefined : filter;
+  const therapistId = isPhysio ? undefined : physio || undefined;
+  const q = usePagedList<InvoiceRow>(
+    qk.invoices.paged({ status: apiStatus ?? "any", search: debounced, therapistId: isPhysio ? "me" : physio }),
+    "/invoices",
+    { status: apiStatus, search: debounced || undefined, therapistId, summary: "true" },
+  );
+  const rows = q.items;
+  const outstanding = q.meta && typeof q.meta.outstanding === "number" ? q.meta.outstanding : 0;
+  const dueCount = q.meta && typeof q.meta.dueCount === "number" ? q.meta.dueCount : 0;
   // Bills drafted automatically when visits were booked wait here for the front desk to check and issue.
-  const draftCount = (q.data?.data ?? []).filter((i) => i.status === "DRAFT").length;
+  const draftCount = q.meta && typeof q.meta.draftCount === "number" ? q.meta.draftCount : 0;
   const canCreate = hasRole(user, "ACCOUNTANT", "RECEPTIONIST", "ADMIN");
 
   return (
-    <Screen edges={["top", "bottom"]} refreshing={q.isRefetching} onRefresh={() => q.refetch()}>
+    <Screen edges={["top", "bottom"]} refreshing={q.isRefetching && !q.isFetchingNextPage} onRefresh={() => q.refetch()} onEndReached={q.loadMore}>
       <TopBar title={isPhysio ? "My patients' bills" : "Billing"} onBack={() => goBack("/more")} />
       {isPhysio ? (
         <Muted style={{ fontSize: 12 }}>Bills for your patients. Payments you collect here count in your collections.</Muted>
@@ -115,7 +120,7 @@ function BillingList() {
           <Muted>Outstanding</Muted>
           <Text weight="bold" style={{ fontSize: 26, color: colors.navy700 }}>{inr(outstanding)}</Text>
           <Muted style={{ fontSize: 12 }}>
-            {rows.filter((i) => DUE.includes(i.status)).length} invoice(s) · tap one to record a payment
+            {dueCount} invoice(s) · tap one to record a payment
           </Muted>
         </Card>
       ) : null}
@@ -127,8 +132,7 @@ function BillingList() {
       ) : rows.length === 0 ? (
         <Empty icon="receipt-outline" title={filter === "due" ? "Nothing to collect" : "No invoices"} message={debounced ? "Try a different search." : undefined} />
       ) : (
-        <View style={{ gap: space.sm }}>
-          {q.data && q.data.meta.total > q.data.data.length ? <Muted style={{ fontSize: 12 }}>Showing the latest {q.data.data.length} of {q.data.meta.total}. Search to narrow down.</Muted> : null}
+        <View style={[{ gap: space.sm }, q.stale && { opacity: 0.6 }]}>
           {rows.map((i) => (
             <Pressable key={i.id} onPress={() => router.push({ pathname: "/invoice/[id]", params: { id: i.id } })} accessibilityRole="button" accessibilityLabel={`${i.invoiceNo}, ${fullName(i.patient)}, ${inr(i.totalAmount)}`}>
               <Card>
@@ -155,6 +159,7 @@ function BillingList() {
               </Card>
             </Pressable>
           ))}
+          <LoadMore shown={rows.length} total={q.total} hasMore={!!q.hasNextPage} loading={q.isFetchingNextPage} onPress={q.loadMore} />
         </View>
       )}
     </Screen>

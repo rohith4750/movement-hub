@@ -7,10 +7,12 @@ import { goBack, RequireRole, SectionTitle, SelectField, Sheet } from "@/compone
 import { PatientPickerSheet } from "@/components/patient-picker";
 import { SellPackageSheet } from "@/components/patient-sheets";
 import { TherapyList, therapyTotals, usePricedTherapies } from "@/components/therapy-package";
-import { Badge, Button, Card, Chips, Empty, ErrorBox, Field, FormProblem, Input, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
+import { Badge, Button, Card, Chips, Empty, ErrorBox, Field, FormProblem, Input, LoadMore, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
 import { api, fieldErrors } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth";
 import { date, fullName, inr, label } from "@/lib/format";
+import { useListValue } from "@/lib/list-state";
+import { usePagedList } from "@/lib/paged";
 import { qk } from "@/lib/query-keys";
 import { useAction } from "@/lib/refresh";
 import { amountProblem, minLen, useValidation } from "@/lib/validation";
@@ -54,7 +56,7 @@ export default function Packages() {
 function PackagesScreen() {
   const user = useAuth((s) => s.user);
   const isAdmin = hasRole(user, "ADMIN");
-  const [status, setStatus] = useState<PkgStatus>("ACTIVE");
+  const [status, setStatus] = useListValue<PkgStatus>("packages", "status", "ACTIVE"); // remembered while signed in
   const [editing, setEditing] = useState<PackageDef | "new" | null>(null);
   // "Sell to patient": choose the patient, then build a package from therapies (or pick one from the catalogue).
   const canSell = hasRole(user, "ADMIN", "RECEPTIONIST");
@@ -65,10 +67,7 @@ function PackagesScreen() {
     queryKey: qk.packages(isAdmin ? "all" : "active"),
     queryFn: () => api.get<PackageDef[]>("/packages", { includeInactive: isAdmin || undefined }),
   });
-  const sold = useQuery({
-    queryKey: qk.patientPackages.list({ status }),
-    queryFn: () => api.page<PatientPackageRow>("/patient-packages", { status: status === "all" ? undefined : status, limit: 100 }),
-  });
+  const sold = usePagedList<PatientPackageRow>(qk.patientPackages.paged({ status }), "/patient-packages", { status: status === "all" ? undefined : status });
 
   return (
     <Screen
@@ -81,7 +80,8 @@ function PackagesScreen() {
           </Row>
         ) : undefined
       }
-      refreshing={catalogue.isRefetching || sold.isRefetching}
+      refreshing={catalogue.isRefetching || (sold.isRefetching && !sold.isFetchingNextPage)}
+      onEndReached={sold.loadMore}
       onRefresh={() => {
         catalogue.refetch();
         sold.refetch();
@@ -136,11 +136,11 @@ function PackagesScreen() {
         <Loading />
       ) : sold.error ? (
         <ErrorBox error={sold.error} onRetry={() => sold.refetch()} />
-      ) : !sold.data?.data.length ? (
+      ) : !sold.items.length ? (
         <Empty icon="pricetags-outline" title="No packages in this list" />
       ) : (
-        <View style={{ gap: space.sm }}>
-          {sold.data.data.map((p) => (
+        <View style={[{ gap: space.sm }, sold.stale && { opacity: 0.6 }]}>
+          {sold.items.map((p) => (
             <Pressable key={p.id} onPress={() => router.push({ pathname: "/patient/[id]", params: { id: p.patient.id } })} accessibilityRole="button">
               <Card>
                 <Row style={{ justifyContent: "space-between" }}>
@@ -156,6 +156,7 @@ function PackagesScreen() {
               </Card>
             </Pressable>
           ))}
+          <LoadMore shown={sold.items.length} total={sold.total} hasMore={!!sold.hasNextPage} loading={sold.isFetchingNextPage} onPress={sold.loadMore} />
         </View>
       )}
 

@@ -57,11 +57,14 @@ export function Screen({
   edges = ["top"],
   contentStyle,
   footer,
+  onEndReached,
 }: {
   children: ReactNode;
   scroll?: boolean;
   refreshing?: boolean;
   onRefresh?: () => void;
+  /** Called when the person scrolls near the bottom: long lists load their next page here (lib/paged.ts). */
+  onEndReached?: () => void;
   edges?: Edge[];
   contentStyle?: StyleProp<ViewStyle>;
   /** Main actions pinned to the bottom of the screen (above the safe area), outside the scrolling content. */
@@ -93,6 +96,15 @@ export function Screen({
         <ScrollView
           contentContainerStyle={inner}
           keyboardShouldPersistTaps="handled"
+          scrollEventThrottle={onEndReached ? 200 : undefined}
+          onScroll={
+            onEndReached
+              ? ({ nativeEvent: e }) => {
+                  // Start loading about a screen before the end, so the next rows are there when the person gets to them.
+                  if (e.contentOffset.y + e.layoutMeasurement.height >= e.contentSize.height - e.layoutMeasurement.height) onEndReached();
+                }
+              : undefined
+          }
           refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={colors.gold500} colors={[colors.navy700]} /> : undefined}
         >
           {blocks}
@@ -525,6 +537,20 @@ export function Empty({ icon = "file-tray-outline", title, message, action }: { 
 }
 
 /** A rounded bar that fills to `percent`, sliding up from empty when it appears and easing to any new value. */
+/**
+ * The end of a long list: "Showing 30 of 214" with a spinner while the next page loads, or a button if scrolling
+ * didn't trigger it (a short screen, or a failed load). Nothing when everything is shown.
+ */
+export function LoadMore({ shown, total, hasMore, loading, onPress }: { shown: number; total: number; hasMore: boolean; loading: boolean; onPress: () => void }) {
+  if (!hasMore) return shown > 20 ? <Muted style={{ fontSize: 12, textAlign: "center" }}>{`All ${total} shown`}</Muted> : null;
+  return (
+    <View style={{ alignItems: "center", gap: space.xs, paddingVertical: space.xs }}>
+      <Muted style={{ fontSize: 12 }}>{`Showing ${shown} of ${total}`}</Muted>
+      {loading ? <ActivityIndicator color={colors.navy700} /> : <Button title="Show more" variant="ghost" small icon="chevron-down" onPress={onPress} />}
+    </View>
+  );
+}
+
 export function ProgressBar({ percent, color = colors.gold500 }: { percent: number; color?: string }) {
   const p = Math.max(0, Math.min(100, percent));
   const fill = useSharedValue(0);

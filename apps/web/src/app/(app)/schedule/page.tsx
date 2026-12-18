@@ -1,13 +1,17 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo } from "react";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Empty, ErrorText, PageHeader, Spinner } from "@/components/ui";
+import { MuiDatePicker } from "@/components/mui-controls";
 import { api } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth-store";
 import { addDays, date, fullName, label, time, today } from "@/lib/format";
+import { refresh } from "@/lib/invalidate";
+import { useListState } from "@/lib/list-state";
+import { qk } from "@/lib/query-keys";
 
 interface CalSlot {
   id: string;
@@ -22,12 +26,14 @@ interface Calendar { from: string; days: number; therapists: CalTherapist[] }
 export default function SchedulePage() {
   const qc = useQueryClient();
   const user = useAuth((s) => s.user);
-  const [day, setDay] = useState(today());
-  const cal = useQuery({ queryKey: ["calendar", day], queryFn: () => api.get<Calendar>("/calendar", { view: "day", date: day }) });
+  const [day, setDay] = useListState("schedule", "day", today());
+  const cal = useQuery({ queryKey: qk.calendar(day), queryFn: () => api.get<Calendar>("/calendar", { view: "day", date: day }), placeholderData: keepPreviousData });
 
   const toggle = useMutation({
     mutationFn: (s: CalSlot) => api.patch(`/slots/${s.id}`, { status: s.status === "BLOCKED" ? "AVAILABLE" : "BLOCKED" }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["calendar"] }),
+    meta: { successMessage: "Slot updated." },
+    // A blocked or freed slot changes availability for booking and the planner, not just this calendar.
+    onSuccess: () => refresh(qc, "appointments"),
   });
 
   const times = useMemo(() => {
@@ -47,7 +53,7 @@ export default function SchedulePage() {
           <>
             <button className="btn-ghost" onClick={() => setDay(addDays(day, -1))}><ChevronLeft size={16} /></button>
             <button className="btn-ghost" onClick={() => setDay(today())}>Today</button>
-            <input type="date" className="input w-44" value={day} onChange={(e) => setDay(e.target.value)} />
+            <div className="w-44"><MuiDatePicker value={day} onChange={(v) => v && setDay(v)} /></div>
             <button className="btn-ghost" onClick={() => setDay(addDays(day, 1))}><ChevronRight size={16} /></button>
           </>
         }

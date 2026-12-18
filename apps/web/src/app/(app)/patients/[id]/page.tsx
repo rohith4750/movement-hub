@@ -6,12 +6,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarCheck2, CalendarPlus, PackagePlus, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { ConfirmDelete, Empty, ErrorText, Field, Modal, PageHeader, Spinner, Stat, StatusBadge } from "@/components/ui";
+import { MuiRadio, MuiSelect } from "@/components/mui-controls";
 import { PlanForm } from "@/components/plan-form";
 import { api } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth-store";
 import { ageFrom, date, dateTime, fullName, inr, label } from "@/lib/format";
 import type { PackageDef } from "@/lib/types";
 import { refresh } from "@/lib/invalidate";
+import { qk } from "@/lib/query-keys";
 
 interface PatientDetail {
   id: string; patientCode: string; patientType?: "REGULAR" | "WALK_IN"; firstName: string; lastName: string | null; gender: string; dateOfBirth: string | null; phone: string; email: string | null;
@@ -45,22 +47,30 @@ export default function PatientDetailPage({ params }: { params: Promise<{ id: st
   const qc = useQueryClient();
   const remove = useMutation({
     mutationFn: () => api.del(`/patients/${id}`),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["patients"] }); router.push("/patients"); },
+    meta: { successMessage: "Patient deleted." },
+    onSuccess: () => {
+      // Drop the deleted patient's own entries (refetching them would only 404), then refresh the lists.
+      qc.removeQueries({ queryKey: qk.patient(id) });
+      router.push("/patients");
+      void refresh(qc, "patients");
+    },
   });
   const [deletingAppt, setDeletingAppt] = useState<PatientDetail["appointments"][number] | null>(null);
   const [newPlan, setNewPlan] = useState(false);
   const removeAppt = useMutation({
     mutationFn: (apptId: string) => api.del(`/appointments/${apptId}`),
+    meta: { successMessage: "Appointment deleted." },
     onSuccess: () => { refresh(qc, "appointments"); setDeletingAppt(null); },
   });
-  const p = useQuery({ queryKey: ["patient", id], queryFn: () => api.get<PatientDetail>(`/patients/${id}`) });
+  const p = useQuery({ queryKey: qk.patient(id), queryFn: () => api.get<PatientDetail>(`/patients/${id}`) });
   const canAssign = hasRole(user, "RECEPTIONIST", "ADMIN");
-  const therapists = useQuery({ queryKey: ["therapists"], queryFn: () => api.get<{ id: string; user: { name: string } }[]>("/therapists"), enabled: canAssign });
+  const therapists = useQuery({ queryKey: qk.therapists.list(), queryFn: () => api.get<{ id: string; user: { name: string } }[]>("/therapists"), enabled: canAssign });
   const assign = useMutation({
     mutationFn: (therapistId: string) => api.patch(`/patients/${id}`, { primaryTherapistId: therapistId || null }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["patient", id] }); qc.invalidateQueries({ queryKey: ["patients"] }); },
+    meta: { successMessage: "Regular physiotherapist updated." },
+    onSuccess: () => refresh(qc, "patients"),
   });
-  const progress = useQuery({ queryKey: ["progress", id], queryFn: () => api.get<Progress>(`/patients/${id}/progress`), enabled: hasRole(user, "PHYSIOTHERAPIST", "ADMIN") });
+  const progress = useQuery({ queryKey: qk.progress(id), queryFn: () => api.get<Progress>(`/patients/${id}/progress`), enabled: hasRole(user, "PHYSIOTHERAPIST", "ADMIN") });
 
   if (p.isLoading) return <Spinner />;
   if (!p.data) return <ErrorText error={p.error} />;
@@ -135,10 +145,18 @@ export default function PatientDetailPage({ params }: { params: Promise<{ id: st
           <div className="flex items-center gap-2">
             <span className="text-navy-500">Regular physio:</span>
             {canAssign ? (
-              <select className="input w-auto py-1 text-sm" value={d.primaryTherapist?.id ?? ""} disabled={assign.isPending} onChange={(e) => assign.mutate(e.target.value)}>
-                <option value="">None</option>
-                {therapists.data?.map((t) => <option key={t.id} value={t.id}>{t.user.name}</option>)}
-              </select>
+              <div className="min-w-44">
+                <MuiSelect
+                  value={d.primaryTherapist?.id ?? ""}
+                  disabled={assign.isPending}
+                  placeholder="None"
+                  onChange={(v) => assign.mutate(v)}
+                  options={[
+                    { value: "", label: "None" },
+                    ...(therapists.data?.map((t) => ({ value: t.id, label: t.user.name })) ?? []),
+                  ]}
+                />
+              </div>
             ) : (
               d.primaryTherapist?.user.name ?? "—"
             )}
@@ -250,17 +268,18 @@ function SellPackage({ open, onClose, patientId }: { open: boolean; onClose: () 
   const [packageId, setPackageId] = useState("");
   const [discount, setDiscount] = useState("0");
   const [reason, setReason] = useState("");
-  const pkgs = useQuery({ queryKey: ["packages"], queryFn: () => api.get<PackageDef[]>("/packages"), enabled: open });
+  const pkgs = useQuery({ queryKey: qk.packages(), queryFn: () => api.get<PackageDef[]>("/packages"), enabled: open });
   const m = useMutation({
     mutationFn: () => api.post("/patient-packages", { patientId, packageId, discountAmount: Number(discount) || 0, discountReason: reason || undefined }),
+    meta: { successMessage: "Package created & invoice generated!" },
     onSuccess: () => { refresh(qc, "packageSale"); onClose(); },
   });
   return (
     <Modal open={open} onClose={onClose} title="Sell treatment package">
       <div className="space-y-3">
         {pkgs.data?.map((p) => (
-          <label key={p.id} className={`flex cursor-pointer items-center justify-between rounded-lg border p-3 ${packageId === p.id ? "border-gold-500 bg-gold-100" : "border-navy-100"}`}>
-            <span><input type="radio" className="mr-2" checked={packageId === p.id} onChange={() => setPackageId(p.id)} /><b>{p.name}</b> · {p.sessionCount} sessions · {p.validityDays} days</span>
+          <label key={p.id} className={`flex cursor-pointer items-center justify-between rounded-xl border p-3 transition ${packageId === p.id ? "border-gold-500 bg-gold-100" : "border-[#e3e8f0] hover:bg-navy-50/40"}`}>
+            <span className="flex items-center gap-1.5"><MuiRadio checked={packageId === p.id} onChange={() => setPackageId(p.id)} /><b>{p.name}</b> · {p.sessionCount} sessions · {p.validityDays} days</span>
             <span className="font-bold">{inr(p.price)}</span>
           </label>
         ))}
@@ -281,7 +300,9 @@ function AddHistory({ open, onClose, patientId }: { open: boolean; onClose: () =
   const [f, setF] = useState({ condition: "", details: "", medications: "", allergies: "" });
   const m = useMutation({
     mutationFn: () => api.post(`/patients/${patientId}/medical-history`, Object.fromEntries(Object.entries(f).filter(([, v]) => v))),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["patient", patientId] }); onClose(); setF({ condition: "", details: "", medications: "", allergies: "" }); },
+    meta: { successMessage: "Medical history added." },
+    // Only this patient's file shows medical history: an exact refresh is enough.
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: qk.patient(patientId) }); onClose(); setF({ condition: "", details: "", medications: "", allergies: "" }); },
   });
   return (
     <Modal open={open} onClose={onClose} title="Add medical history">

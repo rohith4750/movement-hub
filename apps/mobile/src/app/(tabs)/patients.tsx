@@ -1,23 +1,27 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { CategoryBadge, VisitLine } from "@/components/patient-visits";
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { PressScale, Reveal } from "@/components/motion";
-import { Avatar, BrandHeader, Button, Card, Chips, Empty, ErrorBox, Input, Muted, Row, Screen, SkeletonCards, Text } from "@/components/ui";
+import { Avatar, BrandHeader, Button, Card, Chips, Empty, ErrorBox, Input, LoadMore, Muted, Row, Screen, SkeletonCards, Text } from "@/components/ui";
 import { useAuth, useHasRole } from "@/lib/auth";
 import { ageFrom, fullName, label } from "@/lib/format";
-import { patientListOptions } from "@/lib/queries";
+import { useListValue } from "@/lib/list-state";
+import { usePagedList } from "@/lib/paged";
+import { patientListKey, patientListParams, patientOptions } from "@/lib/queries";
+import type { PatientListItem } from "@/lib/types";
 import { colors, compact, radius, space } from "@/theme";
 
 /** Search patients by name, phone or patient code. */
 export default function Patients() {
   const canAdd = useHasRole("ADMIN", "RECEPTIONIST"); // Super Admin + physiotherapists (who run the front desk)
   const isPhysio = useAuth((s) => s.user?.role === "PHYSIOTHERAPIST");
-  const [scope, setScope] = useState<"mine" | "all">("mine");
-  const [search, setSearch] = useState("");
-  const [debounced, setDebounced] = useState("");
+  // Remembered while signed in, so opening a patient and coming back shows the same list.
+  const [scope, setScope] = useListValue<"mine" | "all">("patients", "scope", "mine");
+  const [search, setSearch] = useListValue<string>("patients", "search", "");
+  const [debounced, setDebounced] = useState(search.trim());
   useEffect(() => {
     const t = setTimeout(() => setDebounced(search.trim()), 300);
     return () => clearTimeout(t);
@@ -27,18 +31,18 @@ export default function Patients() {
   const searching = debounced.length > 0;
   const mine = isPhysio && scope === "mine" && !searching;
 
-  const q = useQuery({
-    ...patientListOptions(debounced, mine),
-    placeholderData: keepPreviousData, // keep the list on screen while a new search loads
-  });
+  // Page by page as the list scrolls; the old rows stay on screen while a new search loads.
+  const q = usePagedList<PatientListItem>(patientListKey(debounced, mine), "/patients", patientListParams(debounced, mine));
+  const qc = useQueryClient();
 
   return (
     <Screen
-      refreshing={q.isRefetching}
+      refreshing={q.isRefetching && !q.isFetchingNextPage}
       onRefresh={() => q.refetch()}
+      onEndReached={q.loadMore}
       footer={canAdd ? <Button title="Add patient" variant="gold" icon="person-add-outline" onPress={() => router.push("/patient/new")} /> : undefined}
     >
-      <BrandHeader title="Patients" subtitle={q.data ? `${q.data.meta.total} ${searching ? "found" : "registered"}` : "Search by name, phone or code"} />
+      <BrandHeader title="Patients" subtitle={q.meta ? `${q.total} ${searching ? "found" : "registered"}` : "Search by name, phone or code"} />
       <Row style={styles.search}>
         <Ionicons name="search" size={20} color={colors.gold700} />
         <Input value={search} onChangeText={setSearch} placeholder="Type a name or phone number" autoCorrect={false} style={{ flex: 1, borderWidth: 0, paddingHorizontal: 0, backgroundColor: "transparent" }} returnKeyType="search" />
@@ -60,7 +64,7 @@ export default function Patients() {
         <SkeletonCards />
       ) : q.error ? (
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
-      ) : !q.data?.data.length ? (
+      ) : !q.items.length ? (
         <Empty
           icon="people-outline"
           title="No patients found"
@@ -68,10 +72,13 @@ export default function Patients() {
           action={canAdd ? <Button title="Add a new patient" variant="ghost" small icon="person-add-outline" onPress={() => router.push("/patient/new")} /> : undefined}
         />
       ) : (
-        <Card style={styles.list}>
-          {q.data.data.map((p, i) => (
-            <Reveal key={p.id} index={i}>
+        <>
+        <Card style={[styles.list, q.stale && { opacity: 0.6 }]}>
+          {q.items.map((p, i) => (
+            <Reveal key={p.id} index={Math.min(i, 10)}>
             <PressScale
+              // Start loading the file as the finger goes down, so it is usually there by the time the screen opens.
+              onPressIn={() => void qc.prefetchQuery(patientOptions(p.id))}
               onPress={() => router.push({ pathname: "/patient/[id]", params: { id: p.id } })}
               scaleTo={0.98}
               dim
@@ -95,6 +102,8 @@ export default function Patients() {
             </Reveal>
           ))}
         </Card>
+        <LoadMore shown={q.items.length} total={q.total} hasMore={!!q.hasNextPage} loading={q.isFetchingNextPage} onPress={q.loadMore} />
+        </>
       )}
     </Screen>
   );

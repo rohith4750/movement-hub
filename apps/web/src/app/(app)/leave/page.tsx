@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   CalendarOff,
@@ -12,10 +12,15 @@ import {
   X,
 } from "lucide-react";
 import { Empty, ErrorText, Field, Modal, PageHeader, ProgressBar, Spinner, Stat, StatusBadge, Tabs } from "@/components/ui";
+import { MuiDatePicker, MuiSelect } from "@/components/mui-controls";
+import { useFeedback } from "@/components/providers";
+import { RoleGuard } from "@/components/role-guard";
 import { api } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth-store";
 import { date as fmtDate, today } from "@/lib/format";
 import { refresh } from "@/lib/invalidate";
+import { useListState } from "@/lib/list-state";
+import { qk } from "@/lib/query-keys";
 import type { Therapist } from "@/lib/types";
 
 interface LeaveBalance {
@@ -68,9 +73,9 @@ export default function LeavePage() {
   const isAdmin = hasRole(user, "ADMIN");
   const isPhysio = user?.role === "PHYSIOTHERAPIST";
   const thisYear = Number(today().slice(0, 4));
-  const [year, setYear] = useState(thisYear);
-  const [tab, setTab] = useState<"requests" | "balances" | "me">(isAdmin ? "requests" : "me");
-  const [reqFilter, setReqFilter] = useState<"PENDING" | "ALL">("PENDING");
+  const [year, setYear] = useListState("leave", "year", thisYear);
+  const [tab, setTab] = useListState<"requests" | "balances" | "me">("leave", "tab", isAdmin ? "requests" : "me");
+  const [reqFilter, setReqFilter] = useListState<"PENDING" | "ALL">("leave", "filter", "PENDING");
   const [applying, setApplying] = useState(false);
   const [recordingFor, setRecordingFor] = useState(false);
   const [editingAllowance, setEditingAllowance] = useState<BalanceRow | null>(null);
@@ -78,25 +83,28 @@ export default function LeavePage() {
   const qc = useQueryClient();
 
   const myLeave = useQuery({
-    queryKey: ["leave-me", year],
+    queryKey: qk.leave.me(year),
+    placeholderData: keepPreviousData,
     queryFn: () => api.get<MyLeaveRes>("/leave/me", { year }),
     enabled: isPhysio && tab === "me",
   });
 
   const requests = useQuery({
-    queryKey: ["leave-requests", reqFilter, year],
+    queryKey: qk.leave.requests(reqFilter, year),
+    placeholderData: keepPreviousData,
     queryFn: () => api.get<LeaveRow[]>("/leave/requests", { status: reqFilter, year }),
     enabled: isAdmin && tab === "requests",
   });
 
   const pendingCount = useQuery({
-    queryKey: ["leave-pending-count"],
+    queryKey: qk.leave.pendingCount(),
     queryFn: () => api.get<{ id: string }[]>("/leave/requests", { status: "PENDING" }),
     enabled: isAdmin,
   });
 
   const balances = useQuery({
-    queryKey: ["leave-balances", year],
+    queryKey: qk.leave.balances(year),
+    placeholderData: keepPreviousData,
     queryFn: () => api.get<{ year: number; rows: BalanceRow[] }>("/leave/balances", { year }),
     enabled: isAdmin && tab === "balances",
   });
@@ -104,31 +112,31 @@ export default function LeavePage() {
   const decide = useMutation({
     mutationFn: ({ id, status }: { id: string; status: "APPROVED" | "REJECTED" }) =>
       api.post(`/leave/${id}/decide`, { status }),
+    meta: { successMessage: "Leave decision saved." },
     onSuccess: () => refresh(qc, "leave"),
   });
 
   const cancel = useMutation({
     mutationFn: (id: string) => api.post(`/leave/${id}/cancel`),
+    meta: { successMessage: "Leave request cancelled." },
     onSuccess: () => refresh(qc, "leave"),
   });
 
   return (
+    <RoleGuard anyOf={["leave.me", "leave.manage"]}>
     <div className="space-y-5 animate-fade-in">
       <PageHeader
         title="Leave management"
         subtitle="Yearly leave allowances, applications, and approvals."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <select
-              className="input w-28 py-1.5"
-              value={year}
-              onChange={(e) => setYear(Number(e.target.value))}
-              aria-label="Year"
-            >
-              {[thisYear - 1, thisYear, thisYear + 1].map((y) => (
-                <option key={y} value={y}>{y}</option>
-              ))}
-            </select>
+            <div className="w-28">
+              <MuiSelect
+                value={String(year)}
+                onChange={(v) => setYear(Number(v))}
+                options={[thisYear - 1, thisYear, thisYear + 1].map((y) => ({ value: String(y), label: String(y) }))}
+              />
+            </div>
             {isPhysio && (
               <button className="btn-gold" onClick={() => setApplying(true)}>
                 <Plus size={16} /> Apply for leave
@@ -374,6 +382,7 @@ export default function LeavePage() {
         />
       )}
     </div>
+    </RoleGuard>
   );
 }
 
@@ -383,6 +392,7 @@ function ApplyLeaveModal({ onClose }: { onClose: () => void }) {
   const isSingle = f.startDate === f.endDate;
 
   const submit = useMutation({
+    meta: { successMessage: "Leave request submitted!" },
     mutationFn: () =>
       api.post("/leave/me", {
         startDate: f.startDate,
@@ -401,23 +411,19 @@ function ApplyLeaveModal({ onClose }: { onClose: () => void }) {
       <div className="space-y-4">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="From *">
-            <input
-              type="date"
-              className="input"
+            <MuiDatePicker
               value={f.startDate}
-              onChange={(e) => {
-                const v = e.target.value;
+              onChange={(v) => {
+                if (!v) return;
                 setF((prev) => ({ ...prev, startDate: v, endDate: prev.endDate < v ? v : prev.endDate }));
               }}
             />
           </Field>
           <Field label="To *">
-            <input
-              type="date"
-              className="input"
-              min={f.startDate}
+            <MuiDatePicker
               value={f.endDate}
-              onChange={(e) => setF({ ...f, endDate: e.target.value })}
+              min={f.startDate}
+              onChange={(v) => v && setF({ ...f, endDate: v })}
             />
           </Field>
         </div>
@@ -462,11 +468,13 @@ function ApplyLeaveModal({ onClose }: { onClose: () => void }) {
 
 function AdminRecordLeaveModal({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
-  const therapists = useQuery({ queryKey: ["therapists"], queryFn: () => api.get<Therapist[]>("/therapists") });
+  const { notify } = useFeedback();
+  const therapists = useQuery({ queryKey: qk.therapists.list(), queryFn: () => api.get<Therapist[]>("/therapists") });
   const [f, setF] = useState({ therapistId: "", startDate: today(), endDate: today(), halfDay: "", reason: "" });
   const isSingle = f.startDate === f.endDate;
 
   const submit = useMutation({
+    meta: { successMessage: "Leave request submitted!" },
     mutationFn: () =>
       api.post<{ conflicts?: { appointmentNo: string }[] }>("/leave", {
         therapistId: f.therapistId,
@@ -478,7 +486,9 @@ function AdminRecordLeaveModal({ onClose }: { onClose: () => void }) {
     onSuccess: (r) => {
       refresh(qc, "leave");
       if (r.conflicts?.length) {
-        alert(`Leave recorded. ${r.conflicts.length} appointment(s) need rescheduling: ${r.conflicts.map((c) => c.appointmentNo).join(", ")}`);
+        notify(`Leave recorded. ${r.conflicts.length} appointment(s) need rescheduling: ${r.conflicts.map((c) => c.appointmentNo).join(", ")}`, "warning");
+      } else {
+        notify("Leave recorded and approved.");
       }
       onClose();
     },
@@ -488,24 +498,29 @@ function AdminRecordLeaveModal({ onClose }: { onClose: () => void }) {
     <Modal open onClose={onClose} title="Record approved leave">
       <div className="space-y-4">
         <Field label="Physiotherapist *">
-          <select className="input" value={f.therapistId} onChange={(e) => setF({ ...f, therapistId: e.target.value })}>
-            <option value="">Select physiotherapist…</option>
-            {therapists.data?.map((t) => (
-              <option key={t.id} value={t.id}>{t.user.name}</option>
-            ))}
-          </select>
+          <MuiSelect
+            value={f.therapistId}
+            onChange={(v) => setF({ ...f, therapistId: v })}
+            placeholder="Select physiotherapist…"
+            options={[
+              { value: "", label: "Select physiotherapist…" },
+              ...(therapists.data?.map((t) => ({ value: t.id, label: t.user.name })) ?? []),
+            ]}
+          />
         </Field>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="From *">
-            <input
-              type="date"
-              className="input"
+            <MuiDatePicker
               value={f.startDate}
-              onChange={(e) => setF((p) => ({ ...p, startDate: e.target.value, endDate: p.endDate < e.target.value ? e.target.value : p.endDate }))}
+              onChange={(v) => v && setF((p) => ({ ...p, startDate: v, endDate: p.endDate < v ? v : p.endDate }))}
             />
           </Field>
           <Field label="To *">
-            <input type="date" className="input" min={f.startDate} value={f.endDate} onChange={(e) => setF({ ...f, endDate: e.target.value })} />
+            <MuiDatePicker
+              value={f.endDate}
+              min={f.startDate}
+              onChange={(v) => v && setF({ ...f, endDate: v })}
+            />
           </Field>
         </div>
         {isSingle && (
@@ -540,6 +555,7 @@ function AllowanceModal({ row, year, onClose }: { row: BalanceRow; year: number;
 
   const save = useMutation({
     mutationFn: () => api.put("/leave/allowance", { therapistId: row.therapistId, year, days: Number(days) }),
+    meta: { successMessage: "Leave allowance updated!" },
     onSuccess: () => {
       refresh(qc, "leave");
       onClose();

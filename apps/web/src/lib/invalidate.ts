@@ -13,16 +13,22 @@ export const KEYS = {
     "planner",
     "availability",
     "availability-summary",
+    "recurring-preview",
     "sessions",
     "home-visits",
     "patient",
     "patient-attendance",
     "plans",
     "plan",
+    "progress-log",
     "patient-packages",
     "progress",
     "consultation",
+    "invoices",
+    "invoice",
     "dashboard",
+    "report",
+    "tv-board",
   ],
   patients: [
     "patients",
@@ -41,16 +47,26 @@ export const KEYS = {
     "invoices",
     "patient-packages",
     "dashboard",
+    "report",
   ],
-  packageSale: ["patient-packages", "patient", "invoices", "invoice", "plans", "plan", "dashboard"],
-  billing: ["invoices", "invoice", "invoice-preview", "patient", "patient-packages", "dashboard"],
-  staff: ["users", "therapists", "attendance-register", "attendance-history"],
-  therapists: ["therapists", "users", "schedule", "planner", "availability", "availability-summary", "calendar", "appointments", "dashboard"],
-  attendance: ["attendance-me", "attendance-history", "attendance-register", "dashboard"],
+  /** Consultations, plans, sessions and progress. */
+  clinical: ["consultation", "plans", "plan", "progress-log", "progress", "patient", "patients", "sessions", "appointment", "appointments", "planner", "patient-packages", "dashboard", "report"],
+  packageSale: ["patient-packages", "patient", "invoices", "invoice", "plans", "plan", "dashboard", "report"],
+  /** The package catalogue. */
+  packages: ["packages", "patient-packages"],
+  billing: ["invoices", "invoice", "invoice-preview", "patient", "patient-packages", "dashboard", "report"],
+  staff: ["users", "therapists", "attendance-register", "attendance-history", "me"],
+  therapists: ["therapists", "users", "schedule", "planner", "availability", "availability-summary", "calendar", "appointments", "specializations", "dashboard", "tv-board"],
+  attendance: ["attendance-me", "attendance-history", "attendance-register", "dashboard", "tv-staff", "tv-board"],
   leave: ["leave-me", "leave-requests", "leave-balances", "leave-pending-count", "calendar", "planner", "attendance-register", "attendance-me", "dashboard"],
+  settings: ["settings", "data-reset", "invoice-preview", "dashboard"],
+  account: ["me", "notifications-me"],
+  tv: ["tv-board", "tv-staff"],
 } as const;
 
-export function refresh(qc: QueryClient, ...groups: (keyof typeof KEYS)[]) {
+export type RefreshGroup = keyof typeof KEYS;
+
+export function refresh(qc: QueryClient, ...groups: RefreshGroup[]) {
   const roots = new Set<string>(groups.flatMap((g) => KEYS[g]));
   return qc.invalidateQueries({ predicate: (q) => roots.has(String(q.queryKey[0])) });
 }
