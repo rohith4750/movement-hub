@@ -9,7 +9,8 @@ import { addDays, dayRange, localDateTime, todayLocal } from "../../lib/time";
 import { authorize, STAFF } from "../../middleware/auth";
 import { validate } from "../../middleware/validate";
 import { phoneSchema } from "../../lib/validators";
-import { blockSlotsForLeave, generateSlots } from "../scheduling/scheduling.service";
+import { generateSlots } from "../scheduling/scheduling.service";
+import { createLeave, decideLeave, shapeLeave } from "../leave/leave.service";
 import { deleteStaffUser } from "../users/user.service";
 import { pinFields, pinSchema } from "../../lib/pin";
 
@@ -177,56 +178,39 @@ therapistRouter.put(
 /* ─────────────── Leaves ─────────────── */
 
 therapistRouter.get("/:id/leaves", authorize("ADMIN", "PHYSIOTHERAPIST"), validate({ params: idParam }), handler(async (req, res) => {
-  ok(res, await prisma.therapistLeave.findMany({ where: { therapistId: req.params.id }, orderBy: { startDate: "desc" } }));
+  if (req.user!.role === "PHYSIOTHERAPIST" && req.user!.therapistId !== req.params.id) throw forbidden();
+  const leaves = await prisma.therapistLeave.findMany({ where: { therapistId: req.params.id }, orderBy: { startDate: "desc" } });
+  ok(res, leaves.map((l) => ({ ...shapeLeave(l), startDate: l.startDate, endDate: l.endDate })));
 }));
 
+/** Older app versions: apply (physio) or record (admin) leave. Same rules as /leave (allowance, working days, overlap). */
 therapistRouter.post(
   "/:id/leaves",
   authorize("ADMIN", "PHYSIOTHERAPIST"),
   validate({
     params: idParam,
-    body: z.object({ startDate: date, endDate: date, startTime: time.default("00:00"), endTime: time.default("23:59"), reason: z.string().optional() }).refine((b) => b.startDate <= b.endDate, "startDate must be before endDate"),
+    body: z.object({ startDate: date, endDate: date, halfDay: z.enum(["AM", "PM"]).nullable().optional(), reason: z.string().optional() }).refine((b) => b.startDate <= b.endDate, "startDate must be before endDate"),
   }),
   handler(async (req, res) => {
     if (req.user!.role === "PHYSIOTHERAPIST" && req.user!.therapistId !== req.params.id) throw forbidden();
-    const isAdmin = req.user!.role === "ADMIN" || req.user!.role === "SUPER_ADMIN";
-    const leave = await prisma.therapistLeave.create({
-      data: {
-        therapistId: req.params.id,
-        startDate: localDateTime(req.body.startDate, req.body.startTime),
-        endDate: localDateTime(req.body.endDate, req.body.endTime),
-        reason: req.body.reason,
-        status: isAdmin ? "APPROVED" : "PENDING",
-        approvedById: isAdmin ? req.user!.id : undefined,
-      },
-    });
-    if (leave.status === "APPROVED") await blockSlotsForLeave(leave.therapistId, leave.startDate, leave.endDate);
-    created(res, { leave, conflicts: await leaveConflicts(leave.therapistId, leave.startDate, leave.endDate) });
+    const byAdmin = req.user!.role === "ADMIN" || req.user!.role === "SUPER_ADMIN";
+    const r = await createLeave({ ...req.body, therapistId: req.params.id, byAdmin, userId: req.user!.id });
+    await audit(req, "CREATE", "TherapistLeave", r.leave.id, null, r.leave);
+    created(res, r);
   }),
 );
 
+/** Older app versions: approve / reject. */
 therapistRouter.patch(
   "/:id/leaves/:leaveId",
   authorize("ADMIN"),
   validate({ params: idParam.extend({ leaveId: z.string().uuid() }), body: z.object({ status: z.enum(["APPROVED", "REJECTED"]) }) }),
   handler(async (req, res) => {
-    const leave = await prisma.therapistLeave.update({
-      where: { id: req.params.leaveId, therapistId: req.params.id },
-      data: { status: req.body.status, approvedById: req.user!.id },
-    });
-    if (leave.status === "APPROVED") await blockSlotsForLeave(leave.therapistId, leave.startDate, leave.endDate);
-    await audit(req, "UPDATE", "TherapistLeave", leave.id, null, leave);
-    ok(res, { leave, conflicts: leave.status === "APPROVED" ? await leaveConflicts(leave.therapistId, leave.startDate, leave.endDate) : [] });
+    const r = await decideLeave(req.params.leaveId, req.body.status, req.user!.id);
+    await audit(req, "UPDATE", "TherapistLeave", r.leave.id, null, r.leave);
+    ok(res, r);
   }),
 );
-
-/** Appointments already booked during a leave window — reception must reschedule these. */
-function leaveConflicts(therapistId: string, startDate: Date, endDate: Date) {
-  return prisma.appointment.findMany({
-    where: { therapistId, startAt: { lt: endDate }, endAt: { gt: startDate }, status: { in: ["SCHEDULED", "CONFIRMED"] } },
-    select: { id: true, appointmentNo: true, startAt: true, patient: { select: { firstName: true, lastName: true, phone: true } } },
-  });
-}
 
 /* ─────────────── Slots ─────────────── */
 

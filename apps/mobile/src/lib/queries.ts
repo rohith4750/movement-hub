@@ -40,6 +40,42 @@ export function useNotificationPrefs() {
   return useQuery({ queryKey: qk.notificationPrefs(), queryFn: () => api.get<{ push: boolean }>("/notifications/preferences") });
 }
 
+/* ─────────────── Leave ─────────────── */
+
+export type LeaveStatus = "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
+export type LeaveBalance = { year: number; allowance: number | null; used: number; pending: number; left: number | null };
+export type LeaveConflict = { id: string; appointmentNo: string; startAt: string; patient: { firstName: string; lastName: string | null; phone: string } };
+export type LeaveItem = {
+  id: string;
+  therapistId: string;
+  therapistName?: string;
+  startDate: string;
+  endDate: string;
+  halfDay: "AM" | "PM" | null;
+  days: number;
+  unpaidDays: number;
+  reason: string | null;
+  status: LeaveStatus;
+  createdAt: string;
+  decidedAt: string | null;
+};
+export type LeaveRequest = LeaveItem & { balance: LeaveBalance; conflicts: LeaveConflict[] };
+
+/** My leave balance for the year, my working days and my requests (physios). */
+export function useMyLeave(year: number) {
+  return useQuery({ queryKey: qk.leave.mine(year), queryFn: () => api.get<{ balance: LeaveBalance; workingDays: string[]; leaves: LeaveItem[] }>(`/leave/me?year=${year}`) });
+}
+
+/** Waiting leave requests (admin). */
+export function useLeaveRequests(enabled = true) {
+  return useQuery({ queryKey: qk.leave.requests(), queryFn: () => api.get<LeaveRequest[]>("/leave/requests"), enabled, refetchInterval: 5 * 60_000 });
+}
+
+/** Every physio's allowance / used / waiting / left for a year (admin). */
+export function useLeaveBalances(year: number) {
+  return useQuery({ queryKey: qk.leave.balances(year), queryFn: () => api.get<{ year: number; rows: (LeaveBalance & { therapistId: string; name: string })[] }>(`/leave/balances?year=${year}`) });
+}
+
 /* ─────────────── Staff attendance ─────────────── */
 
 export type AttendanceStatus = "PRESENT" | "LATE" | "ABSENT" | "ON_LEAVE" | "OFF" | "NOT_YET";

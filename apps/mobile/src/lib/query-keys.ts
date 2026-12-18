@@ -66,6 +66,11 @@ export const qk = {
   },
   therapist: (id: string) => ["therapist", id] as const,
   leaves: (therapistId: string) => ["leaves", therapistId] as const,
+  leave: {
+    mine: (year: number) => ["leave", "me", year] as const,
+    requests: () => ["leave", "requests"] as const,
+    balances: (year: number) => ["leave", "balances", year] as const,
+  },
   specializations: () => ["specializations"] as const,
   users: () => ["users"] as const,
   settings: () => ["settings"] as const,

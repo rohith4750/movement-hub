@@ -6,6 +6,7 @@ import { ListRow } from "@/components/form";
 import { Animated, pop, PressScale } from "@/components/motion";
 import { Button, Card, ErrorBox, Muted, Skeleton, Text } from "@/components/ui";
 import { api } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { time, today } from "@/lib/format";
 import { useAttendanceDay, useMyAttendance, type AttendanceStatus } from "@/lib/queries";
 import { useAction } from "@/lib/refresh";
@@ -48,6 +49,7 @@ type Look = { icon: ComponentProps<typeof Ionicons>["name"]; tint: string; fg: s
 export function AttendanceCard() {
   const q = useMyAttendance();
   const now = useNow();
+  const isPhysio = useAuth((st) => st.user?.role === "PHYSIOTHERAPIST");
   const checkIn = useAction(() => api.post("/attendance/check-in"), { refresh: ["attendance"] });
   const checkOut = useAction(() => api.post("/attendance/check-out"), { refresh: ["attendance"] });
 
@@ -93,11 +95,21 @@ export function AttendanceCard() {
         {action ? <Button small title={action.title} variant={action.ghost ? "ghost" : "primary"} icon={action.ghost ? "log-out-outline" : "log-in-outline"} loading={action.busy} onPress={action.run} /> : null}
       </View>
       {error ? <ErrorBox error={error} /> : null}
-      <PressScale onPress={() => router.push("/attendance-history")} scaleTo={0.97} accessibilityRole="button" style={styles.link}>
-        <Ionicons name="calendar-outline" size={14} color={colors.gold700} />
-        <Text weight="semibold" style={{ fontSize: 12, color: colors.gold700 }}>My attendance this month</Text>
-        <Ionicons name="chevron-forward" size={14} color={colors.gold700} />
-      </PressScale>
+      <View style={styles.links}>
+        <PressScale onPress={() => router.push("/attendance-history")} scaleTo={0.95} accessibilityRole="button" style={styles.link}>
+          <Ionicons name="calendar-outline" size={14} color={colors.gold700} />
+          <Text weight="semibold" numberOfLines={1} style={{ fontSize: 12, color: colors.gold700 }}>My attendance</Text>
+        </PressScale>
+        {isPhysio ? (
+          <>
+            <View style={styles.linkDivider} />
+            <PressScale onPress={() => router.push("/my-leave")} scaleTo={0.95} accessibilityRole="button" style={styles.link}>
+              <Ionicons name="airplane-outline" size={14} color={colors.gold700} />
+              <Text weight="semibold" numberOfLines={1} style={{ fontSize: 12, color: colors.gold700 }}>My leave</Text>
+            </PressScale>
+          </>
+        ) : null}
+      </View>
     </Card>
   );
 }
@@ -136,6 +148,8 @@ const styles = StyleSheet.create({
   card: { paddingVertical: 12 },
   row: { flexDirection: "row", alignItems: "center", gap: space.md },
   tally: { flex: 1, alignItems: "center", paddingVertical: 10, borderRadius: radius.md, gap: 1 },
-  link: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, paddingTop: 8, borderTopWidth: 1, borderTopColor: colors.divider },
+  links: { flexDirection: "row", alignItems: "center", borderTopWidth: 1, borderTopColor: colors.divider, paddingTop: 8 },
+  link: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, paddingVertical: 2 },
+  linkDivider: { width: 1, height: 16, backgroundColor: colors.divider },
   icon: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
 });

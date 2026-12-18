@@ -29,7 +29,7 @@ interface TherapistDetail {
   schedules: ScheduleRow[];
 }
 interface ScheduleRow { dayOfWeek: string; startTime: string; endTime: string; breakStart: string | null; breakEnd: string | null; slotMinutes: number }
-interface Leave { id: string; startDate: string; endDate: string; reason: string | null; status: "PENDING" | "APPROVED" | "REJECTED" }
+interface Leave { id: string; startDate: string; endDate: string; reason: string | null; status: "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED" }
 interface Conflict { id: string; appointmentNo: string; startAt: string; patient: { firstName: string; lastName: string | null; phone: string } }
 type Day = { dayOfWeek: string; on: boolean; startTime: string; endTime: string; breakStart: string; breakEnd: string; slotMinutes: number };
 

@@ -23,6 +23,8 @@ const ITEMS = {
   packages: { href: "/packages", title: "Packages", subtitle: "Catalogue and patient packages", icon: "pricetags-outline", roles: ["ADMIN", "RECEPTIONIST", "ACCOUNTANT"] },
   reports: { href: "/reports", title: "Reports", subtitle: "Revenue, visits and dues", icon: "bar-chart-outline", roles: ["ADMIN", "ACCOUNTANT"] },
   therapists: { href: "/therapists", title: "Therapists", subtitle: "Physios, leave and app PINs", icon: "medkit-outline", roles: ["ADMIN", "RECEPTIONIST"] },
+  leave: { href: "/leave", title: "Leave", subtitle: "Approve requests, set yearly days", icon: "airplane-outline", roles: ["ADMIN"] },
+  myLeave: { href: "/my-leave", title: "My leave", subtitle: "Days left, apply for leave", icon: "airplane-outline", roles: ["PHYSIOTHERAPIST"] },
   attendance: { href: "/attendance", title: "Attendance", subtitle: "Who's in, late or absent", icon: "finger-print-outline", roles: ["ADMIN"] },
   staff: { href: "/staff", title: "Staff", subtitle: "Accounts, roles and PINs", icon: "people-circle-outline", roles: ["ADMIN"] },
   settings: { href: "/settings", title: "Settings", subtitle: "Fees, GST, slot length, hours", icon: "settings-outline", roles: ["SUPER_ADMIN"] },
@@ -33,7 +35,7 @@ const SECTIONS: Section[] = [
   { title: "Front desk", items: [ITEMS.addPatient, ITEMS.planner, ITEMS.book, ITEMS.schedule, ITEMS.homeVisits] },
   { title: "Clinical", items: [ITEMS.plans] },
   { title: "Finance", items: [ITEMS.billing, ITEMS.packages, ITEMS.reports] },
-  { title: "Administration", items: [ITEMS.attendance, ITEMS.therapists, ITEMS.staff, ITEMS.settings] },
+  { title: "Administration", items: [ITEMS.attendance, ITEMS.leave, ITEMS.therapists, ITEMS.staff, ITEMS.settings] },
 ];
 
 /**
@@ -41,7 +43,7 @@ const SECTIONS: Section[] = [
  * My day tab and patient search is the Patients tab, so this menu is only for the less frequent jobs.
  */
 const THERAPIST_SECTIONS: Section[] = [
-  { title: "My work", items: [ITEMS.plans, ITEMS.homeVisits, ITEMS.schedule, ITEMS.allVisits] },
+  { title: "My work", items: [ITEMS.plans, ITEMS.myLeave, ITEMS.homeVisits, ITEMS.schedule, ITEMS.allVisits] },
   { title: "Front desk", items: [ITEMS.book, ITEMS.addPatient, ITEMS.planner] },
   { title: "Billing", items: [ITEMS.billing, ITEMS.packages] },
   { title: "Clinic", items: [ITEMS.reports, ITEMS.therapists] },

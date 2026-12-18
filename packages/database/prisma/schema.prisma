@@ -44,6 +44,7 @@ enum LeaveStatus {
   PENDING
   APPROVED
   REJECTED
+  CANCELLED
 }
 
 enum SlotStatus {
@@ -195,6 +196,7 @@ enum NotificationType {
   PAYMENT_CONFIRMATION
   PACKAGE_EXPIRY
   FOLLOW_UP_REMINDER
+  LEAVE_UPDATE
 }
 
 enum NotificationStatus {
@@ -437,6 +439,7 @@ model Therapist {
   specializations  TherapistSpecialization[]
   schedules        TherapistSchedule[]
   leaves           TherapistLeave[]
+  leaveAllowances  LeaveAllowance[]
   slots            TherapistSlot[]
   appointments     Appointment[]
   consultations    Consultation[]
@@ -495,6 +498,13 @@ model TherapistLeave {
   reason       String?
   status       LeaveStatus @default(PENDING)
   approvedById String?
+  /// Working days this leave uses (0.5 for a half day). Counted from the physio's weekly schedule.
+  days         Decimal     @default(0) @db.Decimal(5, 1)
+  /// Days beyond the yearly allowance when it was asked for / approved: shown as unpaid.
+  unpaidDays   Decimal     @default(0) @db.Decimal(5, 1)
+  /// "AM" or "PM" for a half-day leave, null for full days.
+  halfDay      String?
+  decidedAt    DateTime?
   createdAt    DateTime    @default(now())
   updatedAt    DateTime    @updatedAt
 
@@ -520,6 +530,20 @@ model StaffAttendance {
 
   @@unique([userId, date])
   @@index([date])
+}
+
+/// How many leave days a physio may take in a calendar year (set by an admin). Unused days lapse.
+model LeaveAllowance {
+  id          String   @id @default(uuid())
+  therapistId String
+  year        Int
+  days        Decimal  @db.Decimal(5, 1)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  therapist Therapist @relation(fields: [therapistId], references: [id], onDelete: Cascade)
+
+  @@unique([therapistId, year])
 }
 
 /// Concrete bookable slots, generated from TherapistSchedule by a background job.

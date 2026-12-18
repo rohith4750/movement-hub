@@ -23,6 +23,8 @@ const GROUPS = {
   schedule: ["calendar", "availability", "availability-summary", "planner", "therapist", "therapists", "leaves", "appointments", "dashboard"],
   /** Staff accounts, PINs. */
   staff: ["users", "therapists", "therapist"],
+  /** Leave requests, approvals, yearly allowances. Approved leave blocks slots and shows in attendance. */
+  leave: ["leave", "leaves", "therapist", "therapists", "calendar", "availability", "availability-summary", "planner", "attendance", "dashboard"],
   /** Staff check-in / check-out and admin corrections. */
   attendance: ["attendance"],
   /** My notification switches. */
