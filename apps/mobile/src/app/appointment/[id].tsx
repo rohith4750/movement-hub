@@ -1,4 +1,5 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { VisitChargeCard } from "@/components/visit-charge";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
@@ -64,7 +65,7 @@ export default function AppointmentDetail() {
   /* ── status actions ── */
   const act = useAction(
     async (action: "confirm" | "check-in" | "no-show" | "complete") => {
-      if (action === "no-show" && !(await confirm("Mark as no-show?", "The patient did not come for this visit.", "No-show", true))) return null;
+      if (action === "no-show" && !(await confirm("Mark absent?", "The patient did not come for this visit.", "Absent", true))) return null;
       return api.patch(`/appointments/${id}/${action}`);
     },
     { refresh: ["appointments"] },
@@ -217,6 +218,9 @@ export default function AppointmentDetail() {
             </View>
           </Card>
 
+          {/* What this visit costs, changeable until the bill is issued */}
+          {isFrontDesk ? <VisitChargeCard appointmentId={a.id} /> : null}
+
           {/* The bill for this visit: drafted automatically at booking, for the front desk to check, edit and issue */}
           {bills.map((b) => (
             <BillCard key={b.id} bill={b} />
@@ -285,13 +289,19 @@ export default function AppointmentDetail() {
           {isFrontDesk && open ? (
             !cancelling ? (
               <TileGrid>
+                <ActionTile icon="person-add-outline" title="Present" disabled={act.isPending} onPress={() => act.mutate("check-in")} />
+                <ActionTile icon="person-remove-outline" title="Absent" disabled={act.isPending} onPress={() => act.mutate("no-show")} />
                 <ActionTile icon="calendar-outline" title="Reschedule" onPress={() => router.push({ pathname: "/book", params: { reschedule: a.id } })} />
-                <ActionTile icon="person-remove-outline" title="No-show" onPress={() => act.mutate("no-show")} />
                 <ActionTile icon="close-circle-outline" title="Cancel" danger onPress={() => setCancelling(true)} />
               </TileGrid>
             ) : (
               <CancelVisitCard id={a.id} onClose={() => setCancelling(false)} />
             )
+          ) : null}
+
+          {/* Marked absent by mistake, or the patient turned up late */}
+          {isFrontDesk && a.status === "NO_SHOW" ? (
+            <Button title="Came after all? Mark present" variant="ghost" icon="person-add-outline" loading={act.isPending} onPress={() => act.mutate("check-in")} />
           ) : null}
 
           {/* Delete */}

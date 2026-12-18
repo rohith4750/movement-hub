@@ -4,7 +4,7 @@ import { prisma, type Prisma } from "@movement-hub/database";
 import { created, handler, idParam, meta, ok, orderBy, paginationQuery, paging, q } from "../../lib/http";
 import { audit } from "../../lib/audit";
 import { nextCode } from "../../lib/codes";
-import { dateOnly, localDateTime } from "../../lib/time";
+import { dateOnly, localDateString, localDateTime, todayLocal } from "../../lib/time";
 import { assertPatientAccess, authorize, STAFF } from "../../middleware/auth";
 import { validate } from "../../middleware/validate";
 import { phoneSchema } from "../../lib/validators";
@@ -407,6 +407,76 @@ patientRouter.get(
     ok(res, await patientProgress(req.params.id));
   }),
 );
+
+patientRouter.get(
+  "/:id/attendance",
+  authorize(...STAFF, "PATIENT"),
+  validate({ params: idParam }),
+  handler(async (req, res) => {
+    assertPatientAccess(req, req.params.id);
+    ok(res, await patientAttendance(req.params.id));
+  }),
+);
+
+/** Attendance of a patient's regular sessions (therapy sessions and home visits), newest first. */
+export type AttendanceMark = "PRESENT" | "ABSENT" | "CANCELLED" | "NOT_MARKED" | "UPCOMING";
+
+export async function patientAttendance(patientId: string) {
+  const [visits, plan] = await Promise.all([
+    prisma.appointment.findMany({
+      // A rescheduled visit is replaced by its new booking, so only the new one counts.
+      where: { patientId, type: { in: ["THERAPY_SESSION", "HOME_VISIT"] }, status: { not: "RESCHEDULED" } },
+      orderBy: { startAt: "desc" },
+      take: 300,
+      select: {
+        id: true, type: true, status: true, startAt: true, checkedInAt: true, treatmentPlanId: true,
+        therapist: { select: { user: { select: { name: true } } } },
+        therapySession: { select: { sessionNumber: true } },
+      },
+    }),
+    prisma.treatmentPlan.findFirst({ where: { patientId, status: "ACTIVE", deletedAt: null }, orderBy: { createdAt: "desc" }, select: { id: true, title: true, prescribedSessions: true } }),
+  ]);
+  const startOfToday = localDateTime(todayLocal(), "00:00");
+  const markOf = (v: (typeof visits)[number]): AttendanceMark => {
+    if (["CHECKED_IN", "IN_PROGRESS", "COMPLETED"].includes(v.status)) return "PRESENT";
+    if (v.status === "NO_SHOW") return "ABSENT";
+    if (v.status === "CANCELLED") return "CANCELLED";
+    // Booked for an earlier day and nobody marked it: shown so staff can correct it, not counted as absent.
+    return v.startAt < startOfToday ? "NOT_MARKED" : "UPCOMING";
+  };
+  const rows = visits.map((v) => ({
+    id: v.id,
+    date: localDateString(v.startAt),
+    startAt: v.startAt,
+    type: v.type,
+    status: v.status,
+    mark: markOf(v),
+    sessionNumber: v.therapySession ? v.therapySession.sessionNumber : null,
+    therapist: v.therapist.user.name,
+    inActivePlan: !!plan && v.treatmentPlanId === plan.id,
+  }));
+  const count = (list: typeof rows, m: AttendanceMark) => list.filter((r) => r.mark === m).length;
+  const summarise = (list: typeof rows) => {
+    const present = count(list, "PRESENT");
+    const absent = count(list, "ABSENT");
+    return { present, absent, cancelled: count(list, "CANCELLED"), notMarked: count(list, "NOT_MARKED"), upcoming: count(list, "UPCOMING"), rate: present + absent ? Math.round((present / (present + absent)) * 100) : null };
+  };
+  // Absences in a row, counting back from the latest marked visit: two or more is worth a phone call.
+  let absentInARow = 0;
+  for (const r of rows) {
+    if (r.mark === "ABSENT") absentInARow++;
+    else if (r.mark === "PRESENT") break;
+  }
+  const planRows = rows.filter((r) => r.inActivePlan);
+  const lastPresent = rows.find((r) => r.mark === "PRESENT");
+  return {
+    overall: summarise(rows),
+    plan: plan ? { ...plan, ...summarise(planRows) } : null,
+    absentInARow,
+    lastPresent: lastPresent ? lastPresent.date : null,
+    visits: rows,
+  };
+}
 
 export async function patientProgress(patientId: string) {
   const [sessions, consultations, plan, daily] = await Promise.all([

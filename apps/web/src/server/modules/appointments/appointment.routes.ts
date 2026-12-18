@@ -3,12 +3,13 @@ import { z } from "zod";
 import { prisma, type Prisma } from "@movement-hub/database";
 import { created, handler, idParam, meta, ok, paginationQuery, paging, q } from "../../lib/http";
 import { audit } from "../../lib/audit";
-import { badRequest, forbidden, unprocessable } from "../../lib/http-error";
+import { badRequest, forbidden, notFound, unprocessable } from "../../lib/http-error";
 import { addDays, dateOnly, dayRange, localDateTime, localDayCode, todayLocal } from "../../lib/time";
 import { assertPatientAccess, authorize, isPatient, scopePatient, STAFF } from "../../middleware/auth";
 import { validate } from "../../middleware/validate";
 import { afterBooked, book, bookInTx, cancel, deleteAppointment, editAppointment, reschedule, transition } from "./appointment.service";
 import { generateSlots } from "../scheduling/scheduling.service";
+import { billerOf, setVisitCharge, visitCharges } from "../billing/billing.service";
 
 export const appointmentRouter = Router();
 export const waitlistRouter = Router();
@@ -67,6 +68,11 @@ appointmentRouter.get(
       prisma.appointment.findMany({ where, include, ...paging(query), orderBy: { startAt: query.sort === "startAt:desc" ? "desc" : "asc" } }),
       prisma.appointment.count({ where }),
     ]);
+    // Staff see what each visit costs (patients never see unissued drafts).
+    if (!isPatient(req)) {
+      const charges = await visitCharges(data.map((a) => a.id));
+      return ok(res, data.map((a) => ({ ...a, charge: charges.get(a.id) ?? null })), meta(query, total));
+    }
     ok(res, data, meta(query, total));
   }),
 );
@@ -229,11 +235,39 @@ function statusRoute(path: string, to: z.infer<typeof status>, roles: Parameters
       // In a transaction so transition()'s row lock holds until the change is committed.
       const a = await prisma.$transaction((tx) => transition(tx, req.params.id, to, req.user!.id, req.body.note, extra()));
       if (to === "NO_SHOW") await prisma.therapySession.updateMany({ where: { appointmentId: a.id }, data: { status: "MISSED" } });
+      // Undoing an "absent": the session can be run again.
+      if (to === "CHECKED_IN") await prisma.therapySession.updateMany({ where: { appointmentId: a.id, status: "MISSED" }, data: { status: "SCHEDULED" } });
       await audit(req, "UPDATE", "Appointment", a.id, null, { status: to });
       ok(res, a);
     }),
   );
 }
+
+/** What this visit costs, and whether it can still be changed (see visitCharges). */
+appointmentRouter.get(
+  "/:id/charge",
+  authorize("RECEPTIONIST", "ADMIN", "ACCOUNTANT"),
+  validate({ params: idParam }),
+  handler(async (req, res) => {
+    const charge = (await visitCharges([req.params.id])).get(req.params.id);
+    if (!charge) throw notFound("Appointment");
+    ok(res, charge);
+  }),
+);
+
+/** Change what this visit costs: physios set it from the session. 0 = no charge. */
+appointmentRouter.put(
+  "/:id/charge",
+  authorize("RECEPTIONIST", "ADMIN", "ACCOUNTANT"),
+  validate({ params: idParam, body: z.object({ amount: z.number().min(0).max(1_000_000) }) }),
+  handler(async (req, res) => {
+    const before = (await visitCharges([req.params.id])).get(req.params.id);
+    if (!before) throw notFound("Appointment");
+    const after = await setVisitCharge(req.params.id, Math.round(req.body.amount * 100) / 100, billerOf(req));
+    await audit(req, "UPDATE", "Appointment", req.params.id, { charge: before.amount }, { charge: after.amount });
+    ok(res, after);
+  }),
+);
 
 statusRoute("confirm", "CONFIRMED", ["RECEPTIONIST", "ADMIN"]);
 statusRoute("check-in", "CHECKED_IN", ["RECEPTIONIST", "ADMIN"], () => ({ checkedInAt: new Date() }));

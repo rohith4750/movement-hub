@@ -224,6 +224,92 @@ export async function discardDraftBills(tx: Tx, appointmentId: string) {
   return drafts.length;
 }
 
+/* ─────────────── The amount charged for one visit ─────────────── */
+
+/**
+ * What a visit costs, as shown on the session and on the physio's day list. The amount is the visit's own lines on
+ * its bill, before GST. DRAFT: on an unissued bill, so it can still be changed; BILLED / PAID: the bill went out, so
+ * it is locked; PACKAGE: a package session, nothing to charge; NONE: no bill (no price set, or marked free).
+ */
+export type VisitCharge = { amount: number | null; state: "DRAFT" | "BILLED" | "PAID" | "PACKAGE" | "NONE"; invoiceId: string | null; invoiceNo: string | null; editable: boolean };
+
+const LIVE_BILL = { deletedAt: null, status: { notIn: ["CANCELLED", "REFUNDED"] as InvoiceStatus[] } };
+
+export async function visitCharges(appointmentIds: string[], db: Tx | typeof prisma = prisma): Promise<Map<string, VisitCharge>> {
+  const out = new Map<string, VisitCharge>();
+  if (!appointmentIds.length) return out;
+  const [visits, items] = await Promise.all([
+    db.appointment.findMany({ where: { id: { in: appointmentIds } }, select: { id: true, status: true, therapySession: { select: { patientPackageId: true } } } }),
+    db.invoiceItem.findMany({ where: { appointmentId: { in: appointmentIds }, invoice: LIVE_BILL }, select: { appointmentId: true, amount: true, invoice: { select: { id: true, invoiceNo: true, status: true } } } }),
+  ]);
+  for (const v of visits) {
+    const mine = items.filter((i) => i.appointmentId === v.id);
+    const closed = ["CANCELLED", "RESCHEDULED"].includes(v.status);
+    if (mine.length) {
+      const bill = mine.find((i) => i.invoice.status !== "DRAFT")?.invoice ?? mine[0].invoice;
+      const state = bill.status === "DRAFT" ? "DRAFT" : bill.status === "PAID" ? "PAID" : "BILLED";
+      const amount = mine.reduce((sum, i) => sum.add(i.amount), D(0)).toNumber();
+      out.set(v.id, { amount, state, invoiceId: bill.id, invoiceNo: bill.invoiceNo, editable: state === "DRAFT" && !closed });
+    } else if (v.therapySession?.patientPackageId) {
+      out.set(v.id, { amount: null, state: "PACKAGE", invoiceId: null, invoiceNo: null, editable: false });
+    } else {
+      out.set(v.id, { amount: null, state: "NONE", invoiceId: null, invoiceNo: null, editable: !closed });
+    }
+  }
+  return out;
+}
+
+const ITEM_TYPE: Record<string, InvoiceItemType> = { THERAPY_SESSION: "THERAPY_SESSION", HOME_VISIT: "HOME_VISIT", INITIAL_CONSULTATION: "CONSULTATION", FOLLOW_UP_CONSULTATION: "CONSULTATION" };
+const ITEM_NAME: Record<string, string> = { THERAPY_SESSION: "Therapy session", HOME_VISIT: "Home visit", INITIAL_CONSULTATION: "Consultation", FOLLOW_UP_CONSULTATION: "Follow-up consultation" };
+
+/**
+ * Change what one visit costs. On its draft bill the visit's lines become one line at the new amount (other visits on
+ * the same bill are left alone); with no bill yet, a draft is made. 0 means "no charge": the visit's lines are removed,
+ * and the draft too if nothing else is on it. Issued bills and package sessions cannot be changed here.
+ */
+export async function setVisitCharge(appointmentId: string, amount: number, by: Biller) {
+  return prisma.$transaction(async (tx) => {
+    // Lock the visit so two quick saves don't both create a draft.
+    await tx.$queryRaw`SELECT "id" FROM "Appointment" WHERE "id" = ${appointmentId} FOR UPDATE`;
+    const a = await tx.appointment.findUniqueOrThrow({ where: { id: appointmentId }, select: { id: true, type: true, patientId: true } });
+    const now = (await visitCharges([a.id], tx)).get(a.id)!;
+    if (now.state === "PACKAGE") throw unprocessable("PACKAGE_SESSION", "This session is paid for by the patient's package.");
+    if (now.state === "BILLED" || now.state === "PAID") throw unprocessable("INVOICE_LOCKED", "The bill for this visit has been issued, so the amount can't be changed here. Cancel or refund the bill instead.");
+    if (!now.editable) throw unprocessable("INVALID_STATUS", "This visit was cancelled, so it has no charge.");
+
+    if (!now.invoiceId) {
+      if (amount > 0) await createInvoice(tx, { patientId: a.patientId, items: [{ type: ITEM_TYPE[a.type], description: ITEM_NAME[a.type], quantity: 1, unitPrice: amount, appointmentId: a.id }] }, { id: by.id, role: "ADMIN", therapistId: null });
+    } else {
+      const inv = await tx.invoice.findUniqueOrThrow({ where: { id: now.invoiceId }, include: { items: true } });
+      const others = inv.items.filter((i) => i.appointmentId !== a.id);
+      const mine = inv.items.filter((i) => i.appointmentId === a.id);
+      // Keep what the visit was for in the line's words: "Therapy session (IFT, Ultrasound)".
+      const description = mine.length === 1 ? mine[0].description : mine.length > 1 ? `${ITEM_NAME[a.type]} (${mine.map((i) => i.description).join(", ")})`.slice(0, 200) : ITEM_NAME[a.type];
+      const items: InvoiceItemInput[] = [
+        ...others.map((i) => ({ type: i.type, description: i.description, quantity: i.quantity, unitPrice: Number(i.unitPrice), discount: Number(i.discount), appointmentId: i.appointmentId ?? undefined, patientPackageId: i.patientPackageId ?? undefined })),
+        ...(amount > 0 ? [{ type: mine[0]?.type ?? ITEM_TYPE[a.type], description, quantity: 1, unitPrice: amount, appointmentId: a.id }] : []),
+      ];
+      if (!items.length) await tx.invoice.delete({ where: { id: inv.id } });
+      else {
+        // A bill-level discount larger than the new subtotal would be refused: cap it.
+        const subtotal = items.reduce((sum, i) => sum + i.unitPrice * i.quantity - (i.discount ?? 0), 0);
+        await updateDraftInvoice(tx, inv.id, {
+          patientId: inv.patientId,
+          items,
+          discountAmount: Math.min(Number(inv.discountAmount), subtotal),
+          discountReason: inv.discountReason ?? undefined,
+          notes: inv.notes ?? undefined,
+          dueDate: inv.dueDate ?? undefined,
+          interState: Number(inv.igstAmount) > 0,
+          therapistId: inv.therapistId,
+          keepTherapist: inv.therapistId !== null,
+        }, by);
+      }
+    }
+    return (await visitCharges([a.id], tx)).get(a.id)!;
+  });
+}
+
 /** Recalculate paid/due/status after a payment or refund. */
 export async function refreshInvoiceBalance(tx: Tx, invoiceId: string) {
   const inv = await tx.invoice.findUniqueOrThrow({ where: { id: invoiceId }, include: { payments: { include: { refunds: true } } } });

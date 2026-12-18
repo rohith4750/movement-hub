@@ -25,7 +25,7 @@ const TRANSITIONS: Record<AppointmentStatus, AppointmentStatus[]> = {
   IN_PROGRESS: ["COMPLETED"],
   COMPLETED: [],
   CANCELLED: [],
-  NO_SHOW: [],
+  NO_SHOW: ["CHECKED_IN"], // marked absent by mistake, or the patient came late
   RESCHEDULED: [],
 };
 

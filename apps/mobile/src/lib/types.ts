@@ -29,6 +29,17 @@ export interface Appointment {
   therapySession: { id: string; status: string; sessionNumber: number | null } | null;
   consultation: { id: string } | null;
   homeVisit?: { id: string; status: string } | null;
+  /** What the visit costs (staff only; absent from an older API). */
+  charge?: VisitCharge | null;
+}
+
+/** See visitCharges() in the API: the visit's own bill lines before GST, and whether they can still be changed. */
+export interface VisitCharge {
+  amount: number | null;
+  state: "DRAFT" | "BILLED" | "PAID" | "PACKAGE" | "NONE";
+  invoiceId: string | null;
+  invoiceNo: string | null;
+  editable: boolean;
 }
 
 export interface Dashboard {

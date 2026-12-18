@@ -18,6 +18,7 @@ export const qk = {
     day: (date: string, therapistId?: string) => ["appointments", "day", date, therapistId ?? "all"] as const,
   },
   appointment: (id: string) => ["appointment", id] as const,
+  visitCharge: (id: string) => ["appointment", id, "charge"] as const,
   planner: (date: string, therapistId?: string, include: string[] = []) => ["planner", date, therapistId ?? "all", include.join(",")] as const,
   calendar: (date: string) => ["calendar", "day", date] as const,
   availability: (params: Params) => ["availability", params] as const,
@@ -32,6 +33,8 @@ export const qk = {
   },
   patient: (id: string) => ["patient", id] as const,
   patientProgress: (id: string) => ["progress", id] as const,
+  // Root "patient", so marking a visit present/absent (the appointments group) refreshes it.
+  patientAttendance: (id: string) => ["patient", id, "attendance"] as const,
 
   /* Clinical */
   plans: {
