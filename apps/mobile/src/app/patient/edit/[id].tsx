@@ -2,13 +2,14 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Switch } from "react-native";
 import { DobAgeFields, goBack, RegularPhysioField, RequireRole, SectionTitle } from "@/components/form";
-import { Button, Card, Chips, ErrorBox, Field, Input, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
+import { Button, Card, Chips, ErrorBox, Field, FormProblem, Input, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
 import { api, fieldErrors } from "@/lib/api";
 import { fullName } from "@/lib/format";
 import { qk } from "@/lib/query-keys";
 import { useQuery } from "@tanstack/react-query";
 import { useAction } from "@/lib/refresh";
 import type { PatientDetail } from "@/lib/types";
+import { emailProblem, optionalPhoneProblem, phoneProblem, useValidation } from "@/lib/validation";
 import { colors, space } from "@/theme";
 
 type Gender = "MALE" | "FEMALE" | "OTHER";
@@ -51,25 +52,15 @@ function EditPatientForm({ patient }: { patient: PatientDetail & { consentGiven?
   const [patientType, setPatientType] = useState<PatientType>((patient.patientType as PatientType) ?? "REGULAR");
   const [consent, setConsent] = useState(!!patient.consentGiven);
   const [physio, setPhysio] = useState(patient.primaryTherapistId ?? "");
-  const [submitted, setSubmitted] = useState(false);
-  const [touched, setTouched] = useState<Record<string, boolean>>({});
 
   const set = (k: keyof typeof f) => (t: string) => setF((x) => ({ ...x, [k]: t }));
-  const mark = (k: string) => setTouched((x) => ({ ...x, [k]: true }));
 
-  const errors: Record<string, string | undefined> = {};
-  const cleanPhone = f.phone.replace(/\D/g, "");
-  if (!cleanPhone) {
-    errors.phone = "Mobile number is required";
-  } else if (cleanPhone.length < 10) {
-    errors.phone = "Enter a valid 10-digit mobile number";
-  }
-  if (f.email.trim() && !/^\S+@\S+\.\S+$/.test(f.email.trim())) {
-    errors.email = "Enter a valid email address";
-  }
-  if (f.emergencyPhone.trim() && f.emergencyPhone.replace(/\D/g, "").length < 10) {
-    errors.emergencyPhone = "Enter a valid emergency phone number";
-  }
+  // Only the mobile number is required (as when registering); email and the emergency phone are checked once typed.
+  const errors = {
+    phone: phoneProblem(f.phone),
+    email: emailProblem(f.email),
+    emergencyPhone: optionalPhoneProblem(f.emergencyPhone),
+  };
 
   const save = useAction(
     () =>
@@ -92,14 +83,9 @@ function EditPatientForm({ patient }: { patient: PatientDetail & { consentGiven?
   );
 
   // Fields the server rejected (e.g. this mobile number belongs to another patient) show under the field.
-  const server = fieldErrors(save.error);
-  const err = (k: string) => ((submitted || touched[k]) ? errors[k] : undefined) ?? server[k];
-
-  const handleSave = () => {
-    setSubmitted(true);
-    if (Object.keys(errors).length > 0) return;
-    save.mutate();
-  };
+  const v = useValidation(errors, fieldErrors(save.error));
+  const err = v.err;
+  const mark = v.mark;
 
   return (
     <Screen edges={["top", "bottom"]}>
@@ -109,13 +95,13 @@ function EditPatientForm({ patient }: { patient: PatientDetail & { consentGiven?
       <Card style={{ gap: space.md }}>
         <SectionTitle>Personal details</SectionTitle>
         <Field label="First name" error={err("firstName")}>
-          <Input value={f.firstName} onChangeText={set("firstName")} onBlur={() => mark("firstName")} autoCapitalize="words" />
+          <Input value={f.firstName} onChangeText={set("firstName")} invalid={!!err("firstName")} autoCapitalize="words" />
         </Field>
         <Field label="Last name">
           <Input value={f.lastName} onChangeText={set("lastName")} autoCapitalize="words" />
         </Field>
-        <Field label="Mobile number *" error={err("phone")}>
-          <Input value={f.phone} onChangeText={set("phone")} onBlur={() => mark("phone")} keyboardType="phone-pad" maxLength={18} />
+        <Field label="Mobile number" required error={err("phone")}>
+          <Input value={f.phone} onChangeText={set("phone")} onBlur={() => mark("phone")} invalid={!!err("phone")} keyboardType="phone-pad" maxLength={18} />
         </Field>
         <Field label="Patient type">
           <Chips<PatientType> value={patientType} onChange={setPatientType} options={[{ value: "REGULAR", label: "Regular" }, { value: "WALK_IN", label: "Walk-in" }]} />
@@ -125,7 +111,7 @@ function EditPatientForm({ patient }: { patient: PatientDetail & { consentGiven?
         </Field>
         <DobAgeFields dob={f.dateOfBirth} onDob={set("dateOfBirth")} clearable />
         <Field label="Email" error={err("email")}>
-          <Input value={f.email} onChangeText={set("email")} onBlur={() => mark("email")} keyboardType="email-address" autoCapitalize="none" />
+          <Input value={f.email} onChangeText={set("email")} onBlur={() => mark("email")} invalid={!!err("email")} keyboardType="email-address" autoCapitalize="none" />
         </Field>
         <Field label="Occupation">
           <Input value={f.occupation} onChangeText={set("occupation")} />
@@ -142,7 +128,7 @@ function EditPatientForm({ patient }: { patient: PatientDetail & { consentGiven?
           <Input value={f.emergencyName} onChangeText={set("emergencyName")} autoCapitalize="words" />
         </Field>
         <Field label="Phone" error={err("emergencyPhone")}>
-          <Input value={f.emergencyPhone} onChangeText={set("emergencyPhone")} onBlur={() => mark("emergencyPhone")} keyboardType="phone-pad" maxLength={18} />
+          <Input value={f.emergencyPhone} onChangeText={set("emergencyPhone")} onBlur={() => mark("emergencyPhone")} invalid={!!err("emergencyPhone")} keyboardType="phone-pad" maxLength={18} />
         </Field>
       </Card>
 
@@ -154,7 +140,8 @@ function EditPatientForm({ patient }: { patient: PatientDetail & { consentGiven?
       </Card>
 
       <ErrorBox error={save.error} />
-      <Button title="Save changes" icon="save-outline" onPress={handleSave} loading={save.isPending} />
+      <FormProblem show={v.showSummary} />
+      <Button title="Save changes" icon="save-outline" onPress={() => v.attempt(() => save.mutate())} loading={save.isPending} />
     </Screen>
   );
 }

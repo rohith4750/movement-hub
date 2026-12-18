@@ -4,6 +4,7 @@ import { Card, Chips, ErrorBox, Field, Input, Loading, Muted, Row, Text } from "
 import { inr } from "@/lib/format";
 import { useTreatmentPrices } from "@/lib/queries";
 import type { TreatmentPrice } from "@/lib/types";
+import { wholeBetween } from "@/lib/validation";
 import { colors, radius, space } from "@/theme";
 
 /**
@@ -28,6 +29,19 @@ export function therapyTotals(form: TherapyPackageForm, prices: TreatmentPrice[]
   const validity = Number(form.validity);
   const validityOk = Number.isInteger(validity) && validity >= 1 && validity <= 730;
   return { perSession, sessions, sessionsOk, validity, validityOk, total: sessionsOk ? Math.round(perSession * sessions * 100) / 100 : 0 };
+}
+
+/**
+ * What the API requires of a package built from therapies: at least one therapy, 1-500 sessions, 1-730 days.
+ * Keys are the ones TherapyPackageBuilder asks its `error` / `mark` for, so a sheet can put these straight into its
+ * `useValidation(errors)` and hand `v.err` / `v.mark` to the builder.
+ */
+export function therapyPackageProblems(form: TherapyPackageForm) {
+  return {
+    therapies: form.therapies.length > 0 ? undefined : "Tick at least one therapy",
+    sessions: wholeBetween(form.sessions, 1, 500, "Sessions"),
+    validity: wholeBetween(form.validity, 1, 730, "Validity"),
+  };
 }
 
 /** The therapies that currently have a price (the same list the invoice screen uses). */
@@ -74,20 +88,41 @@ function Line({ k, v, strong }: { k: string; v: string; strong?: boolean }) {
   );
 }
 
-/** Therapies + sessions + validity, with the live price underneath. */
-export function TherapyPackageBuilder({ form, onChange }: { form: TherapyPackageForm; onChange: (f: TherapyPackageForm) => void }) {
+/**
+ * Therapies + sessions + validity, with the live price underneath. All three are required (marked with a red
+ * asterisk). `error(key)` / `mark(key)` (keys "therapies", "sessions", "validity") are the screen's useValidation
+ * `err` / `mark`; without them the fields are marked but show no messages.
+ */
+export function TherapyPackageBuilder({
+  form,
+  onChange,
+  error,
+  mark,
+}: {
+  form: TherapyPackageForm;
+  onChange: (f: TherapyPackageForm) => void;
+  error?: (key: string) => string | undefined;
+  mark?: (key: string) => void;
+}) {
   const t = useTherapyTotals(form);
   const toggle = (c: string) => onChange({ ...form, therapies: form.therapies.includes(c) ? form.therapies.filter((x) => x !== c) : [...form.therapies, c] });
+  // Plain values, computed here rather than inside the handlers below.
+  const therapiesError = error ? error("therapies") : undefined;
+  const sessionsError = error ? error("sessions") : undefined;
+  const validityError = error ? error("validity") : undefined;
+  const touch = (key: string) => {
+    if (mark) mark(key);
+  };
   return (
     <View style={{ gap: space.md }}>
-      <Field label="Therapies">
+      <Field label="Therapies" required error={therapiesError}>
         <TherapyList selected={form.therapies} onToggle={toggle} />
       </Field>
 
-      <Field label="Number of sessions">
+      <Field label="Number of sessions" required error={sessionsError}>
         <Row gap={space.sm}>
           <View style={{ width: 84 }}>
-            <Input value={form.sessions} onChangeText={(v) => onChange({ ...form, sessions: v.replace(/\D/g, "").slice(0, 3) })} keyboardType="number-pad" accessibilityLabel="Number of sessions" />
+            <Input value={form.sessions} onChangeText={(v) => onChange({ ...form, sessions: v.replace(/\D/g, "").slice(0, 3) })} onBlur={() => touch("sessions")} invalid={!!sessionsError} keyboardType="number-pad" accessibilityLabel="Number of sessions" />
           </View>
           <View style={{ flex: 1 }}>
             <Chips
@@ -104,8 +139,8 @@ export function TherapyPackageBuilder({ form, onChange }: { form: TherapyPackage
         </Row>
       </Field>
 
-      <Field label="Valid for (days)">
-        <Input value={form.validity} onChangeText={(v) => onChange({ ...form, validity: v.replace(/\D/g, "").slice(0, 3) })} keyboardType="number-pad" accessibilityLabel="Validity in days" />
+      <Field label="Valid for (days)" required error={validityError}>
+        <Input value={form.validity} onChangeText={(v) => onChange({ ...form, validity: v.replace(/\D/g, "").slice(0, 3) })} onBlur={() => touch("validity")} invalid={!!validityError} keyboardType="number-pad" accessibilityLabel="Validity in days" />
       </Field>
 
       <Card gold style={{ gap: 6 }}>

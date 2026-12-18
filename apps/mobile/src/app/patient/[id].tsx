@@ -8,14 +8,14 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Linking, Pressable, View } from "react-native";
 import { QuickPlanForm } from "@/components/clinical-plan-form";
-import { SectionTitle, Sheet } from "@/components/form";
-import { MedicalHistorySheet, PainProgressCard, SellPackageSheet } from "@/components/patient-sheets";
+import { ListRow, SectionTitle, Sheet } from "@/components/form";
+import { MedicalHistorySheet, SellPackageSheet, trendOf, usePainProgress } from "@/components/patient-sheets";
 import type { MedicalHistoryEntry } from "@/lib/types";
 import { ActionTile, Avatar, Badge, Button, Card, ErrorBox, H2, KeyValue, Loading, Muted, Row, Screen, Text, TileGrid, TopBar } from "@/components/ui";
 import { api } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth";
 import { confirm } from "@/lib/confirm";
-import { ageYears, date, dateTime, fullName, label } from "@/lib/format";
+import { addDays, ageYears, clinicDay, date, dateTime, fullName, label, shortDate, time, today } from "@/lib/format";
 import { colors, compact, space } from "@/theme";
 
 type Panel = "history" | "package" | "plan" | null;
@@ -38,6 +38,24 @@ export default function PatientScreen() {
   const canSell = hasRole(user, "ADMIN", "RECEPTIONIST");
   const canPlan = hasRole(user, "PHYSIOTHERAPIST", "ADMIN");
   const canSeeProgress = hasRole(user, "PHYSIOTHERAPIST", "ADMIN");
+
+  // The three things a physio does from here: the next visit, progress, the plan.
+  const progress = usePainProgress(canSeeProgress ? id : undefined);
+  const trend = trendOf(progress.data);
+  const allVisits = p ? p.appointments : [];
+  const nextVisit = allVisits
+    .filter((a) => ["SCHEDULED", "CONFIRMED", "CHECKED_IN", "IN_PROGRESS"].includes(a.status))
+    .reduce<(typeof allVisits)[number] | null>((best, a) => (best === null || a.startAt < best.startAt ? a : best), null);
+  // "Today, 4:30 PM" / "Tomorrow, 9:00 AM" / "22 Dec, 9:00 AM": short enough for one line on a 360 dp phone.
+  const visitDay = nextVisit ? clinicDay(nextVisit.startAt) : "";
+  const visitWhen = nextVisit
+    ? `${visitDay === today() ? "Today" : visitDay === addDays(today(), 1) ? "Tomorrow" : shortDate(nextVisit.startAt)}, ${time(nextVisit.startAt)}`
+    : "";
+  const allPlans = p ? p.treatmentPlans : [];
+  const planToShow = progress.data && progress.data.activePlan
+    ? progress.data.activePlan.id
+    : allPlans.reduce<string | null>((best, t) => (best === null ? t.id : best), null);
+  const planHint = progress.data && progress.data.activePlan ? `${progress.data.activePlan.completedSessions} of ${progress.data.activePlan.prescribedSessions} sessions done` : "Sessions, therapies, discharge";
 
   const remove = useAction(
     async () => {
@@ -104,6 +122,29 @@ export default function PatientScreen() {
             {p.visits ? <Muted style={{ fontSize: 13 }}>{visitSummary(p.visits)}</Muted> : null}
           </Card>
 
+          {canSeeProgress ? (
+            <View style={{ gap: space.sm }}>
+              <ListRow
+                icon="play-circle-outline"
+                title={nextVisit && nextVisit.status === "IN_PROGRESS" ? "Continue visit" : "Next visit"}
+                subtitle={nextVisit ? `${visitWhen} · ${label(nextVisit.type)}` : "No visit booked"}
+                onPress={nextVisit ? () => router.push({ pathname: "/appointment/[id]", params: { id: nextVisit.id } }) : undefined}
+              />
+              <ListRow
+                icon="trending-up-outline"
+                title="Progress"
+                subtitle={trend.pain ? `${trend.word} · ${trend.pain}` : "Record today, see the trend"}
+                onPress={() => router.push({ pathname: "/progress/[id]", params: { id: p.id } })}
+              />
+              <ListRow
+                icon="clipboard-outline"
+                title="Treatment plan"
+                subtitle={planToShow ? planHint : "No plan yet"}
+                onPress={planToShow ? () => router.push({ pathname: "/plan/[id]", params: { id: planToShow } }) : undefined}
+              />
+            </View>
+          ) : null}
+
           {canBook ? (
             <Button title="Book appointment" variant="gold" icon="add-circle-outline" onPress={() => router.push({ pathname: "/book", params: { patientId: p.id } })} />
           ) : null}
@@ -129,7 +170,6 @@ export default function PatientScreen() {
             </View>
           ) : null}
 
-          {canSeeProgress ? <PainProgressCard patientId={p.id} /> : null}
 
           <Card>
             <Row style={{ justifyContent: "space-between" }}>

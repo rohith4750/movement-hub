@@ -18,6 +18,8 @@ import {
   type ViewStyle,
 } from "react-native";
 import { useSafeAreaInsets, type Edge } from "react-native-safe-area-context";
+import ReAnimated, { ReduceMotion, useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
+import { PressScale, pop, Reveal } from "@/components/motion";
 import { useConnection } from "@/lib/connection";
 import { notifyEdit } from "@/lib/form-activity";
 import { label as labelOf } from "@/lib/format";
@@ -76,6 +78,9 @@ export function Screen({
   const first = parts[0];
   const pinned = isValidElement(first) && (first.type === BrandHeader || first.type === TopBar) ? (first as ReactElement<HeaderProps>) : null;
   const content = pinned ? parts.slice(1) : children;
+  // Each block of a scrolling page fades up a beat after the one above (see components/motion). A block that is
+  // replaced by a different kind of element (a spinner becoming the loaded card) animates in again.
+  const blocks = scroll ? Children.toArray(content).map((c, i) => <Reveal key={blockKey(c, i)} index={i}>{c}</Reveal>) : content;
   const inner = [styles.screenContent, pinned ? styles.contentUnderHeader : null, body, contentStyle];
 
   return (
@@ -90,7 +95,7 @@ export function Screen({
           keyboardShouldPersistTaps="handled"
           refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={colors.gold500} colors={[colors.navy700]} /> : undefined}
         >
-          {content}
+          {blocks}
         </ScrollView>
       ) : (
         <View style={[inner, { flex: 1 }]}>{content}</View>
@@ -98,6 +103,14 @@ export function Screen({
       {footer ? <View style={[styles.footer, { paddingBottom: space.md + bottom }]}>{footer}</View> : null}
     </View>
   );
+}
+
+/** Stable key for a page block: its position key plus the kind of element, so a swap (loading -> loaded) re-animates. */
+function blockKey(c: ReturnType<typeof Children.toArray>[number], i: number) {
+  if (!isValidElement(c)) return `t${i}`;
+  const t = c.type as string | { displayName?: string; name?: string };
+  const kind = typeof t === "string" ? t : t.displayName || t.name || "el";
+  return `${String(c.key)}:${kind}`;
 }
 
 export function Card({ children, style, gold }: { children: ReactNode; style?: StyleProp<ViewStyle>; gold?: boolean }) {
@@ -197,16 +210,17 @@ export function Button({
   const v = buttonVariants[variant];
   const off = disabled || loading;
   return (
-    <Pressable
+    <PressScale
       onPress={off ? undefined : onPress}
+      disabled={!!off}
+      scaleTo={small ? 0.94 : 0.97}
       accessibilityRole="button"
       accessibilityState={{ disabled: !!off, busy: !!loading }}
-      style={({ pressed }) => [
+      style={[
         styles.button,
         small && { paddingVertical: 8, paddingHorizontal: 12, minHeight: 36, borderRadius: radius.sm },
         { backgroundColor: v.bg, borderColor: v.border },
         variant === "primary" && !small && styles.buttonLift,
-        pressed && !off && { opacity: 0.88, transform: [{ scale: 0.99 }] },
         off && { opacity: 0.5 },
         style,
       ]}
@@ -220,7 +234,7 @@ export function Button({
           <Text weight="semibold" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: v.fg, fontSize: small ? 13 : 15, letterSpacing: 0.2, flexShrink: 1 }}>{title}</Text>
         </Row>
       )}
-    </Pressable>
+    </PressScale>
   );
 }
 
@@ -234,15 +248,17 @@ const buttonVariants: Record<Variant, { bg: string; fg: string; border: string }
 /** A cream tile with a gold icon, for a grid of actions (Reschedule, Sell package, …). Put tiles inside a TileGrid. */
 export function ActionTile({ icon, title, onPress, danger, disabled }: { icon: ComponentProps<typeof Ionicons>["name"]; title: string; onPress: () => void; danger?: boolean; disabled?: boolean }) {
   return (
-    <Pressable
+    <PressScale
       onPress={disabled ? undefined : onPress}
+      disabled={!!disabled}
+      scaleTo={0.94}
       accessibilityRole="button"
       accessibilityState={{ disabled: !!disabled }}
-      style={({ pressed }) => [styles.tile, danger && styles.tileDanger, pressed && !disabled && { opacity: 0.85 }, disabled && { opacity: 0.5 }]}
+      style={[styles.tile, danger && styles.tileDanger, disabled && { opacity: 0.5 }]}
     >
       <Ionicons name={icon} size={compact ? 24 : 26} color={danger ? colors.danger : colors.gold700} />
       <Text weight="semibold" style={{ fontSize: 12, textAlign: "center", color: danger ? colors.danger : colors.navy800 }} numberOfLines={2}>{title}</Text>
-    </Pressable>
+    </PressScale>
   );
 }
 
@@ -273,17 +289,44 @@ export function TileGrid({ children, gap = space.sm, maxCols }: { children: Reac
   );
 }
 
-export function Field({ label, children, hint, error }: { label: string; children: ReactNode; hint?: string; error?: string | null }) {
+/**
+ * The red asterisk after the label of a required field. It is a plain nested text, so it takes the size and
+ * weight of the label it sits in (13 in a Field, 11 in a Caption) and never wraps onto a line of its own.
+ */
+export function RequiredMark() {
+  return (
+    <RNText style={{ color: colors.danger, fontFamily: fonts.bold }} accessibilityElementsHidden importantForAccessibility="no">
+      {" *"}
+    </RNText>
+  );
+}
+
+/** The message under a field that failed its check (same look in Field, SelectField and DateField). */
+export function FieldError({ children }: { children: string }) {
+  return <Text style={{ fontSize: 12, color: colors.danger, fontWeight: "500" }}>{children}</Text>;
+}
+
+/** Above a submit button after a failed attempt: says why nothing happened and where to look. */
+export function FormProblem({ show }: { show: boolean }) {
+  if (!show) return null;
+  return <FieldError>Please fill in the fields marked in red.</FieldError>;
+}
+
+export function Field({ label, children, hint, error, required }: { label: string; children: ReactNode; hint?: string; error?: string | null; required?: boolean }) {
   return (
     <View style={{ gap: 6 }}>
-      <Text weight="semibold" style={{ fontSize: 13, color: colors.navy700 }}>{label}</Text>
+      <Text weight="semibold" style={{ fontSize: 13, color: colors.navy700 }}>
+        {label}
+        {required ? <RequiredMark /> : null}
+      </Text>
       {children}
-      {error ? <Text style={{ fontSize: 12, color: colors.danger, fontWeight: "500" }}>{error}</Text> : hint ? <Muted style={{ fontSize: 12 }}>{hint}</Muted> : null}
+      {error ? <FieldError>{error}</FieldError> : hint ? <Muted style={{ fontSize: 12 }}>{hint}</Muted> : null}
     </View>
   );
 }
 
-export function Input(props: TextInputProps) {
+/** `invalid` draws the red border of a field that failed its check (pass the same value you give the Field's `error`). */
+export function Input({ invalid, ...props }: TextInputProps & { invalid?: boolean }) {
   const { onChangeText, onFocus, onBlur } = props;
   const [focused, setFocused] = useState(false);
   const changed = (t: string) => {
@@ -304,7 +347,7 @@ export function Input(props: TextInputProps) {
         setFocused(false);
         if (onBlur) onBlur(e);
       }}
-      style={[styles.input, focused && styles.inputFocused, props.multiline && { minHeight: 84, textAlignVertical: "top" }, props.style]}
+      style={[styles.input, focused && styles.inputFocused, invalid && styles.inputInvalid, props.multiline && { minHeight: 84, textAlignVertical: "top" }, props.style]}
     />
   );
 }
@@ -316,20 +359,65 @@ export function Input(props: TextInputProps) {
 export function Chips<T extends string>({ options, value, onChange }: { options: { value: T; label: string }[]; value: T; onChange: (v: T) => void }) {
   const many = options.length >= 5;
   const segmented = options.length >= 2 && options.length <= 5 && options.every((o) => o.label.length <= (many ? 11 : 18));
-  // Segments are as wide as their label plus an equal share of the spare room, so "Done / cancelled" is never cut while "All" sits in a wide empty slot.
+  if (segmented) return <Segmented options={options} value={value} onChange={onChange} many={many} />;
   return (
-    <View style={segmented ? styles.segment : { flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
+      {options.map((o) => {
+        const on = o.value === value;
+        return (
+          <PressScale key={o.value} onPress={() => onChange(o.value)} scaleTo={0.94} accessibilityRole="button" accessibilityState={{ selected: on }} style={[styles.chip, on && styles.chipOn]}>
+            <Text weight={on ? "semibold" : "medium"} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ fontSize: 13, color: on ? colors.white : colors.navy800 }}>{o.label}</Text>
+          </PressScale>
+        );
+      })}
+    </View>
+  );
+}
+
+const SLIDE = { damping: 20, stiffness: 260, mass: 0.7, reduceMotion: ReduceMotion.System } as const;
+
+/**
+ * Segmented control (Today | Tomorrow): the navy highlight slides to the chosen segment instead of jumping.
+ * Segments are as wide as their label plus an equal share of the spare room, so "Done / cancelled" is never cut while
+ * "All" sits in a wide empty slot. Until the segments have been measured the chosen one simply has a navy background.
+ */
+function Segmented<T extends string>({ options, value, onChange, many }: { options: { value: T; label: string }[]; value: T; onChange: (v: T) => void; many: boolean }) {
+  const [boxes, setBoxes] = useState<Record<string, { x: number; w: number }>>({});
+  const x = useSharedValue(0);
+  const w = useSharedValue(0);
+  const ready = useSharedValue(0);
+  const box = boxes[value];
+  useEffect(() => {
+    if (!box) return;
+    if (ready.value === 0) {
+      x.value = box.x; // first placement: no slide from the left edge
+      w.value = box.w;
+      ready.value = 1;
+    } else {
+      x.value = withSpring(box.x, SLIDE);
+      w.value = withSpring(box.w, SLIDE);
+    }
+  }, [box, x, w, ready]);
+  const indicator = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }], width: w.value, opacity: ready.value }));
+  const measured = !!box;
+  return (
+    <View style={styles.segment}>
+      <ReAnimated.View pointerEvents="none" style={[styles.segmentIndicator, indicator]} />
       {options.map((o) => {
         const on = o.value === value;
         return (
           <Pressable
             key={o.value}
             onPress={() => onChange(o.value)}
+            onLayout={(e) => {
+              const { x: lx, width } = e.nativeEvent.layout;
+              setBoxes((prev) => (prev[o.value] && prev[o.value].x === lx && prev[o.value].w === width ? prev : { ...prev, [o.value]: { x: lx, w: width } }));
+            }}
             accessibilityRole="button"
             accessibilityState={{ selected: on }}
-            style={segmented ? [styles.segmentItem, on && styles.segmentOn] : [styles.chip, on && styles.chipOn]}
+            style={[styles.segmentItem, on && !measured && styles.segmentOn]}
           >
-            <Text weight={on ? "semibold" : "medium"} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ fontSize: segmented && many ? 11.5 : 13, color: on ? colors.white : colors.navy800 }}>{o.label}</Text>
+            <Text weight={on ? "semibold" : "medium"} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ fontSize: many ? 11.5 : 13, color: on ? colors.white : colors.navy800 }}>{o.label}</Text>
           </Pressable>
         );
       })}
@@ -426,9 +514,9 @@ export function ErrorBox({ error, onRetry }: { error: unknown; onRetry?: () => v
 export function Empty({ icon = "file-tray-outline", title, message, action }: { icon?: ComponentProps<typeof Ionicons>["name"]; title: string; message?: string; action?: ReactNode }) {
   return (
     <View style={{ alignItems: "center", padding: space.xl, gap: space.sm }}>
-      <View style={styles.emptyIcon}>
+      <ReAnimated.View entering={pop(1)} style={styles.emptyIcon}>
         <Ionicons name={icon} size={26} color={colors.gold700} />
-      </View>
+      </ReAnimated.View>
       <Text weight="semibold" style={{ fontSize: 15, color: colors.navy900, textAlign: "center" }}>{title}</Text>
       {message ? <Muted style={{ textAlign: "center" }}>{message}</Muted> : null}
       {action}
@@ -436,11 +524,17 @@ export function Empty({ icon = "file-tray-outline", title, message, action }: { 
   );
 }
 
+/** A rounded bar that fills to `percent`, sliding up from empty when it appears and easing to any new value. */
 export function ProgressBar({ percent, color = colors.gold500 }: { percent: number; color?: string }) {
   const p = Math.max(0, Math.min(100, percent));
+  const fill = useSharedValue(0);
+  useEffect(() => {
+    fill.value = withTiming(p, { duration: 700, reduceMotion: ReduceMotion.System });
+  }, [p, fill]);
+  const bar = useAnimatedStyle(() => ({ width: `${fill.value}%` }));
   return (
-    <View style={{ height: 8, borderRadius: radius.pill, backgroundColor: colors.navy50, overflow: "hidden" }}>
-      <View style={{ width: `${p}%`, height: "100%", backgroundColor: color, borderRadius: radius.pill }} />
+    <View style={{ height: 8, borderRadius: radius.pill, backgroundColor: colors.navy50, overflow: "hidden" }} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: Math.round(p) }}>
+      <ReAnimated.View style={[{ height: "100%", backgroundColor: color, borderRadius: radius.pill }, bar]} />
     </View>
   );
 }
@@ -495,6 +589,7 @@ const styles = StyleSheet.create({
     fontFamily: fonts.regular,
   },
   inputFocused: { backgroundColor: colors.white, borderColor: colors.navy500 },
+  inputInvalid: { borderColor: colors.danger, backgroundColor: colors.dangerBg },
   chip: { paddingHorizontal: compact ? 12 : 16, paddingVertical: compact ? 8 : 10, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white },
   chipOn: { backgroundColor: colors.navy800, borderColor: colors.navy800 },
   footer: { backgroundColor: colors.white, paddingHorizontal: space.lg, paddingTop: space.md, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderWidth: 1, borderBottomWidth: 0, borderColor: colors.border, gap: space.sm, shadowColor: "#0C2344", shadowOpacity: 0.1, shadowRadius: 14, shadowOffset: { width: 0, height: -4 }, elevation: 10 },
@@ -503,6 +598,7 @@ const styles = StyleSheet.create({
   segment: { flexDirection: "row", width: "100%", backgroundColor: colors.navy50, borderRadius: radius.md + 2, padding: 3, gap: 3 },
   segmentItem: { flexGrow: 1, flexShrink: 1, flexBasis: "auto", paddingVertical: compact ? 9 : 10, paddingHorizontal: compact ? 8 : 6, borderRadius: radius.md - 1, alignItems: "center", justifyContent: "center" },
   segmentOn: { backgroundColor: colors.navy800 },
+  segmentIndicator: { position: "absolute", top: 3, bottom: 3, left: 0, borderRadius: radius.md - 1, backgroundColor: colors.navy800 },
   badge: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: compact ? 8 : 10, paddingVertical: compact ? 3 : 4, borderRadius: radius.pill, alignSelf: "flex-start" },
   strip: { flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.lg, paddingVertical: 6 },
   errorBox: { backgroundColor: colors.dangerBg, borderRadius: radius.md, padding: space.md, borderWidth: 1, borderColor: "rgba(225,29,72,0.25)" },

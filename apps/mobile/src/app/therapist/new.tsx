@@ -2,12 +2,13 @@ import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { useState } from "react";
 import { Pressable, StyleSheet, Switch, View } from "react-native";
-import { PinFields, pinProblem } from "@/components/admin-pin";
+import { PinFields, pinErrors } from "@/components/admin-pin";
 import { RequireRole, SectionTitle, goBack } from "@/components/form";
-import { Button, Card, ErrorBox, Field, Input, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
+import { Button, Card, ErrorBox, Field, FormProblem, Input, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
 import { api, fieldErrors } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 import { useAction } from "@/lib/refresh";
+import { minLen, phoneProblem, requiredEmailProblem, useValidation } from "@/lib/validation";
 import { colors, radius, space } from "@/theme";
 
 const SWATCHES = ["#1b2160", "#b45309", "#047857", "#7c3aed", "#be123c", "#0e7490", "#c9a14a", "#4d7c0f"];
@@ -44,29 +45,32 @@ function NewTherapist() {
     { refresh: ["staff", "schedule"], onSuccess: (t) => router.replace({ pathname: "/therapist/[id]", params: { id: t.id } }) },
   );
 
-  const server = fieldErrors(create.error); // e.g. "This email address is already in use"
-
-  const missing = !f.name.trim()
-    ? "Enter the name"
-    : !/\S+@\S+\.\S+/.test(f.email.trim())
-      ? "Enter a valid email"
-      : f.phone.replace(/\D/g, "").length < 10
-        ? "Enter the mobile number"
-        : f.password.length < 8
-          ? "Web password must be at least 8 characters"
-          : f.qualification.trim().length < 2
-            ? "Enter the qualification"
-            : pinProblem(pin, confirm);
+  // What the API requires: name and qualification of 2+ characters, an email, a mobile number, a web password of 8+
+  // characters, and the app PIN. Experience is digits only and optional (it counts as 0 when empty).
+  // Qualification sits in a narrower cell than the others, so its message is a little shorter.
+  const qualification = f.qualification.trim();
+  const errors = {
+    name: minLen(f.name, 2, "Name"),
+    email: requiredEmailProblem(f.email),
+    phone: phoneProblem(f.phone),
+    qualification: !qualification ? "Qualification is required" : qualification.length < 2 ? "At least 2 characters" : undefined,
+    password: !f.password ? "Password is required" : f.password.length < 8 ? "Password must be at least 8 characters" : undefined,
+    ...pinErrors(pin, confirm),
+  };
+  // Also shows what the server rejected, e.g. "This email address is already in use".
+  const v = useValidation(errors, fieldErrors(create.error));
+  const err = v.err;
+  const mark = v.mark;
 
   return (
     <Screen edges={["top", "bottom"]}>
       <TopBar title="Add physiotherapist" onBack={() => goBack("/therapists")} />
       <Card style={{ gap: space.md }}>
-        <Field label="Full name *"><Input value={f.name} onChangeText={(t) => setF({ ...f, name: t })} autoCapitalize="words" /></Field>
-        <Field label="Email *" error={server.email}><Input value={f.email} onChangeText={(t) => setF({ ...f, email: t })} keyboardType="email-address" autoCapitalize="none" autoComplete="email" /></Field>
-        <Field label="Mobile number *" error={server.phone}><Input value={f.phone} onChangeText={(t) => setF({ ...f, phone: t })} keyboardType="phone-pad" placeholder="98765 43210" /></Field>
+        <Field label="Full name" required error={err("name")}><Input value={f.name} onChangeText={(t) => setF({ ...f, name: t })} onBlur={() => mark("name")} invalid={!!err("name")} autoCapitalize="words" /></Field>
+        <Field label="Email" required error={err("email")}><Input value={f.email} onChangeText={(t) => setF({ ...f, email: t })} onBlur={() => mark("email")} invalid={!!err("email")} keyboardType="email-address" autoCapitalize="none" autoComplete="email" /></Field>
+        <Field label="Mobile number" required error={err("phone")}><Input value={f.phone} onChangeText={(t) => setF({ ...f, phone: t })} onBlur={() => mark("phone")} invalid={!!err("phone")} keyboardType="phone-pad" placeholder="98765 43210" /></Field>
         <Row gap={space.sm} style={{ alignItems: "flex-start" }}>
-          <View style={{ flex: 2 }}><Field label="Qualification *"><Input value={f.qualification} onChangeText={(t) => setF({ ...f, qualification: t })} /></Field></View>
+          <View style={{ flex: 2 }}><Field label="Qualification" required error={err("qualification")}><Input value={f.qualification} onChangeText={(t) => setF({ ...f, qualification: t })} onBlur={() => mark("qualification")} invalid={!!err("qualification")} /></Field></View>
           <View style={{ flex: 1 }}><Field label="Experience (yrs)"><Input value={f.experienceYears} onChangeText={(t) => setF({ ...f, experienceYears: t.replace(/\D/g, "").slice(0, 2) })} keyboardType="number-pad" /></Field></View>
         </Row>
         <Field label="Calendar colour">
@@ -78,7 +82,7 @@ function NewTherapist() {
         </Field>
         <Row style={{ justifyContent: "space-between" }}>
           <Text>Does home visits</Text>
-          <Switch value={f.isAvailableForHomeVisit} onValueChange={(v) => setF({ ...f, isAvailableForHomeVisit: v })} trackColor={{ true: colors.gold500, false: colors.navy100 }} thumbColor={colors.white} />
+          <Switch value={f.isAvailableForHomeVisit} onValueChange={(on) => setF({ ...f, isAvailableForHomeVisit: on })} trackColor={{ true: colors.gold500, false: colors.navy100 }} thumbColor={colors.white} />
         </Row>
         <Field label="Specializations">
           <View style={styles.swatches}>
@@ -97,17 +101,17 @@ function NewTherapist() {
 
       <SectionTitle>Web portal sign-in</SectionTitle>
       <Card>
-        <Field label="Web password * (min 8 characters)"><Input value={f.password} onChangeText={(t) => setF({ ...f, password: t })} secureTextEntry autoComplete="new-password" /></Field>
+        <Field label="Web password (min 8 characters)" required error={err("password")}><Input value={f.password} onChangeText={(t) => setF({ ...f, password: t })} onBlur={() => mark("password")} invalid={!!err("password")} secureTextEntry autoComplete="new-password" /></Field>
       </Card>
 
       <SectionTitle>Mobile app sign-in</SectionTitle>
       <Card gold>
-        <PinFields pin={pin} confirm={confirm} onPin={setPin} onConfirm={setConfirm} />
+        <PinFields pin={pin} confirm={confirm} onPin={setPin} onConfirm={setConfirm} error={err} mark={mark} />
       </Card>
 
       <ErrorBox error={create.error} />
-      {missing ? <Muted style={{ fontSize: 12, color: colors.warning }}>{missing}</Muted> : null}
-      <Button title={create.isPending ? "Creating…" : "Create physiotherapist"} icon="checkmark-circle-outline" onPress={() => create.mutate()} disabled={!!missing} loading={create.isPending} />
+      <FormProblem show={v.showSummary} />
+      <Button title={create.isPending ? "Creating…" : "Create physiotherapist"} icon="checkmark-circle-outline" onPress={() => v.attempt(() => create.mutate())} loading={create.isPending} />
       <Muted style={{ fontSize: 12 }}>After creating, set their weekly schedule so patients can be booked with them.</Muted>
     </Screen>
   );

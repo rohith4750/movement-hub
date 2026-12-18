@@ -2,9 +2,9 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { router, useLocalSearchParams } from "expo-router";
 import { useRef, useState } from "react";
 import { Pressable, Switch, View } from "react-native";
-import { emptyItem, emptyPlan, PainScale, PlanFields, PlanItemsEditor, planBody, type PlanDraft, type PlanItemDraft } from "@/components/clinical-plan-form";
+import { emptyItem, emptyPlan, PainScale, PlanFields, PlanItemsEditor, planBody, planProblems, type PlanDraft, type PlanItemDraft } from "@/components/clinical-plan-form";
 import { DateField, goBack, RequireRole, SectionTitle } from "@/components/form";
-import { Badge, Button, Card, ErrorBox, Field, Input, KeyValue, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
+import { Badge, Button, Card, ErrorBox, Field, FormProblem, Input, KeyValue, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { date, dateTime, fullName, label, time, today } from "@/lib/format";
@@ -12,6 +12,7 @@ import { PlanReplaceCancelled, withActivePlanCheck } from "@/lib/plan-activation
 import { useAppointment, useConsultation, usePreviousAssessment } from "@/lib/queries";
 import { useAction } from "@/lib/refresh";
 import type { Appointment, Consultation } from "@/lib/types";
+import { useValidation } from "@/lib/validation";
 import { colors, space } from "@/theme";
 
 export default function NewConsultation() {
@@ -158,6 +159,10 @@ function ConsultationForm({ appt, draft }: { appt: Appointment; draft: Consultat
   );
   const saveError = save.error instanceof PlanReplaceCancelled ? null : save.error;
 
+  // Nothing in the consultation itself is required, but finishing also creates the plan, and the API rejects a plan with a
+  // bad number or a too-short treatment name only after the notes are already finalised. So the plan is checked first.
+  const v = useValidation(makePlan ? planProblems(plan, items) : {});
+
   const problem = !mine
     ? `This consultation belongs to ${appt.therapist.user.name}.`
     : !isConsult
@@ -170,19 +175,22 @@ function ConsultationForm({ appt, draft }: { appt: Appointment; draft: Consultat
     <Screen
       edges={["top", "bottom"]}
       footer={
-        <Row gap={space.md}>
-          {!closed && mine && isConsult ? (
-            <Button title="Save as draft" variant="ghost" icon="document-outline" onPress={() => saveDraft.mutate()} disabled={save.isPending} loading={saveDraft.isPending} style={{ flex: 1 }} />
-          ) : null}
-          <Button
-            title={makePlan ? "Finish & activate plan" : "Finish consultation"}
-            icon="checkmark-done-outline"
-            onPress={() => save.mutate()}
-            disabled={!!problem || saveDraft.isPending}
-            loading={save.isPending}
-            style={{ flex: 1.5 }}
-          />
-        </Row>
+        <View style={{ gap: space.sm }}>
+          <FormProblem show={v.showSummary} />
+          <Row gap={space.md}>
+            {!closed && mine && isConsult ? (
+              <Button title="Save as draft" variant="ghost" icon="document-outline" onPress={() => saveDraft.mutate()} disabled={save.isPending} loading={saveDraft.isPending} style={{ flex: 1 }} />
+            ) : null}
+            <Button
+              title={makePlan ? "Finish & activate plan" : "Finish consultation"}
+              icon="checkmark-done-outline"
+              onPress={() => v.attempt(() => save.mutate())}
+              disabled={!!problem || saveDraft.isPending}
+              loading={save.isPending}
+              style={{ flex: 1.5 }}
+            />
+          </Row>
+        </View>
       }
     >
       <TopBar title="Consultation" onBack={() => goBack({ pathname: "/appointment/[id]", params: { id: appt.id } })} />
@@ -203,7 +211,7 @@ function ConsultationForm({ appt, draft }: { appt: Appointment; draft: Consultat
 
       <Card style={{ gap: space.md }}>
         <SectionTitle>Consultation</SectionTitle>
-        <Field label="Chief complaint"><Input value={c.chiefComplaint} onChangeText={setCF("chiefComplaint")} placeholder="e.g. Low back pain for 3 weeks" /></Field>
+        <Field label="Chief complaint"><Input value={c.chiefComplaint} onChangeText={setCF("chiefComplaint")} maxLength={500} placeholder="e.g. Low back pain for 3 weeks" /></Field>
         <Field label="Symptoms"><Input value={c.symptoms} onChangeText={setCF("symptoms")} /></Field>
         <Field label="History of present illness"><Input multiline value={c.historyOfIllness} onChangeText={setCF("historyOfIllness")} /></Field>
         <Field label="Clinical impression"><Input multiline value={c.clinicalImpression} onChangeText={setCF("clinicalImpression")} /></Field>
@@ -234,8 +242,8 @@ function ConsultationForm({ appt, draft }: { appt: Appointment; draft: Consultat
         </Row>
         {makePlan ? (
           <>
-            <PlanFields plan={plan} onChange={setPlan} showExtras />
-            <PlanItemsEditor items={items} onChange={setItems} />
+            <PlanFields plan={plan} onChange={setPlan} showExtras v={v} />
+            <PlanItemsEditor items={items} onChange={setItems} v={v} />
           </>
         ) : (
           <Muted style={{ fontSize: 12 }}>You can create the plan later from the patient&apos;s profile.</Muted>
@@ -245,7 +253,7 @@ function ConsultationForm({ appt, draft }: { appt: Appointment; draft: Consultat
       <Card style={{ gap: space.md }}>
         <SectionTitle>Diagnosis</SectionTitle>
         <Field label="Diagnosis" hint={makePlan ? "Also used as the plan's diagnosis if that is left empty" : undefined}>
-          <Input multiline value={diagnosis} onChangeText={setDiagnosis} placeholder="e.g. Lumbar disc prolapse L4–L5" />
+          <Input multiline value={diagnosis} onChangeText={setDiagnosis} maxLength={1000} placeholder="e.g. Lumbar disc prolapse L4–L5" />
         </Field>
       </Card>
 

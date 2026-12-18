@@ -3,14 +3,15 @@ import { useQuery } from "@tanstack/react-query";
 import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
-import { Badge, Button, Card, Caption, ErrorBox, Field, H2, Input, KeyValue, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
-import { api } from "@/lib/api";
+import { Badge, Button, Card, Caption, ErrorBox, Field, FieldError, FormProblem, H2, Input, KeyValue, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
+import { api, fieldErrors } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { confirm } from "@/lib/confirm";
 import { fullName, time } from "@/lib/format";
 import { sessionOptions } from "@/lib/queries";
 import { useAction } from "@/lib/refresh";
-import { colors, radius, space } from "@/theme";
+import { minLen, useValidation } from "@/lib/validation";
+import { colors, control, radius, space } from "@/theme";
 
 type Exercise = { name: string; sets: string; reps: string };
 
@@ -76,10 +77,27 @@ export default function SessionScreen() {
   const myTherapistId = user ? user.therapistId : null;
   const isOwner = !!s && !!myTherapistId && myTherapistId === s.therapist.id;
   const needsReason = canAct && !isOwner && !s?.coverReason;
-  const reasonMissing = needsReason && coverReason.trim().length < 3;
+
+  // Required: the cover reason (3+ characters) when this session is taken over. Exercises are optional, but a row that has
+  // a name must pass what the API checks: a name of 2+ characters and, when typed, sets / reps of at least 1.
+  // A row left without a name is dropped when saving, as before.
+  const inProgress = !!s && s.status === "IN_PROGRESS";
+  const errors: Record<string, string | undefined> = { coverReason: needsReason ? minLen(coverReason, 3, "Reason") : undefined };
+  if (inProgress) {
+    for (let i = 0; i < exList.length; i++) {
+      const row = exList[i];
+      const name = row.name.trim();
+      if (!name) continue;
+      errors[`row-${i}-name`] = name.length < 2 ? "Min 2 characters" : undefined;
+      errors[`row-${i}-sets`] = row.sets && Number(row.sets) < 1 ? "Min 1" : undefined;
+      errors[`row-${i}-reps`] = row.reps && Number(row.reps) < 1 ? "Min 1" : undefined;
+    }
+  }
+  const v = useValidation(errors, { ...fieldErrors(start.error), ...fieldErrors(complete.error) });
+
   const reasonField = needsReason ? (
-    <Field label={`Reason for taking this session from ${s?.therapist.user.name ?? "the assigned physio"} *`}>
-      <Input multiline value={coverReason} onChangeText={setCoverReason} placeholder="e.g. Assigned physio is on leave / running late" />
+    <Field label={`Reason for taking this session from ${s?.therapist.user.name ?? "the assigned physio"}`} required error={v.err("coverReason")}>
+      <Input multiline value={coverReason} onChangeText={setCoverReason} onBlur={() => v.mark("coverReason")} invalid={!!v.err("coverReason")} maxLength={500} placeholder="e.g. Assigned physio is on leave / running late" />
     </Field>
   ) : null;
   // Opened without history (e.g. after a restart): physiotherapists land on My day, everyone else on the sessions list.
@@ -90,9 +108,15 @@ export default function SessionScreen() {
   const sessionFooter =
     canAct && s ? (
       s.status === "SCHEDULED" ? (
-        <Button title="Start session" icon="play-circle-outline" onPress={() => start.mutate()} loading={start.isPending} disabled={reasonMissing} />
+        <>
+          <FormProblem show={v.showSummary} />
+          <Button title="Start session" icon="play-circle-outline" onPress={() => v.attempt(() => start.mutate())} loading={start.isPending} />
+        </>
       ) : s.status === "IN_PROGRESS" ? (
-        <Button title="Complete session" variant="gold" icon="checkmark-done-outline" onPress={() => complete.mutate()} loading={complete.isPending} disabled={reasonMissing} />
+        <>
+          <FormProblem show={v.showSummary} />
+          <Button title="Complete session" variant="gold" icon="checkmark-done-outline" onPress={() => v.attempt(() => complete.mutate())} loading={complete.isPending} />
+        </>
       ) : undefined
     ) : undefined;
 
@@ -166,16 +190,33 @@ export default function SessionScreen() {
 
               <View style={{ gap: space.sm }}>
                 <Caption>Exercises done</Caption>
-                {exList.map((e, i) => (
-                  <Row key={i} gap={space.sm}>
-                    <Input style={{ flex: 1 }} placeholder="Exercise" value={e.name} onChangeText={(t) => setExercises(exList.map((x, j) => (j === i ? { ...x, name: t } : x)))} />
-                    <Input style={{ width: 56 }} placeholder="Sets" keyboardType="number-pad" value={e.sets} onChangeText={(t) => setExercises(exList.map((x, j) => (j === i ? { ...x, sets: t.replace(/\D/g, "") } : x)))} />
-                    <Input style={{ width: 56 }} placeholder="Reps" keyboardType="number-pad" value={e.reps} onChangeText={(t) => setExercises(exList.map((x, j) => (j === i ? { ...x, reps: t.replace(/\D/g, "") } : x)))} />
-                    <Pressable onPress={() => setExercises(exList.filter((_, j) => j !== i))} accessibilityLabel="Remove exercise" hitSlop={8}>
-                      <Ionicons name="close-circle" size={22} color={colors.danger} />
-                    </Pressable>
-                  </Row>
-                ))}
+                {exList.map((e, i) => {
+                  const nameError = v.err(`row-${i}-name`);
+                  const setsError = v.err(`row-${i}-sets`);
+                  const repsError = v.err(`row-${i}-reps`);
+                  return (
+                    // Top-aligned, so a message under one box never moves the others; the remove button is centred on the box height.
+                    <Row key={i} gap={space.sm} style={{ alignItems: "flex-start" }}>
+                      <View style={{ flex: 1, gap: 4 }}>
+                        <Input placeholder="Exercise" value={e.name} onChangeText={(t) => setExercises(exList.map((x, j) => (j === i ? { ...x, name: t } : x)))} onBlur={() => v.mark(`row-${i}-name`)} invalid={!!nameError} />
+                        {nameError ? <FieldError>{nameError}</FieldError> : null}
+                      </View>
+                      <View style={{ width: 56, gap: 4 }}>
+                        <Input placeholder="Sets" keyboardType="number-pad" value={e.sets} onChangeText={(t) => setExercises(exList.map((x, j) => (j === i ? { ...x, sets: t.replace(/\D/g, "") } : x)))} onBlur={() => v.mark(`row-${i}-sets`)} invalid={!!setsError} />
+                        {setsError ? <FieldError>{setsError}</FieldError> : null}
+                      </View>
+                      <View style={{ width: 56, gap: 4 }}>
+                        <Input placeholder="Reps" keyboardType="number-pad" value={e.reps} onChangeText={(t) => setExercises(exList.map((x, j) => (j === i ? { ...x, reps: t.replace(/\D/g, "") } : x)))} onBlur={() => v.mark(`row-${i}-reps`)} invalid={!!repsError} />
+                        {repsError ? <FieldError>{repsError}</FieldError> : null}
+                      </View>
+                      <View style={{ minHeight: control.minHeight, justifyContent: "center" }}>
+                        <Pressable onPress={() => setExercises(exList.filter((_, j) => j !== i))} accessibilityLabel="Remove exercise" hitSlop={8}>
+                          <Ionicons name="close-circle" size={22} color={colors.danger} />
+                        </Pressable>
+                      </View>
+                    </Row>
+                  );
+                })}
                 <Button title="Add exercise" variant="ghost" small icon="add" onPress={() => setExercises([...exList, { name: "", sets: "", reps: "" }])} style={{ alignSelf: "flex-start" }} />
               </View>
 

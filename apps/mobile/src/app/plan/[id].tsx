@@ -5,15 +5,15 @@ import { forget, refresh, useAction } from "@/lib/refresh";
 import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
-import { DailyProgressCard } from "@/components/daily-progress";
-import { goBack, Sheet, StatTile } from "@/components/form";
-import { Badge, Button, Card, Chips, ErrorBox, Field, H2, Input, KeyValue, Loading, Muted, ProgressBar, Row, Screen, Text, TopBar } from "@/components/ui";
-import { api } from "@/lib/api";
+import { goBack, ListRow, Sheet, StatTile } from "@/components/form";
+import { Badge, Button, Card, Chips, ErrorBox, Field, FormProblem, H2, Input, KeyValue, Loading, Muted, ProgressBar, Row, Screen, Text, TopBar } from "@/components/ui";
+import { api, fieldErrors } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth";
 import { confirm } from "@/lib/confirm";
 import { date, fullName, inr } from "@/lib/format";
 import { useTreatmentPrices } from "@/lib/queries";
 import { OUTCOME_LABEL, type PlanDetail, type TreatmentOutcome } from "@/lib/types";
+import { minLen, useValidation, wholeBetween } from "@/lib/validation";
 import { colors, space } from "@/theme";
 
 type Detail = PlanDetail & {
@@ -30,13 +30,12 @@ export default function PlanScreen() {
   const prices = useTreatmentPrices();
   const priceOf = new Map((prices.data ?? []).filter((x) => x.isActive).map((x) => [x.category, Number(x.price)]));
   const p = q.data;
+  // Each sheet lives in its own component (own form state and checks). Its key changes every time it is opened, so it
+  // starts fresh: prefilled again, with no old error messages or half-typed text.
   const [cancelOpen, setCancelOpen] = useState(false);
-  const [reason, setReason] = useState("");
+  const [cancelKey, setCancelKey] = useState(0);
   const [completeOpen, setCompleteOpen] = useState(false);
-  const [outcome, setOutcome] = useState<TreatmentOutcome>("GOALS_MET");
-  const [finalPain, setFinalPain] = useState("");
-  const [summary, setSummary] = useState("");
-  const [homeProgram, setHomeProgram] = useState("");
+  const [completeKey, setCompleteKey] = useState(0);
 
   // Same rules as the API: the whole physio team (and the Super Admin) manages plans.
   const canManage = hasRole(user, "PHYSIOTHERAPIST", "ADMIN");
@@ -54,32 +53,10 @@ export default function PlanScreen() {
   );
   const actError = act.error instanceof PlanReplaceCancelled ? null : act.error;
 
-  const booked = p?.progress.bookedVisits ?? 0;
-  const painOk = finalPain === "" || Number(finalPain) <= 10;
-  const complete = useAction(
-    () =>
-      api.post(`/treatment-plans/${id}/complete`, {
-        outcome,
-        finalPainScore: finalPain === "" ? undefined : Number(finalPain),
-        dischargeSummary: summary.trim() || undefined,
-        homeProgram: homeProgram.trim() || undefined,
-        cancelUpcoming: booked > 0,
-      }),
-    { refresh: ["clinical", "appointments"], onSuccess: () => setCompleteOpen(false) },
-  );
-
-  /** Prefill the discharge form from the plan's progress and show it. */
-  const prefillDischarge = (plan: Detail) => {
-    setOutcome(plan.progress.completedSessions < plan.prescribedSessions ? "PARTIALLY_MET" : "GOALS_MET");
-    setFinalPain(plan.progress.latestPain != null ? String(plan.progress.latestPain) : "");
-    setSummary("");
-    setHomeProgram("");
-    setCompleteOpen(true);
-  };
+  /** Show the discharge form (it prefills itself from the plan when it mounts). */
   const openDischarge = () => {
-    if (!p) return;
-    complete.reset();
-    prefillDischarge(p);
+    setCompleteKey((k) => k + 1);
+    setCompleteOpen(true);
   };
 
   // Opened from "All sessions done" after the last session: go straight to the discharge form,
@@ -87,7 +64,7 @@ export default function PlanScreen() {
   const [autoOpened, setAutoOpened] = useState(false);
   if (openComplete === "1" && !autoOpened && p?.status === "ACTIVE" && canManage) {
     setAutoOpened(true);
-    prefillDischarge(p);
+    openDischarge();
   }
   const remove = useAction(
     async () => {
@@ -107,13 +84,6 @@ export default function PlanScreen() {
       },
     },
   );
-  const cancel = useAction(() => api.post(`/treatment-plans/${id}/cancel`, { reason: reason.trim() }), {
-    refresh: ["clinical", "appointments"],
-    onSuccess: () => {
-      setCancelOpen(false);
-      setReason("");
-    },
-  });
 
   return (
     <Screen edges={["top", "bottom"]} refreshing={q.isRefetching} onRefresh={() => q.refetch()}>
@@ -227,7 +197,7 @@ export default function PlanScreen() {
             )}
           </Card>
 
-          <DailyProgressCard therapies={p.items.map((i) => ({ id: i.id, name: i.name, category: i.category }))} planId={p.id} canRecord={canManage} />
+          <ListRow icon="trending-up-outline" title="Progress" subtitle="Record today, see the day-by-day trend" onPress={() => router.push({ pathname: "/progress/[id]", params: { id: p.patient.id } })} />
 
           <Card>
             <H2>Sessions</H2>
@@ -254,64 +224,130 @@ export default function PlanScreen() {
               <ErrorBox error={remove.error} />
               {canEdit ? <Button title="Edit plan" variant="ghost" icon="create-outline" onPress={() => router.push({ pathname: "/plan/edit/[id]", params: { id: p.id } })} /> : null}
               {canComplete ? <Button title="Complete treatment" variant="gold" icon="checkmark-done-outline" onPress={openDischarge} /> : null}
-              {canCancel ? <Button title="Cancel plan" variant="danger" icon="close-circle-outline" onPress={() => { cancel.reset(); setCancelOpen(true); }} /> : null}
+              {canCancel ? <Button title="Cancel plan" variant="danger" icon="close-circle-outline" onPress={() => { setCancelKey((k) => k + 1); setCancelOpen(true); }} /> : null}
               {canDelete ? <Button title="Delete plan" variant="danger" icon="trash-outline" onPress={() => remove.mutate()} loading={remove.isPending} /> : null}
             </View>
           ) : null}
 
-          <Sheet
-            open={completeOpen}
-            onClose={() => setCompleteOpen(false)}
-            title="Complete treatment"
-            footer={
-              <Button
-                title={booked > 0 ? `Cancel ${booked} visit${booked === 1 ? "" : "s"} & complete` : "Complete treatment"}
-                variant="gold"
-                icon="checkmark-done-outline"
-                onPress={() => complete.mutate()}
-                disabled={!painOk}
-                loading={complete.isPending}
-              />
-            }
-          >
-            <Muted>
-              {p.progress.completedSessions} of {p.prescribedSessions} prescribed sessions done.
-              {p.progress.completedSessions < p.prescribedSessions ? " The plan will close early." : ""} It can&apos;t be edited afterwards.
-            </Muted>
-            {booked > 0 ? (
-              <Card style={{ backgroundColor: colors.dangerBg }}>
-                <Text weight="semibold" style={{ color: colors.danger }}>
-                  {booked} visit{booked === 1 ? " is" : "s are"} still booked under this plan. Completing will cancel {booked === 1 ? "it" : "them"} and notify the patient.
-                </Text>
-              </Card>
-            ) : null}
-            <Field label="Outcome *">
-              <Chips options={(Object.keys(OUTCOME_LABEL) as TreatmentOutcome[]).map((o) => ({ value: o, label: OUTCOME_LABEL[o] }))} value={outcome} onChange={setOutcome} />
-            </Field>
-            <Field label="Final pain score (0–10)">
-              <Input value={finalPain} onChangeText={(t) => setFinalPain(t.replace(/\D/g, "").slice(0, 2))} keyboardType="number-pad" placeholder="e.g. 2" />
-            </Field>
-            <Field label="Discharge summary">
-              <Input value={summary} onChangeText={setSummary} multiline maxLength={4000} placeholder="Progress made, current function, reason for discharge" />
-            </Field>
-            <Field label="Home exercise program">
-              <Input value={homeProgram} onChangeText={setHomeProgram} multiline maxLength={4000} placeholder="Exercises and advice to continue at home" />
-            </Field>
-            <ErrorBox error={complete.error} />
-          </Sheet>
-
-          <Sheet
-            open={cancelOpen}
-            onClose={() => setCancelOpen(false)}
-            title="Cancel treatment plan?"
-            footer={<Button title="Cancel plan" variant="danger" icon="close-circle-outline" onPress={() => cancel.mutate()} disabled={reason.trim().length < 2} loading={cancel.isPending} />}
-          >
-            <Muted>The plan stops and can&apos;t be used for new bookings. Cancel any upcoming appointments for it first.</Muted>
-            <Field label="Reason *"><Input value={reason} onChangeText={setReason} multiline maxLength={300} placeholder="e.g. Patient moved to another city" /></Field>
-            <ErrorBox error={cancel.error} />
-          </Sheet>
+          <CompleteSheet key={`complete-${completeKey}`} open={completeOpen} onClose={() => setCompleteOpen(false)} planId={p.id} plan={p} />
+          <CancelPlanSheet key={`cancel-${cancelKey}`} open={cancelOpen} onClose={() => setCancelOpen(false)} planId={p.id} />
         </>
       ) : null}
     </Screen>
+  );
+}
+
+/* ───────────────────────── Complete treatment sheet ───────────────────────── */
+
+/**
+ * The discharge form. It prefills from the plan when it mounts (the screen gives it a new key every time it opens, so
+ * it always starts fresh). The outcome always has a choice, so the only check is the final pain score.
+ */
+function CompleteSheet({ open, onClose, planId, plan }: { open: boolean; onClose: () => void; planId: string; plan: Detail }) {
+  const booked = plan.progress.bookedVisits ?? 0;
+  const [outcome, setOutcome] = useState<TreatmentOutcome>(plan.progress.completedSessions < plan.prescribedSessions ? "PARTIALLY_MET" : "GOALS_MET");
+  const [finalPain, setFinalPain] = useState(plan.progress.latestPain != null ? String(plan.progress.latestPain) : "");
+  const [summary, setSummary] = useState("");
+  const [homeProgram, setHomeProgram] = useState("");
+
+  const complete = useAction(
+    () =>
+      api.post(`/treatment-plans/${planId}/complete`, {
+        outcome,
+        finalPainScore: finalPain === "" ? undefined : Number(finalPain),
+        dischargeSummary: summary.trim() || undefined,
+        homeProgram: homeProgram.trim() || undefined,
+        cancelUpcoming: booked > 0,
+      }),
+    { refresh: ["clinical", "appointments"], onSuccess: onClose },
+  );
+
+  // The API takes a whole number from 0 to 10 and texts of up to 4000 characters (the boxes already stop at 4000).
+  const errors = { finalPainScore: finalPain === "" ? undefined : wholeBetween(finalPain, 0, 10, "Pain score") };
+  const v = useValidation(errors, fieldErrors(complete.error));
+
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title="Complete treatment"
+      footer={
+        <View style={{ gap: space.sm }}>
+          <FormProblem show={v.showSummary} />
+          <Button
+            title={booked > 0 ? `Cancel ${booked} visit${booked === 1 ? "" : "s"} & complete` : "Complete treatment"}
+            variant="gold"
+            icon="checkmark-done-outline"
+            onPress={() => v.attempt(() => complete.mutate())}
+            loading={complete.isPending}
+          />
+        </View>
+      }
+    >
+      <Muted>
+        {plan.progress.completedSessions} of {plan.prescribedSessions} prescribed sessions done.
+        {plan.progress.completedSessions < plan.prescribedSessions ? " The plan will close early." : ""} It can&apos;t be edited afterwards.
+      </Muted>
+      {booked > 0 ? (
+        <Card style={{ backgroundColor: colors.dangerBg }}>
+          <Text weight="semibold" style={{ color: colors.danger }}>
+            {booked} visit{booked === 1 ? " is" : "s are"} still booked under this plan. Completing will cancel {booked === 1 ? "it" : "them"} and notify the patient.
+          </Text>
+        </Card>
+      ) : null}
+      <Field label="Outcome" required>
+        <Chips options={(Object.keys(OUTCOME_LABEL) as TreatmentOutcome[]).map((o) => ({ value: o, label: OUTCOME_LABEL[o] }))} value={outcome} onChange={setOutcome} />
+      </Field>
+      <Field label="Final pain score (0–10)" error={v.err("finalPainScore")}>
+        <Input
+          value={finalPain}
+          onChangeText={(t) => setFinalPain(t.replace(/\D/g, "").slice(0, 2))}
+          onBlur={() => v.mark("finalPainScore")}
+          invalid={!!v.err("finalPainScore")}
+          keyboardType="number-pad"
+          placeholder="e.g. 2"
+        />
+      </Field>
+      <Field label="Discharge summary">
+        <Input value={summary} onChangeText={setSummary} multiline maxLength={4000} placeholder="Progress made, current function, reason for discharge" />
+      </Field>
+      <Field label="Home exercise program">
+        <Input value={homeProgram} onChangeText={setHomeProgram} multiline maxLength={4000} placeholder="Exercises and advice to continue at home" />
+      </Field>
+      <ErrorBox error={complete.error} />
+    </Sheet>
+  );
+}
+
+/* ───────────────────────── Cancel plan sheet ───────────────────────── */
+
+/** Cancel a plan: the reason is required, at least 2 characters like the API. Fresh each time it opens (new key). */
+function CancelPlanSheet({ open, onClose, planId }: { open: boolean; onClose: () => void; planId: string }) {
+  const [reason, setReason] = useState("");
+  const cancel = useAction(() => api.post(`/treatment-plans/${planId}/cancel`, { reason: reason.trim() }), {
+    refresh: ["clinical", "appointments"],
+    onSuccess: onClose,
+  });
+  const errors = { reason: minLen(reason, 2, "Reason") };
+  const v = useValidation(errors, fieldErrors(cancel.error));
+
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title="Cancel treatment plan?"
+      footer={
+        <View style={{ gap: space.sm }}>
+          <FormProblem show={v.showSummary} />
+          <Button title="Cancel plan" variant="danger" icon="close-circle-outline" onPress={() => v.attempt(() => cancel.mutate())} loading={cancel.isPending} />
+        </View>
+      }
+    >
+      <Muted>The plan stops and can&apos;t be used for new bookings. Cancel any upcoming appointments for it first.</Muted>
+      <Field label="Reason" required error={v.err("reason")}>
+        <Input value={reason} onChangeText={setReason} onBlur={() => v.mark("reason")} invalid={!!v.err("reason")} multiline maxLength={300} placeholder="e.g. Patient moved to another city" />
+      </Field>
+      <ErrorBox error={cancel.error} />
+    </Sheet>
   );
 }

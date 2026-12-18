@@ -1,13 +1,15 @@
 import { useState } from "react";
-import { View } from "react-native";
+import { Switch, View } from "react-native";
 import { PinInput, PIN_LENGTH } from "@/components/pin-input";
-import { Avatar, TopBar, Button, Card, ErrorBox, Field, H2, KeyValue, Loading, Muted, Row, Screen, Text } from "@/components/ui";
-import { api } from "@/lib/api";
+import { Avatar, TopBar, Button, Card, ErrorBox, Field, FormProblem, H2, KeyValue, Loading, Muted, Row, Screen, Text } from "@/components/ui";
+import { api, fieldErrors } from "@/lib/api";
 import { useAuth, type Session } from "@/lib/auth";
+import { unregisterPush } from "@/lib/push";
 import { confirm } from "@/lib/confirm";
 import { label } from "@/lib/format";
-import { useMe } from "@/lib/queries";
+import { useMe, useNotificationPrefs } from "@/lib/queries";
 import { useAction } from "@/lib/refresh";
+import { useValidation } from "@/lib/validation";
 import { goBack, ListRow } from "@/components/form";
 import { router } from "expo-router";
 import { colors, space } from "@/theme";
@@ -22,6 +24,69 @@ function pinProblem(pin: string) {
   return null;
 }
 
+/**
+ * The change-PIN form: the current PIN, a new 6-digit PIN that is not too easy to guess, and its confirmation, all required.
+ * It is mounted only while it is open, so the boxes and the validation state start clean every time.
+ * The PIN boxes have no blur event, so a box's message appears when its 6th digit is typed (as the weak-PIN and
+ * mismatch notes always did) or when Save PIN is pressed.
+ */
+function ChangePinForm({ onCancel, onChanged }: { onCancel: () => void; onChanged: (session: Session) => void }) {
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [again, setAgain] = useState("");
+
+  // Nothing cached depends on the PIN, so no refresh group: the parent keeps this device's fresh session.
+  const change = useAction(() => api.post<Session>("/auth/pin/change", { currentPin: current, newPin: next }), { onSuccess: onChanged });
+
+  const errors = {
+    currentPin: !current ? "Current PIN is required" : current.length < PIN_LENGTH ? "Enter all 6 digits" : undefined,
+    newPin: !next ? "New PIN is required" : next.length < PIN_LENGTH ? "Enter all 6 digits" : pinProblem(next) ?? undefined,
+    again: !again ? "Confirm the new PIN" : again.length < PIN_LENGTH ? "Enter all 6 digits" : again !== next ? "The two PINs do not match" : undefined,
+  };
+  const v = useValidation(errors, fieldErrors(change.error));
+  const err = v.err;
+  const mark = v.mark;
+
+  return (
+    <View style={{ gap: space.md }}>
+      <Field label="Current PIN" required error={err("currentPin")}>
+        <PinInput value={current} onChange={setCurrent} onComplete={() => mark("currentPin")} error={!!err("currentPin")} autoFocus accessibilityLabel="Current PIN" />
+      </Field>
+      <Field label="New PIN" required error={err("newPin")}>
+        <PinInput value={next} onChange={setNext} onComplete={() => mark("newPin")} error={!!err("newPin")} accessibilityLabel="New PIN" />
+      </Field>
+      <Field label="Confirm new PIN" required error={err("again")}>
+        <PinInput value={again} onChange={setAgain} onComplete={() => mark("again")} error={!!err("again")} accessibilityLabel="Confirm new PIN" />
+      </Field>
+      <ErrorBox error={change.error} />
+      <FormProblem show={v.showSummary} />
+      <Row>
+        <Button title="Cancel" variant="ghost" onPress={onCancel} style={{ flex: 1 }} />
+        <Button title="Save PIN" onPress={() => v.attempt(() => change.mutate())} loading={change.isPending} style={{ flex: 1 }} />
+      </Row>
+    </View>
+  );
+}
+
+/** One switch: alerts on this phone for visit changes and package reminders. Delivery itself is set up in lib/push.ts. */
+function PushSwitch() {
+  const prefs = useNotificationPrefs();
+  const save = useAction((push: boolean) => api.put("/notifications/preferences", { push }), { refresh: ["preferences"] });
+  const on = prefs.data ? prefs.data.push : true;
+  return (
+    <Card style={{ gap: space.sm }}>
+      <Row style={{ justifyContent: "space-between" }}>
+        <View style={{ flex: 1 }}>
+          <H2>Notifications</H2>
+          <Muted style={{ fontSize: 12 }}>New, moved or cancelled visits, and packages running out.</Muted>
+        </View>
+        <Switch value={on} onValueChange={(v) => save.mutate(v)} disabled={prefs.isLoading || save.isPending} trackColor={{ true: colors.gold600 }} accessibilityLabel="Notifications" />
+      </Row>
+      <ErrorBox error={save.error} />
+    </Card>
+  );
+}
+
 export default function Profile() {
   const signIn = useAuth((s) => s.signIn);
   const signOut = useAuth((s) => s.signOut);
@@ -29,29 +94,11 @@ export default function Profile() {
   const me = useMe();
 
   const [changing, setChanging] = useState(false);
-  const [current, setCurrent] = useState("");
-  const [next, setNext] = useState("");
-  const [again, setAgain] = useState("");
   const [done, setDone] = useState(false);
-
-  // Nothing cached depends on the PIN, so no refresh group: just keep this device's fresh session.
-  const change = useAction(() => api.post<Session>("/auth/pin/change", { currentPin: current, newPin: next }), {
-    onSuccess: (session) => {
-      void signIn(session); // other devices are signed out; this one keeps a fresh session
-      setChanging(false);
-      setCurrent("");
-      setNext("");
-      setAgain("");
-      setDone(true);
-    },
-  });
-
-  const weak = pinProblem(next);
-  const mismatch = again.length === PIN_LENGTH && next !== again ? "PINs don't match" : null;
-  const ready = current.length === PIN_LENGTH && next.length === PIN_LENGTH && again.length === PIN_LENGTH && !weak && !mismatch;
 
   const logout = async () => {
     if (!(await confirm("Sign out?", "You'll need your PIN to sign in again.", "Sign out", true))) return;
+    await unregisterPush(); // before the session ends, so this phone stops getting the previous person's alerts
     try {
       await api.post("/auth/logout", { refreshToken });
     } catch {
@@ -98,6 +145,8 @@ export default function Profile() {
         />
       ) : null}
 
+      <PushSwitch />
+
       <Card style={{ gap: space.md }}>
         <Row style={{ justifyContent: "space-between" }}>
           <H2>App PIN</H2>
@@ -108,7 +157,6 @@ export default function Profile() {
               small
               icon="key-outline"
               onPress={() => {
-                change.reset();
                 setDone(false);
                 setChanging(true);
               }}
@@ -117,17 +165,14 @@ export default function Profile() {
         </Row>
         {done ? <Text style={{ color: colors.success }}>✓ PIN changed. Other devices have been signed out.</Text> : null}
         {changing ? (
-          <View style={{ gap: space.md }}>
-            <Field label="Current PIN"><PinInput value={current} onChange={setCurrent} autoFocus accessibilityLabel="Current PIN" /></Field>
-            <Field label="New PIN"><PinInput value={next} onChange={setNext} error={!!weak} accessibilityLabel="New PIN" /></Field>
-            <Field label="Confirm new PIN"><PinInput value={again} onChange={setAgain} error={!!mismatch} accessibilityLabel="Confirm new PIN" /></Field>
-            {weak || mismatch ? <Text style={{ color: colors.warning, fontSize: 12 }}>{weak ?? mismatch}</Text> : null}
-            <ErrorBox error={change.error} />
-            <Row>
-              <Button title="Cancel" variant="ghost" onPress={() => setChanging(false)} style={{ flex: 1 }} />
-              <Button title="Save PIN" onPress={() => change.mutate()} disabled={!ready} loading={change.isPending} style={{ flex: 1 }} />
-            </Row>
-          </View>
+          <ChangePinForm
+            onCancel={() => setChanging(false)}
+            onChanged={(session) => {
+              void signIn(session); // other devices are signed out; this one keeps a fresh session
+              setChanging(false);
+              setDone(true);
+            }}
+          />
         ) : (
           <Muted style={{ fontSize: 12 }}>Forgot your PIN? An admin can reset it in More → Staff.</Muted>
         )}

@@ -1,6 +1,7 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { Redirect, Tabs } from "expo-router";
-import type { ComponentProps } from "react";
+import { useEffect, type ComponentProps } from "react";
+import Animated, { ReduceMotion, useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { useWindowDimensions, type ColorValue } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { hasRole, useAuth } from "@/lib/auth";
@@ -16,8 +17,18 @@ const TAB_ROW_HEIGHT = 66;
 type IconName = ComponentProps<typeof Ionicons>["name"];
 type TabIconProps = { color: ColorValue; size: number; focused: boolean };
 
+/** The chosen tab's icon springs up a little and grows; the others settle back. */
 function TabIcon({ on, off, color, size, focused }: TabIconProps & { on: IconName; off: IconName }) {
-  return <Ionicons name={focused ? on : off} size={size} color={typeof color === "string" ? color : colors.navy700} />;
+  const lift = useSharedValue(focused ? 1 : 0);
+  useEffect(() => {
+    lift.value = withSpring(focused ? 1 : 0, { damping: 12, stiffness: 260, mass: 0.6, reduceMotion: ReduceMotion.System });
+  }, [focused, lift]);
+  const style = useAnimatedStyle(() => ({ transform: [{ translateY: -3 * lift.value }, { scale: 1 + 0.12 * lift.value }] }));
+  return (
+    <Animated.View style={style}>
+      <Ionicons name={focused ? on : off} size={size} color={typeof color === "string" ? color : colors.navy700} />
+    </Animated.View>
+  );
 }
 
 const TodayIcon = (p: TabIconProps) => <TabIcon on="today" off="today-outline" {...p} />;

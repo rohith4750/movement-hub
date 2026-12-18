@@ -3,6 +3,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { useEffect, useState, type ComponentProps } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
+import { PressScale, Reveal } from "@/components/motion";
+import { AttendanceCard } from "@/components/attendance-card";
 import { Badge, BrandHeader, Button, Caption, Card, Chips, Empty, ErrorBox, Muted, Row, Screen, SkeletonCards, Text } from "@/components/ui";
 import { useAuth } from "@/lib/auth";
 import { addDays, date, fullName, greeting, label, time, today } from "@/lib/format";
@@ -84,11 +86,13 @@ export function TherapistHome() {
     <Screen refreshing={q.isRefetching} onRefresh={() => q.refetch()}>
       <BrandHeader title={`${greeting()}, ${firstName}`} subtitle={date(new Date())} />
 
-      <Pressable onPress={() => router.push("/patients")} accessibilityRole="button" accessibilityLabel="Find a patient" style={({ pressed }) => [styles.search, pressed && { opacity: 0.85 }]}>
+      <AttendanceCard />
+
+      <PressScale onPress={() => router.push("/patients")} scaleTo={0.98} accessibilityRole="button" accessibilityLabel="Find a patient" style={styles.search}>
         <Ionicons name="search" size={20} color={colors.gold700} />
         <Text weight="semibold" style={{ flex: 1, fontSize: 15, color: colors.navy800 }}>Find a patient</Text>
         <Muted style={{ fontSize: 12 }}>name or phone</Muted>
-      </Pressable>
+      </PressScale>
 
       <Chips<"today" | "tomorrow"> value={day} onChange={setDay} options={[{ value: "today", label: "Today" }, { value: "tomorrow", label: "Tomorrow" }]} />
 
@@ -120,8 +124,10 @@ export function TherapistHome() {
           {later.length ? (
             <View style={{ gap: space.md }}>
               <Text weight="bold" style={styles.heading}>Coming up ({later.length})</Text>
-              {later.map((a) => (
-                <UpcomingCard key={a.id} a={a} step={nextStep(a, myTherapistId)} showPhysio={everyone} />
+              {later.map((a, i) => (
+                <Reveal key={a.id} index={i + 1}>
+                  <UpcomingCard a={a} step={nextStep(a, myTherapistId)} showPhysio={everyone} />
+                </Reveal>
               ))}
             </View>
           ) : null}
@@ -163,16 +169,28 @@ function HeroCard({ a, step, heading, showPhysio }: { a: Appointment; step: Step
       {a.treatmentPlan ? <Text style={{ color: colors.navy100, fontSize: 13 }} numberOfLines={2}>{a.treatmentPlan.title}</Text> : null}
       {showPhysio ? <Text style={{ color: colors.navy100, fontSize: 12 }} numberOfLines={1}>Physio: {a.therapist.user.name}</Text> : null}
       <Button title={step.label} variant="gold" icon={step.icon} onPress={step.go} style={{ marginTop: space.xs }} />
-      <Pressable
-        onPress={() => router.push({ pathname: "/patient/[id]", params: { id: a.patient.id } })}
-        hitSlop={8}
-        accessibilityRole="button"
-        accessibilityLabel={`Open ${fullName(a.patient)}'s file`}
-        style={styles.fileLink}
-      >
-        <Text weight="semibold" style={{ color: colors.navy100, fontSize: 13 }}>Patient file</Text>
-        <Ionicons name="chevron-forward" size={14} color={colors.navy100} />
-      </Pressable>
+      <View style={{ flexDirection: "row", justifyContent: "center", gap: space.xl }}>
+        <Pressable
+          onPress={() => router.push({ pathname: "/patient/[id]", params: { id: a.patient.id } })}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={`Open ${fullName(a.patient)}'s file`}
+          style={styles.fileLink}
+        >
+          <Text weight="semibold" style={{ color: colors.navy100, fontSize: 13 }}>Patient file</Text>
+          <Ionicons name="chevron-forward" size={14} color={colors.navy100} />
+        </Pressable>
+        <Pressable
+          onPress={() => router.push({ pathname: "/progress/[id]", params: { id: a.patient.id } })}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={`Open ${fullName(a.patient)}'s progress`}
+          style={styles.fileLink}
+        >
+          <Text weight="semibold" style={{ color: colors.navy100, fontSize: 13 }}>Progress</Text>
+          <Ionicons name="chevron-forward" size={14} color={colors.navy100} />
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -182,11 +200,12 @@ function UpcomingCard({ a, step, showPhysio }: { a: Appointment; step: Step; sho
   const arrived = a.status === "CHECKED_IN";
   const busy = a.status === "IN_PROGRESS";
   return (
-    <Pressable
+    <PressScale
       onPress={step.go}
+      scaleTo={0.97}
       accessibilityRole="button"
       accessibilityLabel={`${time(a.startAt)}, ${fullName(a.patient)}. ${step.label}`}
-      style={({ pressed }) => [styles.card, pressed && { opacity: 0.9 }]}
+      style={styles.card}
     >
       <Row style={{ justifyContent: "space-between" }}>
         <Text weight="bold" style={{ color: colors.navy700, fontSize: 15 }}>{time(a.startAt)}</Text>
@@ -200,7 +219,7 @@ function UpcomingCard({ a, step, showPhysio }: { a: Appointment; step: Step; sho
         <Text weight="semibold" style={{ flex: 1, fontSize: 14, color: colors.navy800 }} numberOfLines={1}>{step.label}</Text>
         <Ionicons name="chevron-forward" size={18} color={colors.gold700} />
       </View>
-    </Pressable>
+    </PressScale>
   );
 }
 
@@ -209,11 +228,13 @@ function FinishedRow({ a, first, step }: { a: Appointment; first: boolean; step:
   const done = a.status === "COMPLETED";
   const open = done ? step.go : () => router.push({ pathname: "/appointment/[id]", params: { id: a.id } });
   return (
-    <Pressable
+    <PressScale
       onPress={open}
+      scaleTo={0.98}
+      dim
       accessibilityRole="button"
       accessibilityLabel={`${time(a.startAt)}, ${fullName(a.patient)}, ${label(a.status)}`}
-      style={({ pressed }) => [styles.finishedRow, !first && styles.rowDivider, pressed && { opacity: 0.85 }]}
+      style={[styles.finishedRow, !first && styles.rowDivider]}
     >
       <Ionicons name={done ? "checkmark-circle" : "close-circle"} size={22} color={done ? colors.success : colors.muted} />
       <View style={{ flex: 1, gap: 1 }}>
@@ -221,7 +242,7 @@ function FinishedRow({ a, first, step }: { a: Appointment; first: boolean; step:
         <Muted style={{ fontSize: 12 }}>{time(a.startAt)} · {label(a.status)}</Muted>
       </View>
       <Ionicons name="chevron-forward" size={16} color={colors.muted} />
-    </Pressable>
+    </PressScale>
   );
 }
 

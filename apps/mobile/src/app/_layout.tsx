@@ -15,6 +15,8 @@ import { useAuth } from "@/lib/auth";
 import { usePlannerStore } from "@/lib/planner-store";
 import { welcome } from "@/lib/welcome";
 import { ApiError, warmUp } from "@/lib/api";
+import * as Notifications from "expo-notifications";
+import { openFromNotification, pushSupported, registerForPush } from "@/lib/push";
 import { colors } from "@/theme";
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -76,6 +78,30 @@ export default function RootLayout() {
     return () => sub.remove();
   }, []);
 
+  // Push notifications: give the API this phone's token once someone is signed in. A tap on a notification opens its
+  // screen; if the app was locked (PIN screen) the tap waits until the person has signed in.
+  const pendingTap = useRef<Notifications.NotificationResponse | null>(null);
+  useEffect(() => {
+    if (status !== "signedIn") return;
+    void registerForPush();
+    const waiting = pendingTap.current;
+    if (waiting) {
+      pendingTap.current = null;
+      setTimeout(() => openFromNotification(waiting), 400); // after the sign-in redirect to the home tabs
+    }
+  }, [status]);
+  useEffect(() => {
+    if (!pushSupported) return;
+    const handle = (response: Notifications.NotificationResponse) => {
+      if (useAuth.getState().status === "signedIn") openFromNotification(response);
+      else pendingTap.current = response;
+    };
+    const sub = Notifications.addNotificationResponseReceivedListener(handle);
+    const launched = Notifications.getLastNotificationResponse(); // the app was opened by tapping a notification
+    if (launched) handle(launched);
+    return () => sub.remove();
+  }, []);
+
   // Clear cached data and drafts when the user signs out so the next person never sees them.
   useEffect(() => {
     if (status === "signedOut") {
@@ -113,7 +139,8 @@ export default function RootLayout() {
         {/* Every screen has a navy top band (light icons). The welcome picture covers the whole screen, so the status bar is hidden there. */}
         <StatusBar style="light" hidden={segments[0] === "welcome"} />
         {/* Every file in src/app is a route; they are registered automatically. */}
-        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
+        {/* Pushed screens slide in from the right with the platform's smooth native transition (and swipe back on iOS). */}
+        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg }, animation: "ios_from_right", gestureEnabled: true }}>
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="welcome" options={{ animation: "fade" }} />
           <Stack.Screen name="login" options={{ animation: "fade" }} />

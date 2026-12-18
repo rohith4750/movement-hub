@@ -4,14 +4,15 @@ import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { sharePdfFromApi } from "@/components/billing-print";
 import { goBack, RequireRole, Sheet } from "@/components/form";
-import { Badge, Button, Card, Chips, Divider, ErrorBox, Field, H2, Input, KeyValue, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
-import { api } from "@/lib/api";
+import { Badge, Button, Card, Chips, Divider, ErrorBox, Field, FormProblem, H2, Input, KeyValue, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
+import { api, fieldErrors } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth";
 import { confirm } from "@/lib/confirm";
 import { date, dateTime, fullName, inr, label } from "@/lib/format";
 import { qk } from "@/lib/query-keys";
 import { useAction } from "@/lib/refresh";
 import type { InvoiceDetail } from "@/lib/types";
+import { amountProblem, minLen, useValidation } from "@/lib/validation";
 import { colors, space } from "@/theme";
 
 type Method = "CASH" | "UPI" | "CARD" | "NET_BANKING";
@@ -74,6 +75,14 @@ function InvoiceDetailScreen() {
       },
     },
   );
+  // Left empty, the amount is the whole balance (the grey placeholder), so it is not "required". A typed amount must be
+  // above 0 and not more than the balance. The reference is optional. Plain values first: no `inv?.x` in closures.
+  const balance = inv ? Number(inv.dueAmount) : 0;
+  const balanceText = inv ? inr(inv.dueAmount) : "";
+  const errors = {
+    amount: amount.trim() ? amountProblem(amount, "Amount", 0.01) ?? (Number(amount) > balance ? `Amount cannot be more than ${balanceText}` : undefined) : undefined,
+  };
+  const v = useValidation(errors, fieldErrors(pay.error));
 
   /* ── issue / cancel ── */
   const issue = useAction(
@@ -83,15 +92,9 @@ function InvoiceDetailScreen() {
     },
     { refresh: ["billing"] },
   );
+  // The cancel sheet is its own component (own form state and checks); a new key each time it opens makes it start fresh.
   const [cancelOpen, setCancelOpen] = useState(false);
-  const [reason, setReason] = useState("");
-  const cancel = useAction(() => api.post(`/invoices/${id}/cancel`, { reason: reason.trim() }), {
-    refresh: ["billing"],
-    onSuccess: () => {
-      setCancelOpen(false);
-      setReason("");
-    },
-  });
+  const [cancelKey, setCancelKey] = useState(0);
 
   /* ── PDFs ── */
   const [pdfBusy, setPdfBusy] = useState<string | null>(null);
@@ -170,7 +173,7 @@ function InvoiceDetailScreen() {
               </>
             ) : null}
             <Button title="Print / share PDF" variant="ghost" icon="share-outline" onPress={() => sharePdf("invoice", `/invoices/${id}/pdf`)} loading={pdfBusy === "invoice"} disabled={!!pdfBusy} />
-            {cancellable && canCancel ? <Button title="Cancel invoice" variant="danger" icon="close-circle-outline" onPress={() => setCancelOpen(true)} /> : null}
+            {cancellable && canCancel ? <Button title="Cancel invoice" variant="danger" icon="close-circle-outline" onPress={() => { setCancelKey((k) => k + 1); setCancelOpen(true); }} /> : null}
             {["ISSUED", "PARTIALLY_PAID"].includes(inv.status) && Number(inv.paidAmount) > 0 && canCancel ? (
               <Muted style={{ fontSize: 12 }}>This invoice has payments, so it can&apos;t be cancelled. Refunds are handled on the web portal.</Muted>
             ) : null}
@@ -184,8 +187,8 @@ function InvoiceDetailScreen() {
                 onChange={setMethod}
                 options={[{ value: "UPI", label: "UPI" }, { value: "CASH", label: "Cash" }, { value: "CARD", label: "Card" }, { value: "NET_BANKING", label: "Net banking" }]}
               />
-              <Field label={`Amount (due ${inr(inv.dueAmount)})`}>
-                <Input value={amount} onChangeText={(t) => setAmount(t.replace(/[^\d.]/g, ""))} keyboardType="decimal-pad" placeholder={String(Number(inv.dueAmount))} />
+              <Field label={`Amount (due ${inr(inv.dueAmount)})`} error={v.err("amount")}>
+                <Input value={amount} onChangeText={(t) => setAmount(t.replace(/[^\d.]/g, ""))} onBlur={() => v.mark("amount")} invalid={!!v.err("amount")} keyboardType="decimal-pad" placeholder={String(Number(inv.dueAmount))} />
               </Field>
               {method !== "CASH" ? (
                 <Field label="Reference (UTR / last 4 digits)">
@@ -193,7 +196,8 @@ function InvoiceDetailScreen() {
                 </Field>
               ) : null}
               <ErrorBox error={pay.error} />
-              <Button title={`Record ${inr(amount ? Number(amount) : Number(inv.dueAmount))}`} icon="cash-outline" onPress={() => pay.mutate()} loading={pay.isPending} />
+              <FormProblem show={v.showSummary} />
+              <Button title={`Record ${inr(amount ? Number(amount) : Number(inv.dueAmount))}`} icon="cash-outline" onPress={() => v.attempt(() => pay.mutate())} loading={pay.isPending} />
             </Card>
           ) : null}
           {inv.status === "DRAFT" ? <Muted style={{ fontSize: 12 }}>Issue the invoice before recording payments.</Muted> : null}
@@ -231,20 +235,40 @@ function InvoiceDetailScreen() {
             </Card>
           ) : null}
 
-          <Sheet
-            open={cancelOpen}
-            onClose={() => setCancelOpen(false)}
-            title={`Cancel ${inv.invoiceNo}?`}
-            footer={<Button title="Cancel invoice" variant="danger" onPress={() => cancel.mutate()} loading={cancel.isPending} disabled={reason.trim().length < 3} />}
-          >
-            <Muted>The invoice stays on record as cancelled and can&apos;t be paid. This can&apos;t be undone.</Muted>
-            <Field label="Reason (min 3 characters)">
-              <Input value={reason} onChangeText={setReason} multiline maxLength={300} placeholder="e.g. created by mistake" />
-            </Field>
-            <ErrorBox error={cancel.error} />
-          </Sheet>
+          <CancelInvoiceSheet key={`cancel-${cancelKey}`} open={cancelOpen} onClose={() => setCancelOpen(false)} invoiceId={id} invoiceNo={inv.invoiceNo} />
         </>
       ) : null}
     </Screen>
+  );
+}
+
+/** Cancel an invoice: the reason is required, at least 3 characters like the API. Fresh each time it opens (new key). */
+function CancelInvoiceSheet({ open, onClose, invoiceId, invoiceNo }: { open: boolean; onClose: () => void; invoiceId: string; invoiceNo: string }) {
+  const [reason, setReason] = useState("");
+  const cancel = useAction(() => api.post(`/invoices/${invoiceId}/cancel`, { reason: reason.trim() }), {
+    refresh: ["billing"],
+    onSuccess: onClose,
+  });
+  const errors = { reason: minLen(reason, 3, "Reason") };
+  const v = useValidation(errors, fieldErrors(cancel.error));
+
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title={`Cancel ${invoiceNo}?`}
+      footer={
+        <View style={{ gap: space.sm }}>
+          <FormProblem show={v.showSummary} />
+          <Button title="Cancel invoice" variant="danger" onPress={() => v.attempt(() => cancel.mutate())} loading={cancel.isPending} />
+        </View>
+      }
+    >
+      <Muted>The invoice stays on record as cancelled and can&apos;t be paid. This can&apos;t be undone.</Muted>
+      <Field label="Reason (min 3 characters)" required error={v.err("reason")}>
+        <Input value={reason} onChangeText={setReason} onBlur={() => v.mark("reason")} invalid={!!v.err("reason")} multiline maxLength={300} placeholder="e.g. created by mistake" />
+      </Field>
+      <ErrorBox error={cancel.error} />
+    </Sheet>
   );
 }

@@ -12,7 +12,8 @@ import { hasRole, useAuth, type Role } from "@/lib/auth";
 import { ageFrom, date as fmtDate, dobFromAge } from "@/lib/format";
 import { useTherapists } from "@/lib/queries";
 import { colors, compact, control, radius, shadow, space } from "@/theme";
-import { Button, Caption, Empty, Field, H2, Input, Muted, Row, Screen, Text, TopBar } from "./ui";
+import { PressScale } from "./motion";
+import { Button, Caption, Empty, Field, FieldError, H2, Input, Muted, RequiredMark, Row, Screen, Text, TopBar } from "./ui";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
@@ -60,6 +61,8 @@ export function SelectField<T extends string = string>({
   searchable,
   disabled,
   hint,
+  required,
+  error,
 }: {
   label: string;
   value: T | "" | null | undefined;
@@ -69,6 +72,10 @@ export function SelectField<T extends string = string>({
   searchable?: boolean;
   disabled?: boolean;
   hint?: string;
+  /** Adds the red asterisk to the label. */
+  required?: boolean;
+  /** Shown in red under the field (instead of the hint), and the field gets a red border. */
+  error?: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -76,17 +83,20 @@ export function SelectField<T extends string = string>({
   const list = q ? options.filter((o) => `${o.label} ${o.hint ?? ""}`.toLowerCase().includes(q.toLowerCase())) : options;
   return (
     <View style={{ gap: 6 }}>
-      <Caption>{label}</Caption>
+      <Caption>
+        {label}
+        {required ? <RequiredMark /> : null}
+      </Caption>
       <Pressable
         onPress={() => !disabled && setOpen(true)}
         accessibilityRole="button"
-        accessibilityLabel={`${label}: ${current?.label ?? placeholder}`}
-        style={[styles.field, disabled && { opacity: 0.5 }]}
+        accessibilityLabel={`${label}${required ? " (required)" : ""}: ${current?.label ?? placeholder}`}
+        style={[styles.field, error ? styles.fieldInvalid : null, disabled && { opacity: 0.5 }]}
       >
         <Text style={{ flex: 1, color: current ? colors.text : "#9AA0C3" }} numberOfLines={1}>{current?.label ?? placeholder}</Text>
         <Ionicons name="chevron-down" size={18} color={colors.muted} />
       </Pressable>
-      {hint ? <Muted style={{ fontSize: 12 }}>{hint}</Muted> : null}
+      {error ? <FieldError>{error}</FieldError> : hint ? <Muted style={{ fontSize: 12 }}>{hint}</Muted> : null}
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
         <Pressable style={styles.backdrop} onPress={() => setOpen(false)} />
         <View style={styles.selectBox} pointerEvents="box-none">
@@ -190,6 +200,8 @@ export function DateField({
   maximumDate,
   placeholder = "Pick a date",
   clearable,
+  required,
+  error,
 }: {
   label: string;
   value: string;
@@ -198,6 +210,10 @@ export function DateField({
   maximumDate?: Date;
   placeholder?: string;
   clearable?: boolean;
+  /** Adds the red asterisk to the label. */
+  required?: boolean;
+  /** Shown in red under the field, and the field gets a red border. */
+  error?: string | null;
 }) {
   const [iosOpen, setIosOpen] = useState(false);
   const [iosValue, setIosValue] = useState<Date>(new Date());
@@ -220,9 +236,12 @@ export function DateField({
 
   return (
     <View style={{ gap: 6 }}>
-      <Caption>{label}</Caption>
+      <Caption>
+        {label}
+        {required ? <RequiredMark /> : null}
+      </Caption>
       <Row gap={space.sm}>
-        <Pressable onPress={open} accessibilityRole="button" accessibilityLabel={`${label}: ${value ? fmtDate(`${value}T06:00:00Z`) : placeholder}`} style={[styles.field, { flex: 1 }]}>
+        <Pressable onPress={open} accessibilityRole="button" accessibilityLabel={`${label}${required ? " (required)" : ""}: ${value ? fmtDate(`${value}T06:00:00Z`) : placeholder}`} style={[styles.field, error ? styles.fieldInvalid : null, { flex: 1 }]}>
           <Ionicons name="calendar-outline" size={18} color={colors.muted} />
           <Text style={{ flex: 1, color: value ? colors.text : "#9AA0C3" }}>{value ? fmtDate(`${value}T06:00:00Z`) : placeholder}</Text>
         </Pressable>
@@ -232,6 +251,7 @@ export function DateField({
           </Pressable>
         ) : null}
       </Row>
+      {error ? <FieldError>{error}</FieldError> : null}
       {Platform.OS !== "android" ? (
         <Sheet
           open={iosOpen}
@@ -259,7 +279,7 @@ export function DateField({
 /** Tappable row with icon, title, subtitle and chevron — for menus and simple lists. */
 export function ListRow({ icon, title, subtitle, onPress, right, danger }: { icon?: IconName; title: string; subtitle?: string; onPress?: () => void; right?: ReactNode; danger?: boolean }) {
   return (
-    <Pressable onPress={onPress} disabled={!onPress} accessibilityRole={onPress ? "button" : undefined} style={({ pressed }) => [styles.listRow, pressed && onPress && { opacity: 0.85 }]}>
+    <PressScale onPress={onPress} disabled={!onPress} scaleTo={0.975} accessibilityRole={onPress ? "button" : undefined} style={styles.listRow}>
       {icon ? (
         <View style={[styles.listIcon, danger && { backgroundColor: colors.dangerBg }]}>
           <Ionicons name={icon} size={compact ? 20 : 22} color={danger ? colors.danger : colors.gold700} />
@@ -270,7 +290,7 @@ export function ListRow({ icon, title, subtitle, onPress, right, danger }: { ico
         {subtitle ? <Muted style={{ fontSize: 12 }} numberOfLines={2}>{subtitle}</Muted> : null}
       </View>
       {right ?? (onPress ? <Ionicons name="chevron-forward" size={18} color={colors.muted} /> : null)}
-    </Pressable>
+    </PressScale>
   );
 }
 
@@ -368,6 +388,7 @@ const styles = StyleSheet.create({
     paddingVertical: control.padV,
     minHeight: control.minHeight,
   },
+  fieldInvalid: { borderColor: colors.danger, backgroundColor: colors.dangerBg },
   selectBox: { flex: 1, justifyContent: "center", padding: space.lg },
   selectCard: { backgroundColor: colors.white, borderRadius: radius.lg, padding: space.lg, maxHeight: "75%", ...shadow },
   option: { flexDirection: "row", alignItems: "center", gap: space.sm, paddingVertical: 12, paddingHorizontal: space.sm, borderRadius: radius.sm },

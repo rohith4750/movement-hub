@@ -6,12 +6,13 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { SelectField } from "@/components/form";
-import { Button, Caption, ErrorBox, Field, Input, Muted, Row, Text } from "@/components/ui";
-import { api } from "@/lib/api";
+import { Button, Caption, ErrorBox, Field, FieldError, FormProblem, Input, RequiredMark, Row, Text } from "@/components/ui";
+import { api, fieldErrors } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { PlanReplaceCancelled, withActivePlanCheck } from "@/lib/plan-activation";
 import { useTherapists } from "@/lib/queries";
 import { useAction } from "@/lib/refresh";
+import { choose, minLen, useValidation } from "@/lib/validation";
 import { colors, radius, space } from "@/theme";
 
 export const PLAN_CATEGORIES = ["Exercise Therapy", "Manual Therapy", "Myofascial Release", "Mobility", "Strength & Conditioning", "Electrotherapy", "Taping", "Dry Needling", "Hot/Cold Therapy", "Traction", "Education"];
@@ -51,6 +52,19 @@ const capped = (t: string, max: number) => {
   return d && Number(d) > max ? String(max) : d;
 };
 
+/**
+ * The part of useValidation the plan fields use to show their messages. Passing it is optional: a screen that does
+ * not pass it shows no messages (and nothing is marked), exactly as before.
+ */
+export interface PlanValidation {
+  err: (key: string) => string | undefined;
+  mark: (key: string) => void;
+}
+const NO_VALIDATION: PlanValidation = { err: () => undefined, mark: () => {} };
+
+/** A treatment row counts as "used" as soon as anything is typed in it (an untouched blank row is simply left out). */
+const rowUsed = (it: PlanItemDraft) => !!(it.name.trim() || it.sets || it.reps);
+
 /** 0–10 pain buttons, green → amber → red. */
 export function PainScale({ label, value, onChange }: { label: string; value: number; onChange: (n: number) => void }) {
   return (
@@ -70,31 +84,57 @@ export function PainScale({ label, value, onChange }: { label: string; value: nu
   );
 }
 
-/** Editable list of prescribed treatments (category + name + sets / reps). Nothing in it is required. */
-export function PlanItemsEditor({ items, onChange }: { items: PlanItemDraft[]; onChange: (items: PlanItemDraft[]) => void }) {
+/**
+ * Editable list of prescribed treatments (category + name + sets / reps). The list is optional, but a row that has
+ * anything typed in it needs a name (at least 2 characters, like the API), so its heading gets the red asterisk then.
+ */
+export function PlanItemsEditor({ items, onChange, v }: { items: PlanItemDraft[]; onChange: (items: PlanItemDraft[]) => void; v?: PlanValidation }) {
+  const val = v ?? NO_VALIDATION;
   const update = (i: number, patch: Partial<PlanItemDraft>) => onChange(items.map((x, j) => (j === i ? { ...x, ...patch } : x)));
   return (
     <View style={{ gap: space.md }}>
       <Caption>Prescribed treatments (optional)</Caption>
-      {items.map((it, i) => (
-        <View key={i} style={styles.item}>
-          <Row style={{ justifyContent: "space-between" }}>
-            <Text weight="semibold" style={{ fontSize: 13, color: colors.navy500 }}>Treatment {i + 1}</Text>
-            {items.length > 1 ? (
-              <Pressable onPress={() => onChange(items.filter((_, j) => j !== i))} hitSlop={8} accessibilityLabel={`Remove treatment ${i + 1}`}>
-                <Ionicons name="trash-outline" size={18} color={colors.danger} />
-              </Pressable>
-            ) : null}
-          </Row>
-          <SelectField label="Category" value={it.category} options={PLAN_CATEGORIES.map((c) => ({ value: c, label: c }))} onChange={(v) => update(i, { category: v })} />
-          <Input placeholder="Treatment, e.g. Core strengthening" value={it.name} onChangeText={(t) => update(i, { name: t })} />
-          <Row gap={space.sm}>
-            {/* minWidth 0: a text box otherwise keeps its natural width and pushes the second one out of the card */}
-            <Input style={{ flex: 1, minWidth: 0 }} placeholder="Sets" keyboardType="number-pad" value={it.sets} onChangeText={(t) => update(i, { sets: digits(t) })} />
-            <Input style={{ flex: 1, minWidth: 0 }} placeholder="Reps" keyboardType="number-pad" value={it.reps} onChangeText={(t) => update(i, { reps: digits(t) })} />
-          </Row>
-        </View>
-      ))}
+      {items.map((it, i) => {
+        const nameError = val.err(`item-${i}-name`);
+        const setsError = val.err(`item-${i}-sets`);
+        const repsError = val.err(`item-${i}-reps`);
+        return (
+          <View key={i} style={styles.item}>
+            <Row style={{ justifyContent: "space-between" }}>
+              <Text weight="semibold" style={{ fontSize: 13, color: colors.navy500 }}>
+                Treatment {i + 1}
+                {rowUsed(it) ? <RequiredMark /> : null}
+              </Text>
+              {items.length > 1 ? (
+                <Pressable onPress={() => onChange(items.filter((_, j) => j !== i))} hitSlop={8} accessibilityLabel={`Remove treatment ${i + 1}`}>
+                  <Ionicons name="trash-outline" size={18} color={colors.danger} />
+                </Pressable>
+              ) : null}
+            </Row>
+            <SelectField label="Category" value={it.category} options={PLAN_CATEGORIES.map((c) => ({ value: c, label: c }))} onChange={(c) => update(i, { category: c })} />
+            <Input
+              placeholder="Treatment, e.g. Core strengthening"
+              value={it.name}
+              onChangeText={(t) => update(i, { name: t })}
+              onBlur={() => val.mark(`item-${i}-name`)}
+              invalid={!!nameError}
+              accessibilityLabel={`Treatment ${i + 1} name${rowUsed(it) ? " (required)" : ""}`}
+            />
+            {nameError ? <FieldError>{nameError}</FieldError> : null}
+            <Row gap={space.sm} style={{ alignItems: "flex-start" }}>
+              {/* minWidth 0: a text box otherwise keeps its natural width and pushes the second one out of the card */}
+              <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                <Input placeholder="Sets" keyboardType="number-pad" value={it.sets} onChangeText={(t) => update(i, { sets: digits(t) })} onBlur={() => val.mark(`item-${i}-sets`)} invalid={!!setsError} />
+                {setsError ? <FieldError>{setsError}</FieldError> : null}
+              </View>
+              <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                <Input placeholder="Reps" keyboardType="number-pad" value={it.reps} onChangeText={(t) => update(i, { reps: digits(t) })} onBlur={() => val.mark(`item-${i}-reps`)} invalid={!!repsError} />
+                {repsError ? <FieldError>{repsError}</FieldError> : null}
+              </View>
+            </Row>
+          </View>
+        );
+      })}
       <Button title="Add treatment" variant="ghost" small icon="add" onPress={() => onChange([...items, emptyItem()])} style={{ alignSelf: "flex-start" }} />
     </View>
   );
@@ -113,16 +153,31 @@ export interface PlanDraft {
 }
 export const emptyPlan = (): PlanDraft => ({ title: "", diagnosis: "", goals: "", sessions: String(DEFAULT_SESSIONS), perWeek: String(DEFAULT_PER_WEEK), instructions: "" });
 
-export function PlanFields({ plan, onChange, showExtras }: { plan: PlanDraft; onChange: (p: PlanDraft) => void; showExtras?: boolean }) {
+/**
+ * Plan header fields. Nothing in them is required: the title falls back to the diagnosis and an empty number to its
+ * default (the grey placeholder). A number that is typed must still be in the API's range (see planProblems).
+ */
+export function PlanFields({ plan, onChange, showExtras, v }: { plan: PlanDraft; onChange: (p: PlanDraft) => void; showExtras?: boolean; v?: PlanValidation }) {
+  const val = v ?? NO_VALIDATION;
   const set = (k: keyof PlanDraft) => (t: string) => onChange({ ...plan, [k]: k === "sessions" ? capped(t, MAX_SESSIONS) : k === "perWeek" ? capped(t, MAX_PER_WEEK) : t });
+  const sessionsError = val.err("prescribedSessions");
+  const perWeekError = val.err("frequencyPerWeek");
   return (
     <View style={{ gap: space.md }}>
       <Field label="Plan title" hint="Optional — uses the diagnosis if left empty"><Input value={plan.title} onChangeText={set("title")} placeholder="e.g. Lower back rehab" /></Field>
       <Field label="Diagnosis"><Input value={plan.diagnosis} onChangeText={set("diagnosis")} /></Field>
       {showExtras ? <Field label="Goals"><Input value={plan.goals} onChangeText={set("goals")} /></Field> : null}
-      <Row gap={space.sm}>
-        <View style={{ flex: 1 }}><Field label="Total sessions"><Input keyboardType="number-pad" value={plan.sessions} onChangeText={set("sessions")} placeholder={String(DEFAULT_SESSIONS)} /></Field></View>
-        <View style={{ flex: 1 }}><Field label="Sessions per week"><Input keyboardType="number-pad" value={plan.perWeek} onChangeText={set("perWeek")} placeholder={String(DEFAULT_PER_WEEK)} /></Field></View>
+      <Row gap={space.sm} style={{ alignItems: "flex-start" }}>
+        <View style={{ flex: 1 }}>
+          <Field label="Total sessions" error={sessionsError}>
+            <Input keyboardType="number-pad" value={plan.sessions} onChangeText={set("sessions")} onBlur={() => val.mark("prescribedSessions")} invalid={!!sessionsError} placeholder={String(DEFAULT_SESSIONS)} />
+          </Field>
+        </View>
+        <View style={{ flex: 1 }}>
+          <Field label="Sessions per week" error={perWeekError}>
+            <Input keyboardType="number-pad" value={plan.perWeek} onChangeText={set("perWeek")} onBlur={() => val.mark("frequencyPerWeek")} invalid={!!perWeekError} placeholder={String(DEFAULT_PER_WEEK)} />
+          </Field>
+        </View>
       </Row>
       {showExtras ? <Field label="Instructions"><Input multiline value={plan.instructions} onChangeText={set("instructions")} /></Field> : null}
     </View>
@@ -142,6 +197,31 @@ export const planBody = (plan: PlanDraft, items: PlanItemDraft[]) => ({
   frequencyPerWeek: orDefault(plan.perWeek, DEFAULT_PER_WEEK, MAX_PER_WEEK),
   items: toApiItems(items),
 });
+
+/** A typed number must be a whole number in the API's range; empty is fine (the default is used). Short, because it sits under a half-width box. */
+const rangeProblem = (t: string, min: number, max: number) => {
+  if (!t.trim()) return undefined;
+  const n = Number(t);
+  return Number.isInteger(n) && n >= min && n <= max ? undefined : `Enter ${min} to ${max}`;
+};
+
+/**
+ * The checks of the plan fields, in the same shape as the API's own rules, keyed for useValidation:
+ * total sessions 1-200 and sessions per week 1-14 when typed, and for each treatment row that is used a name of at
+ * least 2 characters (`item-<n>-name`) and sets / reps of 1 or more when typed.
+ */
+export function planProblems(plan: PlanDraft, items: PlanItemDraft[]): Record<string, string | undefined> {
+  const out: Record<string, string | undefined> = {
+    prescribedSessions: rangeProblem(plan.sessions, 1, MAX_SESSIONS),
+    frequencyPerWeek: rangeProblem(plan.perWeek, 1, MAX_PER_WEEK),
+  };
+  items.forEach((it, i) => {
+    out[`item-${i}-name`] = rowUsed(it) ? minLen(it.name, 2, "Name") : undefined;
+    out[`item-${i}-sets`] = it.sets && Number(it.sets) < 1 ? "Enter 1 or more" : undefined;
+    out[`item-${i}-reps`] = it.reps && Number(it.reps) < 1 ? "Enter 1 or more" : undefined;
+  });
+  return out;
+}
 
 /**
  * Quick plan form (inside a Sheet). Creates the plan already ACTIVE.
@@ -164,26 +244,31 @@ export function QuickPlanForm({ patientId, onCreated, onCancel }: { patientId: s
   );
 
   // The only thing a plan can't be saved without is whose plan it is; physiotherapists are never asked (it is always them).
-  const problem = !isPhysio && !therapistId ? "Choose the treating physiotherapist" : null;
+  // The rest is range and name checks (see planProblems). The sheet unmounts this form when it closes, so the
+  // touched / submitted state starts fresh each time it opens.
+  const errors = { therapistId: isPhysio ? undefined : choose(therapistId, "the treating physiotherapist"), ...planProblems(plan, items) };
+  const v = useValidation(errors, fieldErrors(save.error));
 
   return (
     <View style={{ gap: space.md }}>
-      <PlanFields plan={plan} onChange={setPlan} />
+      <PlanFields plan={plan} onChange={setPlan} v={v} />
       {!isPhysio ? (
         <SelectField
           label="Treating physiotherapist"
+          required
+          error={v.err("therapistId")}
           value={therapistId}
           onChange={setTherapistId}
           placeholder={therapists.isLoading ? "Loading…" : "Select"}
           options={(therapists.data ?? []).map((t) => ({ value: t.id, label: t.user.name }))}
         />
       ) : null}
-      <PlanItemsEditor items={items} onChange={setItems} />
+      <PlanItemsEditor items={items} onChange={setItems} v={v} />
       <ErrorBox error={save.error instanceof PlanReplaceCancelled ? null : save.error} />
-      {problem ? <Muted style={{ fontSize: 12, color: colors.warning }}>{problem}</Muted> : null}
+      <FormProblem show={v.showSummary} />
       <Row>
         <Button title="Cancel" variant="ghost" onPress={onCancel} style={{ flex: 1 }} />
-        <Button title="Create & activate" onPress={() => save.mutate()} disabled={!!problem} loading={save.isPending} style={{ flex: 1 }} />
+        <Button title="Create & activate" onPress={() => v.attempt(() => save.mutate())} loading={save.isPending} style={{ flex: 1 }} />
       </Row>
     </View>
   );

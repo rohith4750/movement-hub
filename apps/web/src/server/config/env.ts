@@ -39,6 +39,8 @@ const schema = z.object({
   RAZORPAY_WEBHOOK_SECRET: z.string().optional().default(""),
   WHATSAPP_ACCESS_TOKEN: z.string().optional().default(""),
   WHATSAPP_PHONE_NUMBER_ID: z.string().optional().default(""),
+  /** Firebase service-account key (the whole JSON file) used to send push notifications to the staff app. Optional. */
+  FCM_SERVICE_ACCOUNT_JSON: z.string().optional().default(""),
   STORAGE_ENDPOINT: z.string().optional().default(""),
   STORAGE_REGION: z.string().default("ap-south-1"),
   STORAGE_BUCKET: z.string().optional().default(""),

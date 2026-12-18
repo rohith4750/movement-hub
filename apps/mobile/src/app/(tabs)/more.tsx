@@ -23,6 +23,7 @@ const ITEMS = {
   packages: { href: "/packages", title: "Packages", subtitle: "Catalogue and patient packages", icon: "pricetags-outline", roles: ["ADMIN", "RECEPTIONIST", "ACCOUNTANT"] },
   reports: { href: "/reports", title: "Reports", subtitle: "Revenue, visits and dues", icon: "bar-chart-outline", roles: ["ADMIN", "ACCOUNTANT"] },
   therapists: { href: "/therapists", title: "Therapists", subtitle: "Physios, leave and app PINs", icon: "medkit-outline", roles: ["ADMIN", "RECEPTIONIST"] },
+  attendance: { href: "/attendance", title: "Attendance", subtitle: "Who's in, late or absent", icon: "finger-print-outline", roles: ["ADMIN"] },
   staff: { href: "/staff", title: "Staff", subtitle: "Accounts, roles and PINs", icon: "people-circle-outline", roles: ["ADMIN"] },
   settings: { href: "/settings", title: "Settings", subtitle: "Fees, GST, slot length, hours", icon: "settings-outline", roles: ["SUPER_ADMIN"] },
 } satisfies Record<string, Item>;
@@ -32,7 +33,7 @@ const SECTIONS: Section[] = [
   { title: "Front desk", items: [ITEMS.addPatient, ITEMS.planner, ITEMS.book, ITEMS.schedule, ITEMS.homeVisits] },
   { title: "Clinical", items: [ITEMS.plans] },
   { title: "Finance", items: [ITEMS.billing, ITEMS.packages, ITEMS.reports] },
-  { title: "Administration", items: [ITEMS.therapists, ITEMS.staff, ITEMS.settings] },
+  { title: "Administration", items: [ITEMS.attendance, ITEMS.therapists, ITEMS.staff, ITEMS.settings] },
 ];
 
 /**
@@ -64,6 +65,7 @@ export default function More() {
       ))}
       <View style={{ gap: space.sm }}>
         <SectionTitle>Account</SectionTitle>
+        {user && user.role !== "SUPER_ADMIN" ? <ListRow icon="calendar-number-outline" title="My attendance" subtitle="Check-ins, late days and hours this month" onPress={() => router.push("/attendance-history")} /> : null}
         <ListRow icon="person-circle-outline" title="My account" subtitle="Profile, change PIN, sign out" onPress={() => router.push("/me")} />
       </View>
       <Muted style={{ textAlign: "center", fontSize: 12 }}>Movement Hub – Physiotherapy &amp; Rehab · Staff app</Muted>

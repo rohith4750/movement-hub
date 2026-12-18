@@ -4,6 +4,7 @@ import { CategoryBadge, VisitLine } from "@/components/patient-visits";
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
+import { PressScale, Reveal } from "@/components/motion";
 import { Avatar, BrandHeader, Button, Card, Chips, Empty, ErrorBox, Input, Muted, Row, Screen, SkeletonCards, Text } from "@/components/ui";
 import { useAuth, useHasRole } from "@/lib/auth";
 import { ageFrom, fullName, label } from "@/lib/format";
@@ -69,11 +70,13 @@ export default function Patients() {
       ) : (
         <Card style={styles.list}>
           {q.data.data.map((p, i) => (
-            <Pressable
-              key={p.id}
+            <Reveal key={p.id} index={i}>
+            <PressScale
               onPress={() => router.push({ pathname: "/patient/[id]", params: { id: p.id } })}
+              scaleTo={0.98}
+              dim
               accessibilityRole="button"
-              style={({ pressed }) => [styles.row, i > 0 && styles.rowDivider, pressed && { opacity: 0.85 }]}
+              style={[styles.row, i > 0 && styles.rowDivider]}
             >
               <Avatar name={fullName(p)} size={compact ? 40 : 46} />
               <View style={{ flex: 1, gap: 2 }}>
@@ -88,7 +91,8 @@ export default function Patients() {
                 {p.treatmentPlans?.[0] ? <Muted style={{ fontSize: 12, color: colors.gold700 }} numberOfLines={1}>{p.treatmentPlans[0].title}</Muted> : null}
               </View>
               <Ionicons name="chevron-forward" size={16} color={colors.muted} />
-            </Pressable>
+            </PressScale>
+            </Reveal>
           ))}
         </Card>
       )}

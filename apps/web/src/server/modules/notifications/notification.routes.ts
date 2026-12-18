@@ -61,6 +61,32 @@ notificationRouter.post(
   handler(async (req, res) => ok(res, await notifyPatient(req.body.patientId, req.body.type, req.body.templateKey, req.body.payload))),
 );
 
+/** The staff app registers its FCM token after sign-in (and again whenever Android rotates it). */
+notificationRouter.post(
+  "/devices",
+  validate({ body: z.object({ token: z.string().min(20).max(4096), platform: z.enum(["android", "ios"]).default("android") }) }),
+  handler(async (req, res) => {
+    const { token, platform } = req.body as { token: string; platform: string };
+    // A token belongs to one person: if this phone changed hands, it follows the newest sign-in.
+    await prisma.deviceToken.upsert({
+      where: { token },
+      create: { userId: req.user!.id, token, platform },
+      update: { userId: req.user!.id, platform, lastSeenAt: new Date() },
+    });
+    ok(res, { registered: true });
+  }),
+);
+
+/** Called at sign-out so a shared phone stops receiving the previous person's alerts. */
+notificationRouter.post(
+  "/devices/remove",
+  validate({ body: z.object({ token: z.string().min(20).max(4096) }) }),
+  handler(async (req, res) => {
+    await prisma.deviceToken.deleteMany({ where: { token: req.body.token, userId: req.user!.id } });
+    ok(res, { removed: true });
+  }),
+);
+
 const prefBody = z.object({ whatsapp: z.boolean(), sms: z.boolean(), email: z.boolean(), push: z.boolean(), reminders: z.boolean(), marketing: z.boolean() }).partial();
 
 notificationRouter.get(

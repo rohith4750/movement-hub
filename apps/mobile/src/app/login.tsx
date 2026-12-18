@@ -1,9 +1,11 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { Redirect } from "expo-router";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Animated, pop, PressScale, useShake } from "@/components/motion";
 import { Logo, Text } from "@/components/ui";
+import { ReduceMotion, useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { ApiError, api, messageOf } from "@/lib/api";
 import { API_URL } from "@/lib/config";
 import { useAuth, type Session } from "@/lib/auth";
@@ -20,6 +22,7 @@ export default function Login() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const insets = useSafeAreaInsets();
+  const dotsShake = useShake(error); // a wrong PIN shakes the dots
 
   // Wake the server (and its database connection) while the PIN is being typed, so sign-in and
   // the first screen don't pay the "cold start" delay. Fire-and-forget: errors are ignored.
@@ -65,9 +68,9 @@ Server: ${API_URL.replace(/\/api\/v1$/, "")} (is the API running?)` : messageOf(
       <View style={[styles.hero, { paddingTop: insets.top + 36 }]}>
         <View pointerEvents="none" style={styles.wave} />
         <View pointerEvents="none" style={styles.waveSmall} />
-        <View style={styles.logoRing}>
+        <Animated.View entering={pop(0)} style={styles.logoRing}>
           <Logo size={140} />
-        </View>
+        </Animated.View>
       </View>
 
       <View style={[styles.body, { paddingBottom: insets.bottom + space.lg }]}>
@@ -75,11 +78,11 @@ Server: ${API_URL.replace(/\/api\/v1$/, "")} (is the API running?)` : messageOf(
           <Text weight="bold" style={styles.title}>Staff Sign In</Text>
           <Text style={styles.prompt}>Enter your 6-digit PIN</Text>
 
-          <View style={styles.dots} accessible accessibilityLabel={`${pin.length} of ${PIN_LENGTH} digits entered`}>
+          <Animated.View style={[styles.dots, dotsShake.style]} accessible accessibilityLabel={`${pin.length} of ${PIN_LENGTH} digits entered`}>
             {Array.from({ length: PIN_LENGTH }, (_, i) => (
-              <View key={i} style={[styles.dot, i < pin.length && styles.dotFilled, !!error && styles.dotError]} />
+              <PinDot key={i} filled={i < pin.length} error={!!error} />
             ))}
-          </View>
+          </Animated.View>
 
           <View style={styles.message}>
             {busy ? (
@@ -96,16 +99,17 @@ Server: ${API_URL.replace(/\/api\/v1$/, "")} (is the API running?)` : messageOf(
               <View key={i} style={styles.key} />
             ) : (
               <View key={i} style={styles.key}>
-                <Pressable
+                <PressScale
                   onPress={() => press(k)}
                   onLongPress={k === "del" ? () => setPin("") : undefined}
                   disabled={busy}
+                  scaleTo={0.88}
                   accessibilityRole="button"
                   accessibilityLabel={k === "del" ? "Delete digit" : k}
-                  style={({ pressed }) => [styles.keyBtn, k === "del" && styles.keyDel, pressed && styles.keyPressed]}
+                  style={[styles.keyBtn, k === "del" && styles.keyDel]}
                 >
                   {k === "del" ? <Ionicons name="backspace-outline" size={26} color={colors.navy700} /> : <Text weight="semibold" style={styles.keyText}>{k}</Text>}
-                </Pressable>
+                </PressScale>
               </View>
             ),
           )}
@@ -115,6 +119,16 @@ Server: ${API_URL.replace(/\/api\/v1$/, "")} (is the API running?)` : messageOf(
       </View>
     </View>
   );
+}
+
+/** One PIN dot: pops a little bigger as its digit goes in, then settles filled. */
+function PinDot({ filled, error }: { filled: boolean; error: boolean }) {
+  const on = useSharedValue(filled ? 1 : 0);
+  useEffect(() => {
+    on.value = withSpring(filled ? 1 : 0, { damping: 9, stiffness: 320, mass: 0.5, reduceMotion: ReduceMotion.System });
+  }, [filled, on]);
+  const grow = useAnimatedStyle(() => ({ transform: [{ scale: 1 + 0.25 * on.value }] }));
+  return <Animated.View style={[styles.dot, filled && styles.dotFilled, error && styles.dotError, grow]} />;
 }
 
 const styles = StyleSheet.create({
@@ -138,7 +152,6 @@ const styles = StyleSheet.create({
   key: { width: "33.33%", height: 78, alignItems: "center", justifyContent: "center" },
   keyBtn: { width: 66, height: 66, borderRadius: 33, alignItems: "center", justifyContent: "center", backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border, shadowColor: "#0C2344", shadowOpacity: 0.08, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 2 },
   keyDel: { backgroundColor: "transparent", borderWidth: 0, shadowOpacity: 0, elevation: 0 },
-  keyPressed: { backgroundColor: colors.gold100, transform: [{ scale: 0.95 }] },
   keyText: { color: colors.navy900, fontSize: 26 },
   help: { color: colors.navy600, fontSize: 13, textAlign: "center", marginTop: space.sm },
 });

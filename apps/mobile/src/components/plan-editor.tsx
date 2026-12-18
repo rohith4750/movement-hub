@@ -4,15 +4,16 @@
  */
 import { useState } from "react";
 import { Switch, View } from "react-native";
-import { emptyItem, emptyPlan, planBody, PlanFields, PlanItemsEditor, toApiItems, type PlanDraft, type PlanItemDraft } from "@/components/clinical-plan-form";
+import { emptyItem, emptyPlan, planBody, planProblems, PlanFields, PlanItemsEditor, toApiItems, type PlanDraft, type PlanItemDraft } from "@/components/clinical-plan-form";
 import { SelectField } from "@/components/form";
-import { Button, Card, ErrorBox, Muted, Row, Text } from "@/components/ui";
-import { api } from "@/lib/api";
+import { Button, Card, ErrorBox, FieldError, FormProblem, Muted, Row, Text } from "@/components/ui";
+import { api, fieldErrors } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { PlanReplaceCancelled, withActivePlanCheck } from "@/lib/plan-activation";
 import { useTherapists } from "@/lib/queries";
 import { useAction } from "@/lib/refresh";
 import type { TreatmentPlan } from "@/lib/types";
+import { choose, useValidation } from "@/lib/validation";
 import { colors, space } from "@/theme";
 
 export function PlanEditor({ plan, patientId, onSaved }: { plan?: TreatmentPlan; patientId?: string; onSaved: (planId: string) => void }) {
@@ -66,18 +67,30 @@ export function PlanEditor({ plan, patientId, onSaved }: { plan?: TreatmentPlan;
     { refresh: ["clinical"], onSuccess: (id) => onSaved(id) },
   );
 
-  // Nothing about the plan itself is required any more. Only who it is for (the patient, the physiotherapist) has to be known;
-  // a physiotherapist is never asked, because the plan is theirs.
+  // Nothing about the plan itself is required. Only who it is for (the patient, the physiotherapist) has to be known;
+  // a physiotherapist is never asked, because the plan is theirs. The rest is range and name checks (see planProblems).
   const isPhysio = !!user && user.role === "PHYSIOTHERAPIST";
-  const problem = !editing && !patientId ? "Choose the patient" : !therapistId ? "Choose the treating physiotherapist" : null;
+  const errors = {
+    patientId: editing ? undefined : choose(patientId, "the patient"),
+    therapistId: choose(therapistId, "the treating physiotherapist"),
+    ...planProblems(draft, items),
+  };
+  const v = useValidation(errors, fieldErrors(save.error));
+  // The patient is picked on the screen above this form, and a physiotherapist has no picker here, so their messages stand alone.
+  const patientError = v.err("patientId");
+  const therapistError = v.err("therapistId");
 
   return (
     <View style={{ gap: space.md }}>
+      {patientError ? <FieldError>{patientError}</FieldError> : null}
+      {isPhysio && therapistError ? <FieldError>{therapistError}</FieldError> : null}
       <Card style={{ gap: space.md }}>
-        <PlanFields plan={draft} onChange={setDraft} showExtras />
+        <PlanFields plan={draft} onChange={setDraft} showExtras v={v} />
         {!isPhysio ? (
           <SelectField
             label="Treating physiotherapist"
+            required
+            error={therapistError}
             value={therapistId}
             onChange={setTherapistId}
             placeholder={therapists.isLoading ? "Loading…" : "Select"}
@@ -86,7 +99,7 @@ export function PlanEditor({ plan, patientId, onSaved }: { plan?: TreatmentPlan;
         ) : null}
       </Card>
       <Card>
-        <PlanItemsEditor items={items} onChange={setItems} />
+        <PlanItemsEditor items={items} onChange={setItems} v={v} />
       </Card>
       {!editing ? (
         <Card>
@@ -100,8 +113,8 @@ export function PlanEditor({ plan, patientId, onSaved }: { plan?: TreatmentPlan;
         </Card>
       ) : null}
       <ErrorBox error={save.error instanceof PlanReplaceCancelled ? null : save.error} />
-      {problem ? <Muted style={{ fontSize: 12, color: colors.warning }}>{problem}</Muted> : null}
-      <Button title={editing ? "Save changes" : activate ? "Create & activate plan" : "Save draft plan"} icon="checkmark-circle-outline" onPress={() => save.mutate()} disabled={!!problem} loading={save.isPending} />
+      <FormProblem show={v.showSummary} />
+      <Button title={editing ? "Save changes" : activate ? "Create & activate plan" : "Save draft plan"} icon="checkmark-circle-outline" onPress={() => v.attempt(() => save.mutate())} loading={save.isPending} />
     </View>
   );
 }

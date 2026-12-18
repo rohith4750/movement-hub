@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "833270201516",
+    "project_id": "movement-hub-21fcc",
+    "storage_bucket": "movement-hub-21fcc.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:833270201516:android:837e00649b4cbc2e6ff309",
+        "android_client_info": {
+          "package_name": "com.movementhub.patient"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAligJYS8d5r2cF_XltRPX-YsPIRfijEyU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

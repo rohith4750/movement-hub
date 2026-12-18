@@ -36,6 +36,42 @@ export function useMe() {
   return useQuery({ queryKey: qk.me(), queryFn: () => api.get<Me>("/auth/me") });
 }
 
+export function useNotificationPrefs() {
+  return useQuery({ queryKey: qk.notificationPrefs(), queryFn: () => api.get<{ push: boolean }>("/notifications/preferences") });
+}
+
+/* ─────────────── Staff attendance ─────────────── */
+
+export type AttendanceStatus = "PRESENT" | "LATE" | "ABSENT" | "ON_LEAVE" | "OFF" | "NOT_YET";
+export type AttendanceRecord = { checkInAt: string; checkOutAt: string | null; checkIn: string; checkOut: string | null; markedByAdmin: boolean };
+export type MyAttendance = { date: string; expectedStart: string | null; onLeave: boolean; off: boolean; status: AttendanceStatus; lateBy: number; record: AttendanceRecord | null };
+export type AttendanceRow = { userId: string; name: string; role: string; expectedStart: string | null; status: AttendanceStatus; lateBy: number; record: AttendanceRecord | null };
+export type AttendanceDay = { date: string; summary: { present: number; late: number; absent: number; notYet: number; onLeave: number; off: number }; staff: AttendanceRow[] };
+
+export type AttendanceDayRow = { date: string; dayCode: string; expectedStart: string | null; status: AttendanceStatus; lateBy: number; workedMinutes: number; record: AttendanceRecord | null };
+export type AttendanceHistory = {
+  month: string;
+  user: { id: string; name: string; role: string };
+  summary: { present: number; late: number; absent: number; onLeave: number; off: number; workedMinutes: number; averageCheckIn: string | null };
+  days: AttendanceDayRow[];
+};
+
+/** One person's month (newest day first). Without `userId` it's my own; an admin may pass anyone's. */
+export function useAttendanceHistory(month: string, userId?: string) {
+  const qs = userId ? `&userId=${userId}` : "";
+  return useQuery({ queryKey: qk.attendance.history(month, userId), queryFn: () => api.get<AttendanceHistory>(`/attendance/history?month=${month}${qs}`) });
+}
+
+/** Have I checked in today? Re-checked every few minutes so "not yet" turns into "late" on its own. */
+export function useMyAttendance(enabled = true) {
+  return useQuery({ queryKey: qk.attendance.me(), queryFn: () => api.get<MyAttendance>("/attendance/me"), enabled, refetchInterval: 5 * 60_000 });
+}
+
+/** The admin's register for one day: everyone's status and times. */
+export function useAttendanceDay(date: string, enabled = true) {
+  return useQuery({ queryKey: qk.attendance.day(date), queryFn: () => api.get<AttendanceDay>(`/attendance?date=${date}`), enabled, refetchInterval: 2 * 60_000 });
+}
+
 export function useDashboard() {
   return useQuery({ queryKey: qk.dashboard(), queryFn: () => api.get<Dashboard>("/reports/dashboard"), refetchInterval: 5 * 60_000 });
 }

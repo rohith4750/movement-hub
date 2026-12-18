@@ -3,7 +3,7 @@ import { nextCode, type Tx } from "../../lib/codes";
 import { badRequest, conflict, notFound, unprocessable } from "../../lib/http-error";
 import { localDateString } from "../../lib/time";
 import { discardDraftBills, draftInvoiceForAppointment } from "../billing/billing.service";
-import { notifyPatient } from "../notifications/notification.service";
+import { notifyPatient, notifyUser } from "../notifications/notification.service";
 
 export interface BookInput {
   patientId: string;
@@ -121,6 +121,9 @@ export async function bookInTx(tx: Prisma.TransactionClient, input: BookInput, b
   return appointment;
 }
 
+const whenText = (d: Date) => d.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });
+const patientName = (p: { firstName: string; lastName?: string | null }) => [p.firstName, p.lastName].filter(Boolean).join(" ");
+
 export async function book(input: BookInput, bookedById: string) {
   const appointment = await prisma.$transaction((tx) => bookInTx(tx, input, bookedById));
   await afterBooked(appointment.id);
@@ -130,9 +133,14 @@ export async function book(input: BookInput, bookedById: string) {
 export async function afterBooked(appointmentId: string) {
   // A draft bill for the visit, for staff to check, edit and issue. A billing problem never undoes a booking.
   await draftInvoiceForAppointment(appointmentId).catch((e) => console.warn("[billing] could not draft a bill for", appointmentId, (e as Error)?.message ?? e));
-  const a = await prisma.appointment.findUniqueOrThrow({ where: { id: appointmentId }, include: { therapist: { include: { user: true } } } });
+  const a = await prisma.appointment.findUniqueOrThrow({ where: { id: appointmentId }, include: { therapist: { include: { user: true } }, patient: { select: { firstName: true, lastName: true } } } });
   const when = a.startAt.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });
   await notifyPatient(a.patientId, "APPOINTMENT_CONFIRMATION", "appointment_confirmation", { appointmentNo: a.appointmentNo, when, therapist: a.therapist.user.name });
+  await notifyUser(a.therapist.userId, "APPOINTMENT_CONFIRMATION", "staff_visit_assigned", {
+    title: "New visit assigned",
+    body: `${patientName(a.patient)} · ${when}`,
+    route: `/appointment/${a.id}`,
+  });
   const settings = await prisma.hospitalSetting.findUnique({ where: { branchId: a.branchId } });
   const reminderAt = new Date(a.startAt.getTime() - (settings?.reminderHoursBefore ?? 24) * 3_600_000);
   if (reminderAt > new Date()) {
@@ -179,6 +187,14 @@ export async function cancel(appointmentId: string, userId: string, reason: stri
     data: { status: "FAILED", error: "Appointment cancelled" },
   });
   await notifyPatient(updated.patientId, "APPOINTMENT_CANCELLED", "appointment_cancelled", { appointmentNo: updated.appointmentNo });
+  const gone = await prisma.appointment.findUnique({ where: { id: updated.id }, include: { therapist: { select: { userId: true } }, patient: { select: { firstName: true, lastName: true } } } });
+  if (gone) {
+    await notifyUser(gone.therapist.userId, "APPOINTMENT_CANCELLED", "staff_visit_cancelled", {
+      title: "Visit cancelled",
+      body: `${patientName(gone.patient)} · ${whenText(gone.startAt)}`,
+      route: `/appointment/${gone.id}`,
+    });
+  }
   await offerToWaitlist(updated.therapistId, updated.startAt, updated.type);
   return updated;
 }
@@ -214,8 +230,16 @@ export async function reschedule(appointmentId: string, newSlotId: string, userI
   });
   await notifyPatient(fresh.patientId, "APPOINTMENT_RESCHEDULED", "appointment_rescheduled", {
     appointmentNo: fresh.appointmentNo,
-    when: fresh.startAt.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }),
+    when: whenText(fresh.startAt),
   });
+  const moved = await prisma.appointment.findUnique({ where: { id: fresh.id }, include: { therapist: { select: { userId: true } }, patient: { select: { firstName: true, lastName: true } } } });
+  if (moved) {
+    await notifyUser(moved.therapist.userId, "APPOINTMENT_RESCHEDULED", "staff_visit_rescheduled", {
+      title: "Visit moved",
+      body: `${patientName(moved.patient)} · now ${whenText(moved.startAt)}`,
+      route: `/appointment/${moved.id}`,
+    });
+  }
   return fresh;
 }
 

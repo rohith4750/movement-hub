@@ -10,6 +10,7 @@ type Params = Record<string, unknown>;
 export const qk = {
   me: () => ["me"] as const,
   dashboard: () => ["dashboard"] as const,
+  attendance: { me: () => ["attendance", "me"] as const, day: (date: string) => ["attendance", "day", date] as const, history: (month: string, userId?: string) => ["attendance", "history", month, userId ?? "me"] as const },
 
   /* Front desk */
   appointments: {
@@ -68,5 +69,6 @@ export const qk = {
   specializations: () => ["specializations"] as const,
   users: () => ["users"] as const,
   settings: () => ["settings"] as const,
+  notificationPrefs: () => ["notification-prefs"] as const,
   treatmentPrices: () => ["treatment-prices"] as const,
 };

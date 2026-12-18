@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Pressable, StyleSheet } from "react-native";
 import { goBack, RequireRole } from "@/components/form";
 import { PlanEditor } from "@/components/plan-editor";
-import { Button, Card, H2, Input, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
+import { Button, Card, H2, Input, Loading, Muted, RequiredMark, Row, Screen, Text, TopBar } from "@/components/ui";
 import { api } from "@/lib/api";
 import { fullName } from "@/lib/format";
 import { qk } from "@/lib/query-keys";
@@ -38,7 +38,10 @@ function NewPlan() {
       <TopBar title="New treatment plan" onBack={() => goBack("/treatment-plans")} />
       {!fixed ? (
         <Card>
-          <H2>Patient</H2>
+          <H2>
+            Patient
+            <RequiredMark />
+          </H2>
           {chosen ? (
             <Row style={{ justifyContent: "space-between" }}>
               <Text weight="semibold" style={{ flex: 1 }}>{fullName(chosen)} · {chosen.patientCode}</Text>

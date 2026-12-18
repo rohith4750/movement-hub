@@ -3,6 +3,7 @@ import { router } from "expo-router";
 import type { ComponentProps } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { AppointmentCard } from "@/components/appointment-card";
+import { AttendanceCard, StaffTodayRow } from "@/components/attendance-card";
 import { TherapistHome } from "@/components/therapist-home";
 import { ActionTile, BrandHeader, Card, Empty, ErrorBox, H2, Loading, Muted, ProgressBar, Row, Screen, Text, TileGrid } from "@/components/ui";
 import { hasRole, useAuth } from "@/lib/auth";
@@ -42,6 +43,10 @@ function ClinicToday() {
       }}
     >
       <BrandHeader title={`${greeting()}, ${user?.name.split(" ")[0] ?? ""} 👋`} subtitle={`${label(user?.role)} · ${date(new Date())}`} />
+
+      {/* The owner doesn't clock in; everyone else checks in here. Admins also get today's register in one line. */}
+      {user && user.role !== "SUPER_ADMIN" ? <AttendanceCard /> : null}
+      {isOwner ? <StaffTodayRow /> : null}
 
       {/* Quick actions: tiles share the full width (3 per row; the Super Admin's six fill two rows) */}
       <TileGrid gap={space.md}>

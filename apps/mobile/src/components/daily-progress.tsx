@@ -4,15 +4,17 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { Sheet } from "@/components/form";
-import { Badge, Button, Card, Chips, ErrorBox, Field, H2, Input, Loading, Muted, Row, Text } from "@/components/ui";
-import { api } from "@/lib/api";
+import { PressScale, Reveal } from "@/components/motion";
+import { Badge, Button, Card, Chips, ErrorBox, Field, FieldError, FormProblem, H2, Input, Loading, Muted, Row, Text } from "@/components/ui";
+import { api, fieldErrors } from "@/lib/api";
 import { dayParts, today } from "@/lib/format";
 import { qk } from "@/lib/query-keys";
 import { useAction } from "@/lib/refresh";
 import { PROGRESS_STATUS_LABEL, type ProgressDay, type ProgressLog, type ProgressStatus } from "@/lib/types";
-import { colors } from "@/theme";
+import { useValidation } from "@/lib/validation";
+import { colors, space } from "@/theme";
 
 const VISIBLE = 14;
 type StatusChoice = ProgressStatus | "NONE";
@@ -39,47 +41,19 @@ type ItemInput = { status: StatusChoice; note: string };
 export function DailyProgressCard({ planId, canRecord, therapies = [] }: { planId: string; canRecord: boolean; therapies?: PlanTherapy[] }) {
   const q = useQuery({ queryKey: qk.progressLog(planId), queryFn: () => api.get<ProgressLog>(`/treatment-plans/${planId}/progress-log`) });
   const [showAll, setShowAll] = useState(false);
-  const [editDay, setEditDay] = useState<string | null>(null);
-  const [pain, setPain] = useState("");
-  const [status, setStatus] = useState<StatusChoice>("NONE");
-  const [notes, setNotes] = useState("");
-  // Status (and an optional note) for each therapy of the plan, keyed by the therapy's id.
-  const [itemInputs, setItemInputs] = useState<Record<string, ItemInput>>({});
+  // The record-progress sheet is its own component (own form state and checks). It gets a new key each time it opens,
+  // so it always starts fresh: prefilled from that day, with no old messages or half-typed text.
+  const [sheet, setSheet] = useState<{ key: number; date: string; day: ProgressDay | undefined } | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
 
   const log = q.data;
   const recordable = canRecord && !!log?.editable;
   const todayYmd = today();
 
   const openSheet = (day: ProgressDay | undefined, date: string) => {
-    save.reset();
-    setPain(day?.painScore != null ? String(day.painScore) : "");
-    setStatus(day?.status ?? "NONE");
-    // Notes describe one day: only pre-fill them when that day has its own entry.
-    setNotes(day && !day.carriedForward && day.date === day.recordedOn ? day.notes ?? "" : "");
-    // Each therapy starts from its latest status (so only what changed needs touching); a note only belongs to its own day.
-    const next: Record<string, ItemInput> = {};
-    for (const t of therapies) {
-      const found = (day?.items ?? []).find((i) => i.itemId === t.id) ?? (day?.items ?? []).find((i) => i.name === t.name);
-      next[t.id] = { status: found?.status ?? "NONE", note: found && !found.carriedForward ? found.note ?? "" : "" };
-    }
-    setItemInputs(next);
-    setEditDay(date);
+    setSheet((s) => ({ key: (s ? s.key : 0) + 1, date, day }));
+    setSheetOpen(true);
   };
-
-  const painOk = pain === "" || Number(pain) <= 10;
-  const chosen = therapies.filter((t) => (itemInputs[t.id]?.status ?? "NONE") !== "NONE");
-  const empty = pain === "" && status === "NONE" && !notes.trim() && chosen.length === 0;
-  const save = useAction(
-    () =>
-      api.put(`/treatment-plans/${planId}/progress-log/${editDay}`, {
-        painScore: pain === "" ? null : Number(pain),
-        status: status === "NONE" ? null : status,
-        notes: notes.trim() || null,
-        // Only plans with therapies send this; a server that doesn't know it yet simply ignores it.
-        ...(therapies.length ? { items: chosen.map((t) => ({ itemId: t.id, status: itemInputs[t.id].status as ProgressStatus, note: itemInputs[t.id].note.trim() || null })) } : {}),
-      }),
-    { refresh: ["clinical"], onSuccess: () => setEditDay(null) },
-  );
 
   const days = log?.days ?? [];
   const shown = showAll ? days : days.slice(0, VISIBLE);
@@ -104,11 +78,13 @@ export function DailyProgressCard({ planId, canRecord, therapies = [] }: { planI
         <Muted>No progress yet.</Muted>
       ) : (
         <>
-          {shown.map((d) => {
+          {shown.map((d, i) => {
             const nothing = d.painScore == null && !d.status && !d.notes && !(d.items && d.items.length);
             return (
-              <Pressable
-                key={d.date}
+              <Reveal key={d.date} index={Math.min(i, 6)}>
+              <PressScale
+                scaleTo={0.985}
+                dim
                 disabled={!recordable}
                 onPress={() => openSheet(d, d.date)}
                 accessibilityRole={recordable ? "button" : undefined}
@@ -138,7 +114,8 @@ export function DailyProgressCard({ planId, canRecord, therapies = [] }: { planI
                 ) : d.carriedForward && d.recordedOn ? (
                   <Muted style={{ fontSize: 12, fontStyle: "italic" }}>No entry — carried from {shortDay(d.recordedOn)}</Muted>
                 ) : null}
-              </Pressable>
+              </PressScale>
+              </Reveal>
             );
           })}
           {days.length > VISIBLE ? (
@@ -147,61 +124,118 @@ export function DailyProgressCard({ planId, canRecord, therapies = [] }: { planI
         </>
       )}
 
-      <Sheet
-        open={editDay !== null}
-        onClose={() => setEditDay(null)}
-        title={editDay ? `Progress · ${editDay === todayYmd ? "Today" : dayLabel(editDay)}` : "Progress"}
-        footer={<Button title="Save progress" icon="save-outline" onPress={() => save.mutate()} disabled={!painOk || empty} loading={save.isPending} />}
-      >
-        <Muted>Days without an entry keep showing the last values until you record a change.</Muted>
-        <Field label="Pain score (0–10)">
-          <Input value={pain} onChangeText={(t) => setPain(t.replace(/\D/g, "").slice(0, 2))} keyboardType="number-pad" placeholder="e.g. 4" />
-        </Field>
-        <Field label="Status">
-          <Chips<StatusChoice>
-            value={status}
-            onChange={setStatus}
-            options={[
-              { value: "IMPROVED", label: "Improved" },
-              { value: "SAME", label: "Same" },
-              { value: "WORSE", label: "Worse" },
-              { value: "NONE", label: "Not set" },
-            ]}
-          />
-        </Field>
-        {therapies.length ? (
-          <View style={{ gap: 10 }}>
-            <Text weight="semibold" style={{ color: colors.navy700 }}>Therapies in this plan</Text>
-            {therapies.map((t) => {
-              const input = itemInputs[t.id] ?? { status: "NONE" as StatusChoice, note: "" };
-              return (
-                <View key={t.id} style={{ gap: 6 }}>
-                  <Text weight="semibold" style={{ fontSize: 13 }}>{t.name} <Text style={{ fontSize: 12, color: colors.muted }}>· {t.category}</Text></Text>
-                  <Chips<StatusChoice>
-                    value={input.status}
-                    onChange={(v) => setItemInputs((m) => ({ ...m, [t.id]: { ...input, status: v } }))}
-                    options={[
-                      { value: "IMPROVED", label: "Improved" },
-                      { value: "SAME", label: "Same" },
-                      { value: "WORSE", label: "Worse" },
-                      { value: "NONE", label: "Not set" },
-                    ]}
-                  />
-                  {input.status !== "NONE" ? (
-                    <Input value={input.note} onChangeText={(v) => setItemInputs((m) => ({ ...m, [t.id]: { ...input, note: v } }))} maxLength={500} placeholder={`Note for ${t.name} (optional)`} />
-                  ) : null}
-                </View>
-              );
-            })}
-          </View>
-        ) : null}
-        <Field label="Notes">
-          <Input value={notes} onChangeText={setNotes} multiline maxLength={2000} placeholder="How the patient is doing today" />
-        </Field>
-        {!painOk ? <Muted style={{ color: colors.warning }}>Pain must be 0–10</Muted> : null}
-        <ErrorBox error={save.error} />
-      </Sheet>
+      {sheet ? <ProgressSheet key={sheet.key} open={sheetOpen} onClose={() => setSheetOpen(false)} planId={planId} date={sheet.date} day={sheet.day} therapies={therapies} /> : null}
     </Card>
   );
 }
 
+
+/* ───────────────────────── Record progress sheet ───────────────────────── */
+
+/**
+ * One day's entry. Nothing is required on its own, but an entry needs at least one thing in it, and the pain score
+ * must be 0-10 (the text boxes already stop at the API's lengths: 2000 for notes, 500 for a therapy's note).
+ * Prefilled from the day when it mounts; the card gives it a new key every time it opens.
+ */
+function ProgressSheet({ open, onClose, planId, date, day, therapies }: { open: boolean; onClose: () => void; planId: string; date: string; day: ProgressDay | undefined; therapies: PlanTherapy[] }) {
+  const [pain, setPain] = useState(day && day.painScore != null ? String(day.painScore) : "");
+  const [status, setStatus] = useState<StatusChoice>(day && day.status ? day.status : "NONE");
+  // Notes describe one day: only pre-fill them when that day has its own entry.
+  const [notes, setNotes] = useState(day && !day.carriedForward && day.date === day.recordedOn ? day.notes ?? "" : "");
+  // Status (and an optional note) for each therapy of the plan, keyed by the therapy's id. Each therapy starts from its
+  // latest status (so only what changed needs touching); a note only belongs to its own day.
+  const [itemInputs, setItemInputs] = useState<Record<string, ItemInput>>(() => {
+    const dayItems = day && day.items ? day.items : [];
+    const next: Record<string, ItemInput> = {};
+    for (const t of therapies) {
+      const found = dayItems.find((i) => i.itemId === t.id) ?? dayItems.find((i) => i.name === t.name);
+      next[t.id] = { status: found ? found.status : "NONE", note: found && !found.carriedForward ? found.note ?? "" : "" };
+    }
+    return next;
+  });
+
+  const chosen = therapies.filter((t) => (itemInputs[t.id] ? itemInputs[t.id].status : "NONE") !== "NONE");
+  const empty = pain === "" && status === "NONE" && !notes.trim() && chosen.length === 0;
+  const save = useAction(
+    () =>
+      api.put(`/treatment-plans/${planId}/progress-log/${date}`, {
+        painScore: pain === "" ? null : Number(pain),
+        status: status === "NONE" ? null : status,
+        notes: notes.trim() || null,
+        // Only plans with therapies send this; a server that doesn't know it yet simply ignores it.
+        ...(therapies.length ? { items: chosen.map((t) => ({ itemId: t.id, status: itemInputs[t.id].status as ProgressStatus, note: itemInputs[t.id].note.trim() || null })) } : {}),
+      }),
+    { refresh: ["clinical"], onSuccess: onClose },
+  );
+
+  const errors = {
+    painScore: pain !== "" && Number(pain) > 10 ? "Pain must be 0 to 10" : undefined,
+    entry: empty ? "Fill in at least one field to save" : undefined,
+  };
+  const v = useValidation(errors, fieldErrors(save.error));
+  // "Fill in at least one" replaces the general message (it has no red field to point at).
+  const entryError = v.err("entry");
+  const painError = v.err("painScore");
+
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title={`Progress · ${date === today() ? "Today" : dayLabel(date)}`}
+      footer={
+        <View style={{ gap: space.sm }}>
+          {entryError ? <FieldError>{entryError}</FieldError> : null}
+          <FormProblem show={v.showSummary && !entryError} />
+          <Button title="Save progress" icon="save-outline" onPress={() => v.attempt(() => save.mutate())} loading={save.isPending} />
+        </View>
+      }
+    >
+      <Muted>Days without an entry keep showing the last values until you record a change.</Muted>
+      <Field label="Pain score (0–10)" error={painError}>
+        <Input value={pain} onChangeText={(t) => setPain(t.replace(/\D/g, "").slice(0, 2))} onBlur={() => v.mark("painScore")} invalid={!!painError} keyboardType="number-pad" placeholder="e.g. 4" />
+      </Field>
+      <Field label="Status">
+        <Chips<StatusChoice>
+          value={status}
+          onChange={setStatus}
+          options={[
+            { value: "IMPROVED", label: "Improved" },
+            { value: "SAME", label: "Same" },
+            { value: "WORSE", label: "Worse" },
+            { value: "NONE", label: "Not set" },
+          ]}
+        />
+      </Field>
+      {therapies.length ? (
+        <View style={{ gap: 10 }}>
+          <Text weight="semibold" style={{ color: colors.navy700 }}>Therapies in this plan</Text>
+          {therapies.map((t) => {
+            const input = itemInputs[t.id] ?? { status: "NONE" as StatusChoice, note: "" };
+            return (
+              <View key={t.id} style={{ gap: 6 }}>
+                <Text weight="semibold" style={{ fontSize: 13 }}>{t.name} <Text style={{ fontSize: 12, color: colors.muted }}>· {t.category}</Text></Text>
+                <Chips<StatusChoice>
+                  value={input.status}
+                  onChange={(s) => setItemInputs((m) => ({ ...m, [t.id]: { ...input, status: s } }))}
+                  options={[
+                    { value: "IMPROVED", label: "Improved" },
+                    { value: "SAME", label: "Same" },
+                    { value: "WORSE", label: "Worse" },
+                    { value: "NONE", label: "Not set" },
+                  ]}
+                />
+                {input.status !== "NONE" ? (
+                  <Input value={input.note} onChangeText={(n) => setItemInputs((m) => ({ ...m, [t.id]: { ...input, note: n } }))} maxLength={500} placeholder={`Note for ${t.name} (optional)`} />
+                ) : null}
+              </View>
+            );
+          })}
+        </View>
+      ) : null}
+      <Field label="Notes">
+        <Input value={notes} onChangeText={setNotes} multiline maxLength={2000} placeholder="How the patient is doing today" />
+      </Field>
+      <ErrorBox error={save.error} />
+    </Sheet>
+  );
+}

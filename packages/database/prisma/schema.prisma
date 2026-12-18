@@ -285,6 +285,8 @@ model User {
   refreshTokens RefreshToken[]
   auditLogs     AuditLog[]
   notificationPreference NotificationPreference?
+  deviceTokens           DeviceToken[]
+  attendance             StaffAttendance[]
 
   @@index([role])
 }
@@ -499,6 +501,25 @@ model TherapistLeave {
   therapist Therapist @relation(fields: [therapistId], references: [id], onDelete: Cascade)
 
   @@index([therapistId, startDate, endDate])
+}
+
+/// One row per staff member per clinic day: when they checked in and out of work.
+/// Late / absent are worked out when read (from the physio's schedule or the clinic opening time), not stored.
+model StaffAttendance {
+  id          String    @id @default(uuid())
+  userId      String
+  date        DateTime  @db.Date // clinic-local day
+  checkInAt   DateTime
+  checkOutAt  DateTime?
+  markedById  String?   // set when an admin recorded it for them
+  note        String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, date])
+  @@index([date])
 }
 
 /// Concrete bookable slots, generated from TherapistSchedule by a background job.
@@ -981,6 +1002,20 @@ model Notification {
   createdAt   DateTime            @default(now())
 
   @@index([status, scheduledAt])
+  @@index([userId])
+}
+
+/// A phone that can receive push messages (FCM registration token), one row per install.
+model DeviceToken {
+  id         String   @id @default(uuid())
+  userId     String
+  token      String   @unique
+  platform   String   @default("android")
+  lastSeenAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   @@index([userId])
 }
 

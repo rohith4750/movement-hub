@@ -1,5 +1,6 @@
 import { prisma, type NotificationChannel, type NotificationType, type Prisma } from "@movement-hub/database";
 import { env } from "../../config/env";
+import { fcmEnabled, sendPush } from "../../lib/fcm";
 
 export interface NotifyInput {
   userId?: string | null;
@@ -42,6 +43,34 @@ export async function notifyPatient(patientId: string, type: NotificationType, t
   return notify({ userId: p.userId, phone: p.phone, channel: "WHATSAPP", type, templateKey, payload: { name: p.firstName, ...payload }, scheduledAt });
 }
 
+/**
+ * Push a message to a staff member's phone(s). Respects their "push" preference and never throws:
+ * a notification problem must not undo the booking or billing action that triggered it.
+ * `route` is the app screen to open on tap, e.g. "/appointment/<id>".
+ */
+export async function notifyUser(userId: string | null | undefined, type: NotificationType, templateKey: string, message: { title: string; body: string; route?: string }) {
+  if (!userId) return null;
+  try {
+    return await notify({ userId, channel: "PUSH", type, templateKey, payload: message });
+  } catch (e) {
+    console.warn("[notify:PUSH] could not queue", templateKey, (e as Error)?.message ?? e);
+    return null;
+  }
+}
+
+async function sendToDevices(userId: string, payload: Record<string, unknown>) {
+  const tokens = await prisma.deviceToken.findMany({ where: { userId }, select: { id: true, token: true } });
+  if (!tokens.length) return "no_device" as const;
+  const message = { title: String(payload.title ?? "Movement Hub"), body: String(payload.body ?? ""), route: payload.route ? String(payload.route) : undefined };
+  let sent = 0;
+  for (const t of tokens) {
+    const result = await sendPush(t.token, message);
+    if (result === "sent") sent++;
+    else if (result === "dead") await prisma.deviceToken.delete({ where: { id: t.id } }).catch(() => undefined);
+  }
+  return sent > 0 ? ("sent" as const) : ("failed" as const);
+}
+
 export async function dispatch(notificationId: string) {
   const n = await prisma.notification.findUnique({ where: { id: notificationId } });
   if (!n || n.status !== "QUEUED") return;
@@ -49,6 +78,9 @@ export async function dispatch(notificationId: string) {
     let providerMessageId: string | undefined;
     if (n.channel === "WHATSAPP" && env.WHATSAPP_ACCESS_TOKEN && n.phone) {
       providerMessageId = await sendWhatsApp(n.phone, n.templateKey, n.payload as Record<string, unknown>);
+    } else if (n.channel === "PUSH" && n.userId && fcmEnabled()) {
+      const outcome = await sendToDevices(n.userId, n.payload as Record<string, unknown>);
+      if (outcome === "failed") throw new Error("Push was not delivered to any device");
     } else {
       // No provider configured: log so development flows remain visible.
       console.info(`[notify:${n.channel}] ${n.templateKey} → ${n.phone ?? n.email ?? n.userId}`, n.payload);

@@ -23,6 +23,10 @@ const GROUPS = {
   schedule: ["calendar", "availability", "availability-summary", "planner", "therapist", "therapists", "leaves", "appointments", "dashboard"],
   /** Staff accounts, PINs. */
   staff: ["users", "therapists", "therapist"],
+  /** Staff check-in / check-out and admin corrections. */
+  attendance: ["attendance"],
+  /** My notification switches. */
+  preferences: ["notification-prefs"],
   /** Clinic settings (fees, hours). */
   settings: ["settings", "treatment-prices", "dashboard", "invoice-preview"],
 } as const;

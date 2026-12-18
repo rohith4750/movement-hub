@@ -4,12 +4,13 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { goBack, RequireRole, SectionTitle, SelectField, Sheet, type Option } from "@/components/form";
-import { Badge, Button, Card, Divider, ErrorBox, Field, Input, KeyValue, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
-import { api } from "@/lib/api";
+import { Badge, Button, Card, Divider, ErrorBox, Field, FieldError, FormProblem, Input, KeyValue, Loading, Muted, RequiredMark, Row, Screen, Text, TopBar } from "@/components/ui";
+import { api, fieldErrors } from "@/lib/api";
 import { fullName, inr, label } from "@/lib/format";
 import { qk } from "@/lib/query-keys";
 import { useAction } from "@/lib/refresh";
 import { useAuth } from "@/lib/auth";
+import { amountProblem, choose, minLen, useValidation } from "@/lib/validation";
 import { useActivePlans, useTherapists, useTreatmentPrices } from "@/lib/queries";
 import type { InvoiceDetail } from "@/lib/types";
 import { colors, radius, space } from "@/theme";
@@ -207,28 +208,50 @@ function NewInvoiceForm({ initial }: { initial?: InvoiceDetail }) {
       return [...withoutStarter(ls), treatmentLine(category)];
     });
   const update = (key: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
-  const missing = !patient ? "Choose the patient" : !linesOk ? "Each line needs a description, quantity of 1+ and a price" : !discountOk ? "Discount must be 0 or more" : null;
+
+  // What the API requires: a patient, and per line a description (2+ characters), a whole quantity of 1+ and a price of 0 or more.
+  // Line messages are keyed by the line's own key, so they stay with the right line when another one is removed.
+  const errors: Record<string, string | undefined> = {
+    patientId: choose(patient ? patient.id : "", "the patient"),
+    discountAmount: discountOk ? undefined : "Enter an amount",
+  };
+  for (const l of lines) {
+    const qty = Number(l.quantity);
+    errors[`line-${l.key}-description`] = minLen(l.description, 2, "Description");
+    errors[`line-${l.key}-quantity`] = Number.isInteger(qty) && qty >= 1 ? undefined : "Min 1";
+    errors[`line-${l.key}-unitPrice`] = amountProblem(l.unitPrice, "Price");
+  }
+  const v = useValidation(errors, fieldErrors(save.error));
+  const err = v.err;
+  const mark = v.mark;
+  const patientError = err("patientId");
 
   return (
     <Screen
       edges={["top", "bottom"]}
       footer={
-        <Row gap={space.sm}>
-          <View style={{ flex: 0.9 }}>
-            <Muted style={{ fontSize: 11 }}>Total</Muted>
-            <Text weight="bold" style={{ fontSize: 18, color: colors.navy800 }} numberOfLines={1} adjustsFontSizeToFit>
-              {preview.data && patient && linesOk && discountOk ? inr(preview.data.totalAmount) : "—"}
-            </Text>
-          </View>
-          <Button title={editId ? "Save changes" : "Save draft"} variant="ghost" onPress={() => save.mutate(false)} disabled={!!missing || save.isPending} style={{ flex: 1 }} />
-          <Button title="Issue invoice" icon="checkmark-circle-outline" onPress={() => save.mutate(true)} disabled={!!missing} loading={save.isPending} style={{ flex: 1.2 }} />
-        </Row>
+        <>
+          <FormProblem show={v.showSummary} />
+          <Row gap={space.sm}>
+            <View style={{ flex: 0.9 }}>
+              <Muted style={{ fontSize: 11 }}>Total</Muted>
+              <Text weight="bold" style={{ fontSize: 18, color: colors.navy800 }} numberOfLines={1} adjustsFontSizeToFit>
+                {preview.data && patient && linesOk && discountOk ? inr(preview.data.totalAmount) : "—"}
+              </Text>
+            </View>
+            <Button title={editId ? "Save changes" : "Save draft"} variant="ghost" onPress={() => v.attempt(() => save.mutate(false))} disabled={save.isPending} style={{ flex: 1 }} />
+            <Button title="Issue invoice" icon="checkmark-circle-outline" onPress={() => v.attempt(() => save.mutate(true))} loading={save.isPending} style={{ flex: 1.2 }} />
+          </Row>
+        </>
       }
     >
       <TopBar title={editId ? "Edit bill" : "New invoice"} onBack={() => goBack(editId ? { pathname: "/invoice/[id]", params: { id: editId } } : "/billing")} />
 
       <Card>
-        <SectionTitle>1. Patient</SectionTitle>
+        <SectionTitle>
+          1. Patient
+          <RequiredMark />
+        </SectionTitle>
         {patient ? (
           <Row style={{ justifyContent: "space-between" }}>
             <View style={{ flex: 1 }}>
@@ -239,7 +262,8 @@ function NewInvoiceForm({ initial }: { initial?: InvoiceDetail }) {
           </Row>
         ) : (
           <>
-            <Input value={search} onChangeText={setSearch} placeholder="Search name, phone or MH-P code" autoCorrect={false} />
+            <Input value={search} onChangeText={setSearch} invalid={!!patientError} placeholder="Search name, phone or MH-P code" autoCorrect={false} />
+            {patientError ? <FieldError>{patientError}</FieldError> : null}
             {patients.isLoading ? (
               <Loading />
             ) : patients.error ? (
@@ -299,18 +323,18 @@ function NewInvoiceForm({ initial }: { initial?: InvoiceDetail }) {
                 });
               }}
             />
-            <Field label="Description">
-              <Input value={l.description} onChangeText={(t) => update(l.key, { description: t })} />
+            <Field label="Description" required error={err(`line-${l.key}-description`)}>
+              <Input value={l.description} onChangeText={(t) => update(l.key, { description: t })} onBlur={() => mark(`line-${l.key}-description`)} invalid={!!err(`line-${l.key}-description`)} />
             </Field>
-            <Row gap={space.sm}>
+            <Row gap={space.sm} style={{ alignItems: "flex-start" }}>
               <View style={{ width: 90 }}>
-                <Field label="Qty">
-                  <Input value={l.quantity} onChangeText={(t) => update(l.key, { quantity: t.replace(/\D/g, "") })} keyboardType="number-pad" />
+                <Field label="Qty" required error={err(`line-${l.key}-quantity`)}>
+                  <Input value={l.quantity} onChangeText={(t) => update(l.key, { quantity: t.replace(/\D/g, "") })} onBlur={() => mark(`line-${l.key}-quantity`)} invalid={!!err(`line-${l.key}-quantity`)} keyboardType="number-pad" />
                 </Field>
               </View>
               <View style={{ flex: 1 }}>
-                <Field label="Unit price (₹)">
-                  <Input value={l.unitPrice} onChangeText={(t) => update(l.key, { unitPrice: t.replace(/[^\d.]/g, "") })} keyboardType="decimal-pad" />
+                <Field label="Unit price (₹)" required error={err(`line-${l.key}-unitPrice`)}>
+                  <Input value={l.unitPrice} onChangeText={(t) => update(l.key, { unitPrice: t.replace(/[^\d.]/g, "") })} onBlur={() => mark(`line-${l.key}-unitPrice`)} invalid={!!err(`line-${l.key}-unitPrice`)} keyboardType="decimal-pad" />
                 </Field>
               </View>
             </Row>
@@ -351,10 +375,10 @@ function NewInvoiceForm({ initial }: { initial?: InvoiceDetail }) {
 
       <Card>
         <SectionTitle>3. Discount & notes</SectionTitle>
-        <Row gap={space.sm}>
+        <Row gap={space.sm} style={{ alignItems: "flex-start" }}>
           <View style={{ width: 130 }}>
-            <Field label="Discount (₹)">
-              <Input value={discount} onChangeText={(t) => setDiscount(t.replace(/[^\d.]/g, ""))} keyboardType="decimal-pad" placeholder="0" />
+            <Field label="Discount (₹)" error={err("discountAmount")}>
+              <Input value={discount} onChangeText={(t) => setDiscount(t.replace(/[^\d.]/g, ""))} onBlur={() => mark("discountAmount")} invalid={!!err("discountAmount")} keyboardType="decimal-pad" placeholder="0" />
             </Field>
           </View>
           <View style={{ flex: 1 }}>
@@ -394,7 +418,6 @@ function NewInvoiceForm({ initial }: { initial?: InvoiceDetail }) {
           </>
         ) : null}
         <ErrorBox error={save.error} />
-        {missing ? <Muted style={{ fontSize: 12, color: colors.warning }}>{missing}</Muted> : null}
       </Card>
     </Screen>
   );

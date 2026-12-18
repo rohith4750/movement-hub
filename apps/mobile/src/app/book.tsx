@@ -8,7 +8,7 @@ import { DobAgeFields, RegularPhysioField, useOwnTherapistId } from "@/component
 import { CategoryBadge, VisitLine } from "@/components/patient-visits";
 import { MultiDateCalendar } from "@/components/multi-date-calendar";
 import { slotStyles, SlotLegend } from "@/components/slot-legend";
-import { Badge, Button, Card, Chips, Empty, ErrorBox, Field, H2, Input, KeyValue, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
+import { Badge, Button, Card, Chips, Empty, ErrorBox, Field, FormProblem, H2, Input, KeyValue, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
 import { api, ApiError, fieldErrors } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth";
 import { addDays, ageFrom, clinicDay, clinicHour, date, dayParts, fullName, hhmm, label, time, today } from "@/lib/format";
@@ -16,6 +16,7 @@ import { useActivePlans, useAppointment, usePatient, useTherapists } from "@/lib
 import { qk } from "@/lib/query-keys";
 import { refresh, useAction } from "@/lib/refresh";
 import type { AppointmentType, AvailabilityRow, PatientListItem, PatientPackage } from "@/lib/types";
+import { choose, minLen, need, phoneProblem, pincodeProblem, useValidation } from "@/lib/validation";
 import { colors, radius, space } from "@/theme";
 
 const TYPES: { value: AppointmentType; label: string; hint: string }[] = [
@@ -264,6 +265,14 @@ export default function Book() {
     },
   );
 
+  // The Details step: a therapy session needs a treatment plan and a home visit needs an address. Shown next to the
+  // field once Next is pressed, instead of a greyed-out button.
+  const detailsErrors = {
+    plan: needsPlan ? choose(planId, "a treatment plan") : undefined,
+    address: type === "HOME_VISIT" && !addressId ? "Add the patient's address" : undefined,
+  };
+  const v = useValidation(detailsErrors);
+
   if (!hasRole(user, "ADMIN", "RECEPTIONIST")) {
     return (
       <Screen edges={["top", "bottom"]}>
@@ -387,6 +396,7 @@ export default function Book() {
                   setTherapistChoice(null);
                   setDayChoice(null);
                   resetSlot();
+                  v.reset(); // a different visit type needs different details: start the Details step without old messages
                   setStep(t.value === "INITIAL_CONSULTATION" ? "time" : "details");
                 }}
                 accessibilityRole="button"
@@ -424,7 +434,7 @@ export default function Book() {
               />
             </>
           ) : (
-            <Field label={`Treatment plan${needsPlan ? " *" : " (optional)"}`}>
+            <Field label={`Treatment plan${needsPlan ? "" : " (optional)"}`} required={needsPlan} error={v.err("plan")}>
               {plans.isLoading ? (
                 <Loading />
               ) : (
@@ -455,7 +465,7 @@ export default function Book() {
           ) : null}
 
           {!creatingPlan && type === "HOME_VISIT" ? (
-            <Field label="Visit address *">
+            <Field label="Visit address" required error={addingAddress ? undefined : v.err("address")}>
               {addingAddress ? (
                 <QuickAddressForm
                   patientId={patientId}
@@ -480,8 +490,8 @@ export default function Book() {
 
           {!creatingPlan && !addingAddress ? (
             <>
-              {detailsProblem ? <Muted style={{ fontSize: 12, color: colors.warning }}>{detailsProblem}</Muted> : null}
-              <Button title="Next: date & time" icon="arrow-forward-outline" onPress={next} disabled={!!detailsProblem} />
+              <FormProblem show={v.showSummary} />
+              <Button title="Next: date & time" icon="arrow-forward-outline" onPress={() => v.attempt(next)} />
             </>
           ) : null}
         </Card>
@@ -785,8 +795,9 @@ function QuickPatientForm({ onCreated, onCancel }: { onCreated: (id: string) => 
       }),
     { refresh: ["patients"], onSuccess: (p) => onCreated(p.id) },
   );
-  const problem = f.phone.replace(/\D/g, "").length < 10 ? "Enter a valid 10-digit mobile number" : null;
-  const server = fieldErrors(save.error); // e.g. "This mobile number is already in use"
+  // Only the mobile number is required (the API fills in a missing name). A server message such as
+  // "This mobile number is already in use" shows under the same field.
+  const v = useValidation({ phone: phoneProblem(f.phone) }, fieldErrors(save.error));
 
   return (
     <View style={{ gap: space.md }}>
@@ -794,20 +805,20 @@ function QuickPatientForm({ onCreated, onCancel }: { onCreated: (id: string) => 
         <View style={{ flex: 1 }}><Field label="First name"><Input value={f.firstName} onChangeText={(t) => setF({ ...f, firstName: t })} autoFocus /></Field></View>
         <View style={{ flex: 1 }}><Field label="Last name"><Input value={f.lastName} onChangeText={(t) => setF({ ...f, lastName: t })} /></Field></View>
       </Row>
-      <Field label="Mobile *" error={server.phone}><Input value={f.phone} onChangeText={(t) => setF({ ...f, phone: t })} keyboardType="phone-pad" placeholder="98765 43210" /></Field>
+      <Field label="Mobile" required error={v.err("phone")}><Input value={f.phone} onChangeText={(t) => setF({ ...f, phone: t })} onBlur={() => v.mark("phone")} invalid={!!v.err("phone")} keyboardType="phone-pad" placeholder="98765 43210" maxLength={18} /></Field>
       <Field label="Patient type">
         <Chips<"REGULAR" | "WALK_IN"> value={patientType} onChange={setPatientType} options={[{ value: "REGULAR", label: "Regular" }, { value: "WALK_IN", label: "Walk-in" }]} />
       </Field>
       <Field label="Gender">
         <Chips<Gender> value={gender} onChange={setGender} options={[{ value: "FEMALE", label: "Female" }, { value: "MALE", label: "Male" }, { value: "OTHER", label: "Other" }]} />
       </Field>
-      <DobAgeFields dob={f.dateOfBirth} onDob={(v) => setF({ ...f, dateOfBirth: v })} />
+      <DobAgeFields dob={f.dateOfBirth} onDob={(d) => setF({ ...f, dateOfBirth: d })} />
       <RegularPhysioField value={primaryTherapistId} onChange={setPhysio} />
       <ErrorBox error={save.error} />
-      {problem ? <Muted style={{ fontSize: 12, color: colors.warning }}>{problem}</Muted> : null}
+      <FormProblem show={v.showSummary} />
       <Row>
         <Button title="Cancel" variant="ghost" onPress={onCancel} style={{ flex: 1 }} />
-        <Button title="Register & continue" onPress={() => save.mutate()} disabled={!!problem} loading={save.isPending} style={{ flex: 1 }} />
+        <Button title="Register & continue" onPress={() => v.attempt(() => save.mutate())} loading={save.isPending} style={{ flex: 1 }} />
       </Row>
     </View>
   );
@@ -823,21 +834,40 @@ function QuickAddressForm({ patientId, onCreated, onCancel }: { patientId: strin
       onSuccess: (a) => void qc.invalidateQueries({ queryKey: qk.patient(patientId) }).then(() => onCreated(a.id)),
     },
   );
-  const problem = f.line1.trim().length < 2 ? "Enter the address" : !f.city.trim() ? "Enter the city" : !f.state.trim() ? "Enter the state" : !/^\d{6}$/.test(f.pincode.trim()) ? "Enter a 6-digit pincode" : null;
+  // The API needs all four: an address line of 2+ characters, city, state and a 6-digit pincode.
+  const errors = {
+    line1: minLen(f.line1, 2, "Address"),
+    city: need(f.city, "City"),
+    state: need(f.state, "State"),
+    pincode: pincodeProblem(f.pincode),
+  };
+  const v = useValidation(errors, fieldErrors(save.error));
 
   return (
     <View style={{ gap: space.sm }}>
-      <Input value={f.line1} onChangeText={(t) => setF({ ...f, line1: t })} placeholder="House / street" autoFocus />
-      <Row gap={space.sm}>
-        <View style={{ flex: 1 }}><Input value={f.city} onChangeText={(t) => setF({ ...f, city: t })} placeholder="City" /></View>
-        <View style={{ flex: 1 }}><Input value={f.state} onChangeText={(t) => setF({ ...f, state: t })} placeholder="State" /></View>
+      <Field label="Address" required error={v.err("line1")}>
+        <Input value={f.line1} onChangeText={(t) => setF({ ...f, line1: t })} onBlur={() => v.mark("line1")} invalid={!!v.err("line1")} placeholder="House / street" autoFocus />
+      </Field>
+      <Row gap={space.sm} style={{ alignItems: "flex-start" }}>
+        <View style={{ flex: 1 }}>
+          <Field label="City" required error={v.err("city")}>
+            <Input value={f.city} onChangeText={(t) => setF({ ...f, city: t })} onBlur={() => v.mark("city")} invalid={!!v.err("city")} />
+          </Field>
+        </View>
+        <View style={{ flex: 1 }}>
+          <Field label="State" required error={v.err("state")}>
+            <Input value={f.state} onChangeText={(t) => setF({ ...f, state: t })} onBlur={() => v.mark("state")} invalid={!!v.err("state")} />
+          </Field>
+        </View>
       </Row>
-      <Input value={f.pincode} onChangeText={(t) => setF({ ...f, pincode: t.replace(/\D/g, "").slice(0, 6) })} placeholder="Pincode" keyboardType="number-pad" />
+      <Field label="Pincode" required error={v.err("pincode")}>
+        <Input value={f.pincode} onChangeText={(t) => setF({ ...f, pincode: t.replace(/\D/g, "").slice(0, 6) })} onBlur={() => v.mark("pincode")} invalid={!!v.err("pincode")} keyboardType="number-pad" maxLength={6} />
+      </Field>
       <ErrorBox error={save.error} />
-      {problem ? <Muted style={{ fontSize: 12, color: colors.warning }}>{problem}</Muted> : null}
+      <FormProblem show={v.showSummary} />
       <Row>
         <Button title="Cancel" variant="ghost" onPress={onCancel} style={{ flex: 1 }} />
-        <Button title="Save address" onPress={() => save.mutate()} disabled={!!problem} loading={save.isPending} style={{ flex: 1 }} />
+        <Button title="Save address" onPress={() => v.attempt(() => save.mutate())} loading={save.isPending} style={{ flex: 1 }} />
       </Row>
     </View>
   );

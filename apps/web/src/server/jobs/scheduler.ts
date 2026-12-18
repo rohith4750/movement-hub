@@ -1,7 +1,7 @@
 import { prisma } from "@movement-hub/database";
 import { addDays, todayLocal } from "../lib/time";
 import { generateSlots } from "../modules/scheduling/scheduling.service";
-import { dispatch, notifyPatient } from "../modules/notifications/notification.service";
+import { dispatch, notifyPatient, notifyUser } from "../modules/notifications/notification.service";
 import { expirePackages } from "../modules/packages/package.service";
 
 /**
@@ -40,6 +40,19 @@ async function packageHousekeeping() {
       remaining: p.remainingSessions,
       expiryDate: p.expiryDate.toISOString().slice(0, 10),
     });
+    // The front desk gets a push too, so they can call the patient about renewing.
+    const [patient, desk] = await Promise.all([
+      prisma.patient.findUnique({ where: { id: p.patientId }, select: { firstName: true, lastName: true } }),
+      prisma.user.findMany({ where: { role: { in: ["ADMIN", "RECEPTIONIST"] }, isActive: true, deletedAt: null }, select: { id: true } }),
+    ]);
+    const name = patient ? [patient.firstName, patient.lastName].filter(Boolean).join(" ") : "A patient";
+    for (const u of desk) {
+      await notifyUser(u.id, "PACKAGE_EXPIRY", "staff_package_expiring", {
+        title: "Package running out",
+        body: `${name} · ${p.package.name}: ${p.remainingSessions} left, expires ${p.expiryDate.toISOString().slice(0, 10)}`,
+        route: `/patient/${p.patientId}`,
+      });
+    }
   }
 }
 

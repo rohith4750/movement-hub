@@ -4,8 +4,8 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Linking, Pressable, View } from "react-native";
 import { goBack, SelectField, Sheet } from "@/components/form";
-import { ActionTile, Avatar, Badge, Button, Card, Chips, ErrorBox, Field, H2, Input, KeyValue, Loading, Muted, Row, Screen, Text, TileGrid, TopBar } from "@/components/ui";
-import { api } from "@/lib/api";
+import { ActionTile, Avatar, Badge, Button, Card, Chips, ErrorBox, Field, FormProblem, H2, Input, KeyValue, Loading, Muted, Row, Screen, Text, TileGrid, TopBar } from "@/components/ui";
+import { api, fieldErrors } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth";
 import { confirm } from "@/lib/confirm";
 import { date, dateTime, fullName, inr, label, time } from "@/lib/format";
@@ -13,6 +13,7 @@ import { useActivePlans, useConsultation, useConsultationHistory } from "@/lib/q
 import { qk } from "@/lib/query-keys";
 import { forget, refresh, useAction } from "@/lib/refresh";
 import type { Appointment, AppointmentType } from "@/lib/types";
+import { choose, minLen, useValidation } from "@/lib/validation";
 import { colors, radius, space } from "@/theme";
 
 type Detail = Appointment & {
@@ -71,14 +72,6 @@ export default function AppointmentDetail() {
 
   /* ── cancel ── */
   const [cancelling, setCancelling] = useState(false);
-  const [reason, setReason] = useState("");
-  const cancel = useAction(() => api.post(`/appointments/${id}/cancel`, { reason: reason.trim() }), {
-    refresh: ["appointments"],
-    onSuccess: () => {
-      setCancelling(false);
-      setReason("");
-    },
-  });
 
   /* ── delete (admins) ── */
   // Plain values, worked out here: the React Compiler turns `a?.x` read inside a callback into an
@@ -107,24 +100,14 @@ export default function AppointmentDetail() {
   );
 
   /* ── edit appointment (sheet) ── */
+  // The sheet keeps its own form and validation state. A new key each time it is opened starts it fresh.
   const [editOpen, setEditOpen] = useState(false);
-  const [form, setForm] = useState<{ type: AppointmentType; planId: string; notes: string }>({ type: "INITIAL_CONSULTATION", planId: "", notes: "" });
-  const plans = useActivePlans(editOpen && canEditBooking ? a?.patient.id : undefined);
+  const [editRun, setEditRun] = useState(0);
   const openEdit = () => {
     if (!a) return;
-    setForm({ type: a.type, planId: a.treatmentPlan?.id ?? "", notes: a.notes ?? "" });
-    saveAppt.reset();
+    setEditRun((n) => n + 1);
     setEditOpen(true);
   };
-  const saveAppt = useAction(
-    () =>
-      api.patch(`/appointments/${id}`, {
-        notes: form.notes.trim() || null,
-        ...(canEditBooking ? { type: form.type, treatmentPlanId: form.type === "INITIAL_CONSULTATION" ? null : form.planId || null } : {}),
-      }),
-    { refresh: ["appointments"], onSuccess: () => setEditOpen(false) },
-  );
-  const planMissing = canEditBooking && form.type === "THERAPY_SESSION" && !form.planId;
 
   const [consultOpen, setConsultOpen] = useState(false);
   const [c, setC] = useState({ chiefComplaint: "", symptoms: "", historyOfIllness: "", clinicalImpression: "", recommendations: "", observations: "", painScore: 0, painLocation: "", diagnosis: "" });
@@ -307,16 +290,7 @@ export default function AppointmentDetail() {
                 <ActionTile icon="close-circle-outline" title="Cancel" danger onPress={() => setCancelling(true)} />
               </TileGrid>
             ) : (
-              <Card>
-                <H2>Cancel this visit?</H2>
-                <Field label="Reason">
-                  <Input value={reason} onChangeText={setReason} multiline maxLength={300} placeholder="e.g. patient unwell" />
-                </Field>
-                <ErrorBox error={cancel.error} />
-                <Button title="Yes, cancel" variant="danger" onPress={() => cancel.mutate()} loading={cancel.isPending} disabled={reason.trim().length < 2} />
-                {reason.trim().length < 2 ? <Muted style={{ fontSize: 12 }}>Enter a reason to cancel.</Muted> : null}
-                <Button title="Keep appointment" variant="ghost" onPress={() => setCancelling(false)} />
-              </Card>
+              <CancelVisitCard id={a.id} onClose={() => setCancelling(false)} />
             )
           ) : null}
 
@@ -345,46 +319,7 @@ export default function AppointmentDetail() {
           ) : null}
 
           {/* Edit appointment sheet */}
-          <Sheet
-            open={editOpen}
-            onClose={() => setEditOpen(false)}
-            title={`Edit ${a.appointmentNo}`}
-            footer={<Button title="Save changes" icon="save-outline" onPress={() => saveAppt.mutate()} loading={saveAppt.isPending} disabled={planMissing} />}
-          >
-            {canEditBooking ? (
-              <>
-                <Field label="Visit type">
-                  <Chips<AppointmentType> value={form.type} onChange={(v) => setForm({ ...form, type: v })} options={EDIT_TYPES} />
-                </Field>
-                {form.type !== "INITIAL_CONSULTATION" ? (
-                  plans.isLoading ? (
-                    <Loading />
-                  ) : (
-                    <SelectField
-                      label={`Treatment plan${form.type === "THERAPY_SESSION" ? " *" : ""}`}
-                      value={form.planId}
-                      onChange={(v) => setForm({ ...form, planId: v })}
-                      placeholder={plans.data?.length ? "Select plan" : "No active plan"}
-                      disabled={!plans.data?.length}
-                      options={[
-                        ...(form.type === "THERAPY_SESSION" ? [] : [{ value: "", label: "None" }]),
-                        ...(plans.data ?? []).map((p) => ({ value: p.id, label: p.title, hint: p.therapist.user.name })),
-                      ]}
-                    />
-                  )
-                ) : null}
-                {planMissing ? <Muted style={{ fontSize: 12, color: colors.warning }}>Therapy sessions need an active treatment plan.</Muted> : null}
-              </>
-            ) : (
-              <Muted style={{ fontSize: 12 }}>
-                {a.type === "HOME_VISIT" ? "Home visit type can't be changed." : !open ? "Type and plan are locked once the visit has started." : a.consultation ? "Type and plan are locked: consultation notes exist." : "Only notes can be edited."}
-              </Muted>
-            )}
-            <Field label="Notes">
-              <Input value={form.notes} onChangeText={(t) => setForm({ ...form, notes: t })} multiline maxLength={1000} placeholder="Notes for this visit" />
-            </Field>
-            <ErrorBox error={saveAppt.error} />
-          </Sheet>
+          <EditAppointmentSheet key={`edit-${editRun}`} a={a} open={editOpen} canEditBooking={canEditBooking} onClose={() => setEditOpen(false)} />
 
           {/* Consultation edit history */}
           <Sheet open={historyOpen} onClose={() => setHistoryOpen(false)} title="Consultation history">
@@ -414,7 +349,7 @@ export default function AppointmentDetail() {
             title="Consultation notes"
             footer={<Button title="Save consultation" icon="save-outline" onPress={() => saveConsult.mutate()} loading={saveConsult.isPending} />}
           >
-            <Field label="Chief complaint"><Input value={c.chiefComplaint} onChangeText={(t) => setC({ ...c, chiefComplaint: t })} /></Field>
+            <Field label="Chief complaint"><Input value={c.chiefComplaint} onChangeText={(t) => setC({ ...c, chiefComplaint: t })} maxLength={500} /></Field>
             <Field label="Symptoms"><Input value={c.symptoms} onChangeText={(t) => setC({ ...c, symptoms: t })} multiline /></Field>
             <Field label="History of present illness"><Input value={c.historyOfIllness} onChangeText={(t) => setC({ ...c, historyOfIllness: t })} multiline /></Field>
             <Field label="Clinical impression"><Input value={c.clinicalImpression} onChangeText={(t) => setC({ ...c, clinicalImpression: t })} multiline /></Field>
@@ -424,12 +359,105 @@ export default function AppointmentDetail() {
               <PainScale value={c.painScore} onChange={(n) => setC({ ...c, painScore: n })} />
             </Field>
             <Field label="Pain location"><Input value={c.painLocation} onChangeText={(t) => setC({ ...c, painLocation: t })} /></Field>
-            <Field label="Diagnosis"><Input value={c.diagnosis} onChangeText={(t) => setC({ ...c, diagnosis: t })} multiline placeholder="e.g. Lumbar disc prolapse L4–L5" /></Field>
+            <Field label="Diagnosis"><Input value={c.diagnosis} onChangeText={(t) => setC({ ...c, diagnosis: t })} multiline maxLength={1000} placeholder="e.g. Lumbar disc prolapse L4–L5" /></Field>
             <ErrorBox error={saveConsult.error} />
           </Sheet>
         </>
       ) : null}
     </Screen>
+  );
+}
+
+/** Cancel-a-visit form. Mounted only while open, so its reason and messages start empty each time. */
+function CancelVisitCard({ id, onClose }: { id: string; onClose: () => void }) {
+  const [reason, setReason] = useState("");
+  const cancel = useAction(() => api.post(`/appointments/${id}/cancel`, { reason: reason.trim() }), { refresh: ["appointments"], onSuccess: onClose });
+  // The API wants a reason of at least 2 characters.
+  const v = useValidation({ reason: minLen(reason, 2, "Reason") }, fieldErrors(cancel.error));
+  return (
+    <Card>
+      <H2>Cancel this visit?</H2>
+      <Field label="Reason" required error={v.err("reason")}>
+        <Input value={reason} onChangeText={setReason} onBlur={() => v.mark("reason")} invalid={!!v.err("reason")} multiline maxLength={300} placeholder="e.g. patient unwell" />
+      </Field>
+      <ErrorBox error={cancel.error} />
+      <FormProblem show={v.showSummary} />
+      <Button title="Yes, cancel" variant="danger" onPress={() => v.attempt(() => cancel.mutate())} loading={cancel.isPending} />
+      <Button title="Keep appointment" variant="ghost" onPress={onClose} />
+    </Card>
+  );
+}
+
+/**
+ * Edit a booking (visit type, treatment plan, notes). The parent gives it a new key every time it is opened, so the
+ * form and its validation messages always start fresh. A therapy session needs a treatment plan.
+ */
+function EditAppointmentSheet({ a, open, canEditBooking, onClose }: { a: Detail; open: boolean; canEditBooking: boolean; onClose: () => void }) {
+  const startPlanId = a.treatmentPlan ? a.treatmentPlan.id : "";
+  const [form, setForm] = useState<{ type: AppointmentType; planId: string; notes: string }>({ type: a.type, planId: startPlanId, notes: a.notes ?? "" });
+  const plans = useActivePlans(open && canEditBooking ? a.patient.id : undefined);
+  const hasPlans = !!plans.data && plans.data.length > 0;
+  const saveAppt = useAction(
+    () =>
+      api.patch(`/appointments/${a.id}`, {
+        notes: form.notes.trim() || null,
+        ...(canEditBooking ? { type: form.type, treatmentPlanId: form.type === "INITIAL_CONSULTATION" ? null : form.planId || null } : {}),
+      }),
+    { refresh: ["appointments"], onSuccess: onClose },
+  );
+
+  const needsPlan = canEditBooking && form.type === "THERAPY_SESSION";
+  const errors = { treatmentPlanId: needsPlan ? (hasPlans ? choose(form.planId, "a treatment plan") : "No active plan: create one first") : undefined };
+  const v = useValidation(errors, fieldErrors(saveAppt.error));
+  const started = !["SCHEDULED", "CONFIRMED"].includes(a.status);
+
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title={`Edit ${a.appointmentNo}`}
+      footer={
+        <View style={{ gap: space.sm }}>
+          <FormProblem show={v.showSummary} />
+          <Button title="Save changes" icon="save-outline" onPress={() => v.attempt(() => saveAppt.mutate())} loading={saveAppt.isPending} />
+        </View>
+      }
+    >
+      {canEditBooking ? (
+        <>
+          <Field label="Visit type">
+            <Chips<AppointmentType> value={form.type} onChange={(t) => setForm({ ...form, type: t })} options={EDIT_TYPES} />
+          </Field>
+          {form.type !== "INITIAL_CONSULTATION" ? (
+            plans.isLoading ? (
+              <Loading />
+            ) : (
+              <SelectField
+                label="Treatment plan"
+                required={needsPlan}
+                error={v.err("treatmentPlanId")}
+                value={form.planId}
+                onChange={(p) => setForm({ ...form, planId: p })}
+                placeholder={hasPlans ? "Select plan" : "No active plan"}
+                disabled={!hasPlans}
+                options={[
+                  ...(form.type === "THERAPY_SESSION" ? [] : [{ value: "", label: "None" }]),
+                  ...(plans.data ?? []).map((p) => ({ value: p.id, label: p.title, hint: p.therapist.user.name })),
+                ]}
+              />
+            )
+          ) : null}
+        </>
+      ) : (
+        <Muted style={{ fontSize: 12 }}>
+          {a.type === "HOME_VISIT" ? "Home visit type can't be changed." : started ? "Type and plan are locked once the visit has started." : a.consultation ? "Type and plan are locked: consultation notes exist." : "Only notes can be edited."}
+        </Muted>
+      )}
+      <Field label="Notes">
+        <Input value={form.notes} onChangeText={(t) => setForm({ ...form, notes: t })} multiline maxLength={1000} placeholder="Notes for this visit" />
+      </Field>
+      <ErrorBox error={saveAppt.error} />
+    </Sheet>
   );
 }
 

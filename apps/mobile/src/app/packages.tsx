@@ -7,12 +7,13 @@ import { goBack, RequireRole, SectionTitle, SelectField, Sheet } from "@/compone
 import { PatientPickerSheet } from "@/components/patient-picker";
 import { SellPackageSheet } from "@/components/patient-sheets";
 import { TherapyList, therapyTotals, usePricedTherapies } from "@/components/therapy-package";
-import { Badge, Button, Card, Chips, Empty, ErrorBox, Field, Input, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
-import { api } from "@/lib/api";
+import { Badge, Button, Card, Chips, Empty, ErrorBox, Field, FormProblem, Input, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
+import { api, fieldErrors } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth";
 import { date, fullName, inr, label } from "@/lib/format";
 import { qk } from "@/lib/query-keys";
 import { useAction } from "@/lib/refresh";
+import { amountProblem, minLen, useValidation } from "@/lib/validation";
 import { colors, space } from "@/theme";
 
 type Tier = "BASIC" | "STANDARD" | "PREMIUM" | "CUSTOM";
@@ -211,16 +212,14 @@ function PackageEditor({ pkg, onClose }: { pkg: PackageDef | null; onClose: () =
   const sessions = Number(f.sessionCount);
   const validity = Number(f.validityDays);
   const calc = therapyTotals({ therapies: picked, sessions: f.sessionCount, validity: f.validityDays }, therapyList);
-  const problem =
-    f.name.trim().length < 2
-      ? "Name needs at least 2 characters"
-      : !f.price || !(price >= 0)
-        ? "Enter a price"
-        : !(Number.isInteger(sessions) && sessions >= 1 && sessions <= 500)
-          ? "Sessions must be 1–500"
-          : !(Number.isInteger(validity) && validity >= 1 && validity <= 730)
-            ? "Validity must be 1–730 days"
-            : null;
+  // The API's own rules: name 2+ characters, price 0 or more, 1-500 sessions, valid for 1-730 days.
+  // Sessions sits in a half-width cell, so its message is short.
+  const errors = {
+    name: minLen(f.name, 2, "Name"),
+    price: amountProblem(f.price, "Price"),
+    sessionCount: Number.isInteger(sessions) && sessions >= 1 && sessions <= 500 ? undefined : "Enter 1 to 500",
+    validityDays: Number.isInteger(validity) && validity >= 1 && validity <= 730 ? undefined : "Enter a number from 1 to 730",
+  };
 
   const save = useAction(
     async () => {
@@ -239,6 +238,10 @@ function PackageEditor({ pkg, onClose }: { pkg: PackageDef | null; onClose: () =
     },
     { refresh: ["packages"], onSuccess: onClose },
   );
+  // The editor is mounted afresh each time the sheet opens (see `editing` above), so the touched / submitted state starts clean.
+  const v = useValidation(errors, fieldErrors(save.error));
+  const err = v.err;
+  const mark = v.mark;
 
   return (
     <Sheet
@@ -247,18 +250,18 @@ function PackageEditor({ pkg, onClose }: { pkg: PackageDef | null; onClose: () =
       title={pkg ? `Edit ${pkg.name}` : "New package"}
       footer={
         <View style={{ gap: space.sm }}>
-          {problem ? <Muted style={{ fontSize: 12, color: colors.warning }}>{problem}</Muted> : null}
-          <Button title={pkg ? "Save changes" : "Create package"} onPress={() => save.mutate()} disabled={!!problem} loading={save.isPending} />
+          <FormProblem show={v.showSummary} />
+          <Button title={pkg ? "Save changes" : "Create package"} onPress={() => v.attempt(() => save.mutate())} loading={save.isPending} />
         </View>
       }
     >
-      <Field label="Name"><Input value={f.name} onChangeText={(t) => setF({ ...f, name: t })} placeholder="e.g. Back Rehab 12" /></Field>
-      <SelectField<Tier> label="Tier" value={f.tier} options={TIERS} onChange={(v) => setF({ ...f, tier: v })} />
-      <Row gap={space.sm}>
-        <View style={{ flex: 1 }}><Field label="Price (₹)"><Input value={f.price} onChangeText={(t) => setF({ ...f, price: t.replace(/[^\d.]/g, "") })} keyboardType="decimal-pad" /></Field></View>
-        <View style={{ flex: 1 }}><Field label="Sessions"><Input value={f.sessionCount} onChangeText={(t) => setF({ ...f, sessionCount: t.replace(/\D/g, "") })} keyboardType="number-pad" /></Field></View>
+      <Field label="Name" required error={err("name")}><Input value={f.name} onChangeText={(t) => setF({ ...f, name: t })} onBlur={() => mark("name")} invalid={!!err("name")} placeholder="e.g. Back Rehab 12" /></Field>
+      <SelectField<Tier> label="Tier" value={f.tier} options={TIERS} onChange={(t) => setF({ ...f, tier: t })} />
+      <Row gap={space.sm} style={{ alignItems: "flex-start" }}>
+        <View style={{ flex: 1 }}><Field label="Price (₹)" required error={err("price")}><Input value={f.price} onChangeText={(t) => setF({ ...f, price: t.replace(/[^\d.]/g, "") })} onBlur={() => mark("price")} invalid={!!err("price")} keyboardType="decimal-pad" /></Field></View>
+        <View style={{ flex: 1 }}><Field label="Sessions" required error={err("sessionCount")}><Input value={f.sessionCount} onChangeText={(t) => setF({ ...f, sessionCount: t.replace(/\D/g, "") })} onBlur={() => mark("sessionCount")} invalid={!!err("sessionCount")} keyboardType="number-pad" /></Field></View>
       </Row>
-      <Field label="Validity (days)"><Input value={f.validityDays} onChangeText={(t) => setF({ ...f, validityDays: t.replace(/\D/g, "") })} keyboardType="number-pad" /></Field>
+      <Field label="Validity (days)" required error={err("validityDays")}><Input value={f.validityDays} onChangeText={(t) => setF({ ...f, validityDays: t.replace(/\D/g, "") })} onBlur={() => mark("validityDays")} invalid={!!err("validityDays")} keyboardType="number-pad" /></Field>
       <Field label="Work out the price from therapies (optional)">
         <TherapyList selected={picked} onToggle={(c) => setPicked(picked.includes(c) ? picked.filter((x) => x !== c) : [...picked, c])} />
       </Field>
@@ -278,8 +281,8 @@ function PackageEditor({ pkg, onClose }: { pkg: PackageDef | null; onClose: () =
         </Card>
       ) : null}
       <Field label="Description (optional)"><Input value={f.description} onChangeText={(t) => setF({ ...f, description: t })} multiline /></Field>
-      <ToggleRow title="Includes home visits" value={f.includesHomeVisit} onChange={(v) => setF({ ...f, includesHomeVisit: v })} />
-      {pkg ? <ToggleRow title="Offered for sale" value={f.isActive} onChange={(v) => setF({ ...f, isActive: v })} /> : null}
+      <ToggleRow title="Includes home visits" value={f.includesHomeVisit} onChange={(on) => setF({ ...f, includesHomeVisit: on })} />
+      {pkg ? <ToggleRow title="Offered for sale" value={f.isActive} onChange={(on) => setF({ ...f, isActive: on })} /> : null}
       {price > 0 && sessions > 0 ? <Muted style={{ fontSize: 12 }}>{inr(price / sessions)} per session, before GST.</Muted> : null}
       <ErrorBox error={save.error} />
     </Sheet>
