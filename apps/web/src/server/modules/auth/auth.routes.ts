@@ -15,6 +15,7 @@ import { validate } from "../../middleware/validate";
 import { looksLikePhone, normalizePhone, phoneSchema } from "../../lib/validators";
 import { notify } from "../notifications/notification.service";
 import { assertNotLocked, checkPin, pinFields, pinInputSchema, pinLookupCandidates, pinSchema, recordPinResult, rekeyPinLookup } from "../../lib/pin";
+import { isSmtpConfigured, maskEmail, sendLoginOtpEmail, sendPasswordResetEmail } from "../../lib/mailer";
 
 export const authRouter = Router();
 
@@ -24,6 +25,84 @@ const phone = phoneSchema;
 const password = z.string().min(8).max(100);
 
 const sha256 = (v: string) => crypto.createHash("sha256").update(v).digest("hex");
+const LOGIN_OTP_TTL_MINUTES = 5;
+const LOGIN_OTP_RESEND_COOLDOWN_MS = 30_000;
+const loginOtpKey = (userId: string) => `login2fa:${userId}`;
+
+function shouldRequireLoginOtp(): boolean {
+  if (env.LOGIN_OTP_REQUIRED === "false") return false;
+  if (env.LOGIN_OTP_REQUIRED === "true") return true;
+  // Auto-enable once SMTP is configured, and in local development so the flow can be tested.
+  return isSmtpConfigured() || env.NODE_ENV === "development";
+}
+
+function hashMatches(expectedHash: string, candidateHash: string): boolean {
+  const a = Buffer.from(expectedHash, "hex");
+  const b = Buffer.from(candidateHash, "hex");
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+interface LoginChallengePayload {
+  sub: string;
+  purpose: "login_otp";
+}
+
+function signLoginChallenge(userId: string): string {
+  const payload: LoginChallengePayload = { sub: userId, purpose: "login_otp" };
+  return jwt.sign(payload, env.JWT_ACCESS_SECRET, { expiresIn: "10m" });
+}
+
+function verifyLoginChallenge(token: string): string {
+  try {
+    const decoded = jwt.verify(token, env.JWT_ACCESS_SECRET) as Partial<LoginChallengePayload>;
+    if (!decoded.sub || decoded.purpose !== "login_otp") throw new Error("bad purpose");
+    return decoded.sub;
+  } catch {
+    throw unauthorized("Verification session expired. Please sign in again.");
+  }
+}
+
+async function createAndSendLoginOtp(user: User, ip?: string) {
+  if (!user.email) {
+    throw badRequest("No email address is linked to this account for OTP verification. Please ask your admin to add one.");
+  }
+  if (env.LOGIN_OTP_REQUIRED === "true" && !isSmtpConfigured()) {
+    throw badRequest("SMTP email settings are not configured on the server. Add SMTP_HOST, SMTP_USER and SMTP_PASS.");
+  }
+  const key = loginOtpKey(user.id);
+  const code = String(crypto.randomInt(100000, 999999));
+
+  // Invalidate any previous unused login OTPs for this user
+  await prisma.$transaction([
+    prisma.otpCode.updateMany({ where: { phone: key, usedAt: null }, data: { usedAt: new Date() } }),
+    prisma.otpCode.create({
+      data: {
+        phone: key,
+        codeHash: sha256(code),
+        expiresAt: new Date(Date.now() + LOGIN_OTP_TTL_MINUTES * 60_000),
+      },
+    }),
+  ]);
+
+  const mail = await sendLoginOtpEmail({
+    to: user.email,
+    name: user.name,
+    code,
+    expiresMinutes: LOGIN_OTP_TTL_MINUTES,
+    ip,
+  });
+
+  return {
+    otpRequired: true as const,
+    challengeToken: signLoginChallenge(user.id),
+    maskedEmail: maskEmail(user.email),
+    expiresInSeconds: LOGIN_OTP_TTL_MINUTES * 60,
+    resendAfterSeconds: Math.round(LOGIN_OTP_RESEND_COOLDOWN_MS / 1000),
+    emailSent: mail.delivered,
+    ...(env.NODE_ENV === "development" && !mail.delivered ? { devCode: code } : {}),
+  };
+}
 
 async function issueTokens(user: User, req: { ip?: string; get(h: string): string | undefined }) {
   const [therapist, patient] = await Promise.all([
@@ -68,7 +147,78 @@ authRouter.post(
     if (!user?.passwordHash || !user.isActive || !(await bcrypt.compare(pw, user.passwordHash))) {
       throw unauthorized("Invalid credentials");
     }
+    if (shouldRequireLoginOtp()) {
+      ok(res, await createAndSendLoginOtp(user, req.ip));
+      return;
+    }
     ok(res, await issueTokens(user, req));
+  }),
+);
+
+/** Step 2 of web login: verify the 6-digit email OTP using the short-lived password challenge token. */
+authRouter.post(
+  "/login/verify-otp",
+  limiter,
+  validate({
+    body: z.object({
+      challengeToken: z.string().min(20),
+      code: z.string().regex(/^\d{6}$/, "Enter the 6-digit verification code"),
+    }),
+  }),
+  handler(async (req, res) => {
+    const userId = verifyLoginChallenge(req.body.challengeToken);
+    const key = loginOtpKey(userId);
+    const otp = await prisma.otpCode.findFirst({
+      where: { phone: key, usedAt: null, expiresAt: { gt: new Date() } },
+      orderBy: { createdAt: "desc" },
+    });
+    if (!otp || otp.attempts >= 5) {
+      throw unauthorized("Verification code expired. Please resend a new code or sign in again.");
+    }
+    if (!hashMatches(otp.codeHash, sha256(req.body.code))) {
+      const nextAttempts = otp.attempts + 1;
+      await prisma.otpCode.update({
+        where: { id: otp.id },
+        data: { attempts: { increment: 1 }, ...(nextAttempts >= 5 ? { usedAt: new Date() } : {}) },
+      });
+      const left = Math.max(0, 5 - nextAttempts);
+      throw unauthorized(left > 0 ? `Incorrect code. ${left} attempt${left === 1 ? "" : "s"} left.` : "Too many wrong attempts. Please resend a new code.");
+    }
+
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user || user.deletedAt || !user.isActive) {
+      throw unauthorized("Account is unavailable. Please contact your admin.");
+    }
+
+    await prisma.otpCode.update({ where: { id: otp.id }, data: { usedAt: new Date() } });
+    ok(res, await issueTokens(user, req));
+  }),
+);
+
+/** Resend a fresh 6-digit login OTP (30s cooldown per user). */
+authRouter.post(
+  "/login/resend-otp",
+  limiter,
+  validate({ body: z.object({ challengeToken: z.string().min(20) }) }),
+  handler(async (req, res) => {
+    const userId = verifyLoginChallenge(req.body.challengeToken);
+    const key = loginOtpKey(userId);
+    const latest = await prisma.otpCode.findFirst({
+      where: { phone: key },
+      orderBy: { createdAt: "desc" },
+    });
+    if (latest) {
+      const elapsed = Date.now() - latest.createdAt.getTime();
+      if (elapsed < LOGIN_OTP_RESEND_COOLDOWN_MS) {
+        const wait = Math.ceil((LOGIN_OTP_RESEND_COOLDOWN_MS - elapsed) / 1000);
+        throw badRequest(`Please wait ${wait}s before requesting a new code.`);
+      }
+    }
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user || user.deletedAt || !user.isActive) {
+      throw unauthorized("Account is unavailable. Please contact your admin.");
+    }
+    ok(res, await createAndSendLoginOtp(user, req.ip));
   }),
 );
 
@@ -257,32 +407,97 @@ authRouter.post(
   }),
 );
 
+const resetOtpKey = (userId: string) => `resetpw:${userId}`;
+const RESET_OTP_TTL_MINUTES = 10;
+
 authRouter.post(
   "/forgot-password",
   limiter,
   validate({ body: z.object({ identifier: z.string().min(3) }) }),
   handler(async (req, res) => {
-    const user = await prisma.user.findFirst({ where: { OR: [{ email: req.body.identifier.toLowerCase() }, { phone: looksLikePhone(req.body.identifier) ? normalizePhone(req.body.identifier) : req.body.identifier }] } });
-    if (user && user.role !== "PATIENT") {
+    const id = req.body.identifier.trim();
+    const user = await prisma.user.findFirst({
+      where: {
+        OR: [{ email: id.toLowerCase() }, { phone: looksLikePhone(id) ? normalizePhone(id) : id }],
+        deletedAt: null,
+        isActive: true,
+      },
+    });
+    let devCode: string | undefined;
+    if (user && user.role !== "PATIENT" && user.email) {
+      const key = resetOtpKey(user.id);
+      const latest = await prisma.otpCode.findFirst({ where: { phone: key }, orderBy: { createdAt: "desc" } });
+      if (latest && Date.now() - latest.createdAt.getTime() < LOGIN_OTP_RESEND_COOLDOWN_MS) {
+        const wait = Math.ceil((LOGIN_OTP_RESEND_COOLDOWN_MS - (Date.now() - latest.createdAt.getTime())) / 1000);
+        throw badRequest(`Please wait ${wait}s before requesting another reset code.`);
+      }
       const code = String(crypto.randomInt(100000, 999999));
-      await prisma.otpCode.create({ data: { phone: user.phone, codeHash: sha256(code), expiresAt: new Date(Date.now() + 10 * 60_000) } });
-      await notify({ userId: user.id, phone: user.phone, channel: "SMS", type: "APPOINTMENT_CONFIRMATION", templateKey: "password_reset", payload: { code } });
+      await prisma.$transaction([
+        prisma.otpCode.updateMany({ where: { phone: key, usedAt: null }, data: { usedAt: new Date() } }),
+        prisma.otpCode.create({
+          data: {
+            phone: key,
+            codeHash: sha256(code),
+            expiresAt: new Date(Date.now() + RESET_OTP_TTL_MINUTES * 60_000),
+          },
+        }),
+      ]);
+      const mail = await sendPasswordResetEmail({
+        to: user.email,
+        name: user.name,
+        code,
+        expiresMinutes: RESET_OTP_TTL_MINUTES,
+        ip: req.ip,
+      });
+      if (env.NODE_ENV === "development" && !mail.delivered) devCode = code;
     }
-    ok(res, { sent: true }); // same response either way: no account enumeration
+    // Same response either way: prevents account enumeration
+    ok(res, {
+      sent: true,
+      expiresInSeconds: RESET_OTP_TTL_MINUTES * 60,
+      resendAfterSeconds: Math.round(LOGIN_OTP_RESEND_COOLDOWN_MS / 1000),
+      ...(devCode ? { devCode } : {}),
+    });
   }),
 );
 
 authRouter.post(
   "/reset-password",
   limiter,
-  validate({ body: z.object({ identifier: z.string(), code: z.string().length(6), newPassword: password }) }),
+  validate({
+    body: z.object({
+      identifier: z.string().min(3),
+      code: z.string().regex(/^\d{6}$/, "Enter the 6-digit reset code"),
+      newPassword: password,
+    }),
+  }),
   handler(async (req, res) => {
-    const user = await prisma.user.findFirst({ where: { OR: [{ email: req.body.identifier.toLowerCase() }, { phone: looksLikePhone(req.body.identifier) ? normalizePhone(req.body.identifier) : req.body.identifier }] } });
-    if (!user) throw unauthorized("Invalid reset code");
-    const otp = await prisma.otpCode.findFirst({
-      where: { phone: user.phone, usedAt: null, expiresAt: { gt: new Date() }, codeHash: sha256(req.body.code) },
+    const id = req.body.identifier.trim();
+    const user = await prisma.user.findFirst({
+      where: {
+        OR: [{ email: id.toLowerCase() }, { phone: looksLikePhone(id) ? normalizePhone(id) : id }],
+        deletedAt: null,
+        isActive: true,
+      },
     });
-    if (!otp) throw unauthorized("Invalid reset code");
+    if (!user) throw unauthorized("Invalid or expired reset code");
+    const key = resetOtpKey(user.id);
+    const otp = await prisma.otpCode.findFirst({
+      where: { phone: key, usedAt: null, expiresAt: { gt: new Date() } },
+      orderBy: { createdAt: "desc" },
+    });
+    if (!otp || otp.attempts >= 5) {
+      throw unauthorized("Reset code expired. Please request a new one.");
+    }
+    if (!hashMatches(otp.codeHash, sha256(req.body.code))) {
+      const nextAttempts = otp.attempts + 1;
+      await prisma.otpCode.update({
+        where: { id: otp.id },
+        data: { attempts: { increment: 1 }, ...(nextAttempts >= 5 ? { usedAt: new Date() } : {}) },
+      });
+      const left = Math.max(0, 5 - nextAttempts);
+      throw unauthorized(left > 0 ? `Incorrect reset code. ${left} attempt${left === 1 ? "" : "s"} left.` : "Too many wrong attempts. Please request a new code.");
+    }
     await prisma.$transaction([
       prisma.otpCode.update({ where: { id: otp.id }, data: { usedAt: new Date() } }),
       prisma.user.update({ where: { id: user.id }, data: { passwordHash: await bcrypt.hash(req.body.newPassword, 10) } }),

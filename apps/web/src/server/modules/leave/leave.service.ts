@@ -3,6 +3,7 @@ import { badRequest, conflict, notFound } from "../../lib/http-error";
 import { addDays, localDateString, localDateTime, localDayCode, todayLocal } from "../../lib/time";
 import { notifyUser } from "../notifications/notification.service";
 import { blockSlotsForLeave } from "../scheduling/scheduling.service";
+import { sendLeaveEmail, type LeaveEmailKind } from "../../lib/mailer";
 
 /**
  * Physio leave with a yearly allowance.
@@ -131,6 +132,39 @@ async function notifyAdmins(title: string, body: string, route: string) {
   await Promise.all(admins.map((a) => notifyUser(a.id, "LEAVE_UPDATE", "leave_request", { title, body, route })));
 }
 
+type ShapedLeave = ReturnType<typeof shapeLeave>;
+
+/**
+ * Email about a leave: a new request goes to every active admin with an email; a decision goes to the staff member.
+ * Never throws: email trouble must not undo the leave.
+ */
+async function emailLeave(kind: LeaveEmailKind, leave: ShapedLeave, staffUserId: string, decidedById?: string | null) {
+  try {
+    const [staff, decider, admins] = await Promise.all([
+      prisma.user.findUnique({ where: { id: staffUserId }, select: { name: true, email: true } }),
+      decidedById ? prisma.user.findUnique({ where: { id: decidedById }, select: { name: true } }) : null,
+      kind === "request"
+        ? prisma.user.findMany({ where: { role: { in: ["ADMIN", "SUPER_ADMIN"] }, isActive: true, deletedAt: null, email: { not: null } }, select: { email: true } })
+        : [],
+    ]);
+    if (!staff) return;
+    const to = kind === "request" ? admins.map((a) => a.email!) : staff.email ? [staff.email] : [];
+    await sendLeaveEmail({
+      kind,
+      to,
+      greetingName: kind === "request" ? "Admin" : staff.name,
+      staffName: staff.name,
+      dates: range(leave),
+      days: leave.days,
+      unpaidDays: leave.unpaidDays,
+      reason: leave.reason,
+      decidedBy: decider?.name ?? null,
+    });
+  } catch (err) {
+    console.error("[leave email]", err);
+  }
+}
+
 /**
  * Ask for (physio) or record (admin) a leave. An admin's leave is approved at once; a physio's waits for approval.
  * Refuses overlapping leave, a half day across several days, and (for physios) dates in the past.
@@ -167,8 +201,10 @@ export async function createLeave(input: { therapistId: string; startDate: strin
   if (byAdmin) {
     await blockSlotsForLeave(therapistId, leave.startDate, leave.endDate);
     await notifyUser(therapist.userId, "LEAVE_UPDATE", "leave_added", { title: "Leave added", body: `Leave for ${range(shaped)} was added for you.`, route: "/my-leave" });
+    await emailLeave("added", shaped, therapist.userId, input.userId);
   } else {
     await notifyAdmins("Leave request", `${therapist.user.name} asked for leave: ${range(shaped)} (${days} day${days === 1 ? "" : "s"}).`, "/leave");
+    await emailLeave("request", shaped, therapist.userId);
   }
   return { leave: shaped, conflicts: await leaveConflicts(therapistId, leave.startDate, leave.endDate) };
 }
@@ -188,6 +224,7 @@ export async function decideLeave(leaveId: string, status: "APPROVED" | "REJECTE
     body: `Your leave for ${range(shaped)} was ${status === "APPROVED" ? "approved" : "not approved"}.`,
     route: "/my-leave",
   });
+  await emailLeave(status === "APPROVED" ? "approved" : "rejected", shaped, l.therapist.userId, adminId);
   return { leave: shaped, conflicts: status === "APPROVED" ? await leaveConflicts(leave.therapistId, leave.startDate, leave.endDate) : [] };
 }
 
@@ -203,6 +240,9 @@ export async function cancelLeave(leaveId: string, by: { userId: string; therapi
   if (l.status === "APPROVED") await freeSlotsForLeave(leave);
   await recalcUnpaid(leave.therapistId, yearOfLeave(leave));
   const shaped = shapeLeave({ ...leave, unpaidDays: new Prisma.Decimal(0) });
-  if (by.isAdmin && !own) await notifyUser(l.therapist.userId, "LEAVE_UPDATE", "leave_cancelled", { title: "Leave cancelled", body: `Your leave for ${range(shaped)} was cancelled by the clinic.`, route: "/my-leave" });
+  if (by.isAdmin && !own) {
+    await notifyUser(l.therapist.userId, "LEAVE_UPDATE", "leave_cancelled", { title: "Leave cancelled", body: `Your leave for ${range(shaped)} was cancelled by the clinic.`, route: "/my-leave" });
+    await emailLeave("cancelled", shaped, l.therapist.userId, by.userId);
+  }
   return shaped;
 }

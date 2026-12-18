@@ -50,6 +50,15 @@ const schema = z.object({
   TIMEZONE_OFFSET: z.string().default("+05:30"),
   /** Off by default. Set to "true" only while running Settings → Danger zone → flush data, then remove it. */
   ALLOW_DATA_RESET: z.string().optional().default(""),
+  /** SMTP settings for web login Email OTP (2FA). When configured, every web password login requires a 6-digit email OTP. */
+  SMTP_HOST: z.string().optional().default(""),
+  SMTP_PORT: z.coerce.number().default(587),
+  SMTP_SECURE: z.string().optional().default(""),
+  SMTP_USER: z.string().optional().default(""),
+  SMTP_PASS: z.string().optional().default(""),
+  SMTP_FROM: z.string().optional().default(""),
+  /** Optional override: "false" disables web login OTP; "true" strictly requires SMTP; unset enables OTP automatically once SMTP is configured (and in development). */
+  LOGIN_OTP_REQUIRED: z.string().optional().default(""),
 });
 
 const parsed = schema
