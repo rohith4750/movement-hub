@@ -13,7 +13,7 @@ import { assertPatientAccess, authorize, isPatient } from "../../middleware/auth
 import { validate } from "../../middleware/validate";
 import { assertBillAccess, billingScope, refreshInvoiceBalance } from "../billing/billing.service";
 import { renderReceiptHtml } from "../billing/documents";
-import { notifyPatient } from "../notifications/notification.service";
+import { notifyPatient, notifyUser } from "../notifications/notification.service";
 
 export const paymentRouter = Router();
 export const refundRouter = Router();
@@ -38,6 +38,34 @@ async function payableInvoice(invoiceId: string) {
   return inv;
 }
 
+/** Notify admins/accountants (excluding the recorder) when a payment succeeds. Never throws. */
+async function notifyStaffPayment(invoice: { id: string; invoiceNo: string }, amount: Prisma.Decimal.Value, method: string, actorId?: string) {
+  try {
+    const staff = await prisma.user.findMany({
+      where: {
+        role: { in: ["SUPER_ADMIN", "ADMIN", "ACCOUNTANT"] },
+        isActive: true,
+        deletedAt: null,
+        ...(actorId ? { id: { not: actorId } } : {}),
+      },
+      select: { id: true },
+    });
+    const amt = `₹${Math.round(Number(amount)).toLocaleString("en-IN")}`;
+    const via = method.replace(/_/g, " ");
+    await Promise.all(
+      staff.map((u) =>
+        notifyUser(u.id, "PAYMENT_CONFIRMATION", "staff_payment_received", {
+          title: `Payment received · ${amt}`,
+          body: `${via} · Invoice ${invoice.invoiceNo}`,
+          route: `/invoice/${invoice.id}`,
+        }),
+      ),
+    );
+  } catch (e) {
+    console.warn("[notify:payment]", (e as Error)?.message ?? e);
+  }
+}
+
 /** Mark a payment SUCCESS and recompute the invoice — idempotent. */
 async function confirmPayment(paymentId: string, data: Prisma.PaymentUpdateInput) {
   const p = await prisma.$transaction(async (tx) => {
@@ -49,6 +77,7 @@ async function confirmPayment(paymentId: string, data: Prisma.PaymentUpdateInput
   });
   const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: p.invoiceId } });
   await notifyPatient(inv.patientId, "PAYMENT_CONFIRMATION", "payment_confirmation", { amount: p.amount.toString(), receiptNo: p.receiptNo, invoiceNo: inv.invoiceNo });
+  await notifyStaffPayment(inv, p.amount, p.method);
   return p;
 }
 
@@ -124,6 +153,7 @@ paymentRouter.post(
       return payment;
     });
     await notifyPatient(inv.patientId, "PAYMENT_CONFIRMATION", "payment_confirmation", { amount: p.amount.toString(), receiptNo: p.receiptNo, invoiceNo: inv.invoiceNo });
+    await notifyStaffPayment(inv, p.amount, req.body.method, req.user!.id);
     created(res, p);
   }),
 );

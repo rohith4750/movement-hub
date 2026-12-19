@@ -10,6 +10,8 @@ import { validate } from "../../middleware/validate";
 import { afterBooked, book, bookInTx, cancel, deleteAppointment, editAppointment, reschedule, transition } from "./appointment.service";
 import { generateSlots } from "../scheduling/scheduling.service";
 import { billerOf, setVisitCharge, visitCharges } from "../billing/billing.service";
+import { notifyUser } from "../notifications/notification.service";
+import { localTimeString } from "../../lib/time";
 
 export const appointmentRouter = Router();
 export const waitlistRouter = Router();
@@ -236,7 +238,25 @@ function statusRoute(path: string, to: z.infer<typeof status>, roles: Parameters
       const a = await prisma.$transaction((tx) => transition(tx, req.params.id, to, req.user!.id, req.body.note, extra()));
       if (to === "NO_SHOW") await prisma.therapySession.updateMany({ where: { appointmentId: a.id }, data: { status: "MISSED" } });
       // Undoing an "absent": the session can be run again.
-      if (to === "CHECKED_IN") await prisma.therapySession.updateMany({ where: { appointmentId: a.id, status: "MISSED" }, data: { status: "SCHEDULED" } });
+      if (to === "CHECKED_IN") {
+        await prisma.therapySession.updateMany({ where: { appointmentId: a.id, status: "MISSED" }, data: { status: "SCHEDULED" } });
+        // Alert the assigned physiotherapist that their patient has arrived (unless they checked them in themselves).
+        const detail = await prisma.appointment.findUnique({
+          where: { id: a.id },
+          include: {
+            patient: { select: { firstName: true, lastName: true } },
+            therapist: { select: { userId: true } },
+          },
+        });
+        if (detail && detail.therapist.userId !== req.user!.id) {
+          const pName = [detail.patient.firstName, detail.patient.lastName].filter(Boolean).join(" ");
+          await notifyUser(detail.therapist.userId, "APPOINTMENT_REMINDER", "staff_patient_checked_in", {
+            title: "Patient checked in",
+            body: `${pName} is waiting for their ${localTimeString(detail.startAt)} visit.`,
+            route: `/appointment/${detail.id}`,
+          });
+        }
+      }
       await audit(req, "UPDATE", "Appointment", a.id, null, { status: to });
       ok(res, a);
     }),

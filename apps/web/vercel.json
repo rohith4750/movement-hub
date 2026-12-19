@@ -15,6 +15,18 @@
     {
       "path": "/api/v1/cron/notifications",
       "schedule": "0 1 * * *"
+    },
+    {
+      "path": "/api/v1/cron/morningBriefing",
+      "schedule": "15 3 * * *"
+    },
+    {
+      "path": "/api/v1/cron/checkInReminder",
+      "schedule": "0 4 * * *"
+    },
+    {
+      "path": "/api/v1/cron/eveningWrap",
+      "schedule": "45 14 * * *"
     }
   ]
 }

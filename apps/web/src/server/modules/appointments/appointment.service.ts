@@ -136,8 +136,8 @@ export async function afterBooked(appointmentId: string) {
   const a = await prisma.appointment.findUniqueOrThrow({ where: { id: appointmentId }, include: { therapist: { include: { user: true } }, patient: { select: { firstName: true, lastName: true } } } });
   const when = a.startAt.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });
   await notifyPatient(a.patientId, "APPOINTMENT_CONFIRMATION", "appointment_confirmation", { appointmentNo: a.appointmentNo, when, therapist: a.therapist.user.name });
-  await notifyUser(a.therapist.userId, "APPOINTMENT_CONFIRMATION", "staff_visit_assigned", {
-    title: "New visit assigned",
+  await notifyUser(a.therapist.userId, "APPOINTMENT_CONFIRMATION", a.source === "WALK_IN" ? "staff_walkin_assigned" : "staff_visit_assigned", {
+    title: a.source === "WALK_IN" ? "Walk-in patient assigned" : "New visit assigned",
     body: `${patientName(a.patient)} · ${when}`,
     route: `/appointment/${a.id}`,
   });

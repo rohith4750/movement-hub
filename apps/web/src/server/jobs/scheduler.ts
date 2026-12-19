@@ -2,6 +2,12 @@ import { prisma } from "@movement-hub/database";
 import { addDays, todayLocal } from "../lib/time";
 import { generateSlots } from "../modules/scheduling/scheduling.service";
 import { dispatch, notifyPatient, notifyUser } from "../modules/notifications/notification.service";
+import {
+  sendEveningWrap,
+  sendLateCheckInReminders,
+  sendMorningBriefings,
+  sendUpcomingVisitReminders,
+} from "../modules/notifications/situational.service";
 import { expirePackages } from "../modules/packages/package.service";
 
 /**
@@ -78,6 +84,10 @@ export const jobs = {
   notifications: sendDueNotifications,
   slots: topUpSlots,
   packages: packageHousekeeping,
+  morningBriefing: sendMorningBriefings,
+  checkInReminder: sendLateCheckInReminders,
+  eveningWrap: sendEveningWrap,
+  upcomingReminders: sendUpcomingVisitReminders,
 } as const;
 export type JobName = keyof typeof jobs;
 
@@ -85,6 +95,7 @@ export type JobName = keyof typeof jobs;
 export function startJobs() {
   const timers = [
     every(60_000, "notifications", sendDueNotifications),
+    every(5 * 60_000, "upcomingReminders", sendUpcomingVisitReminders),
     every(60 * 60_000, "slots", topUpSlots),
     every(60 * 60_000, "packages", packageHousekeeping),
   ];
