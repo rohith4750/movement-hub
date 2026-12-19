@@ -2,7 +2,7 @@
 
 import { Fragment, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, KeyRound, Minus, Plus, ShieldCheck, Smartphone, Trash2, Users } from "lucide-react";
+import { Check, KeyRound, Minus, Pencil, Plus, ShieldCheck, Smartphone, Trash2, Users } from "lucide-react";
 import { PinBadge, PinFields, pinProblem, SetPinModal } from "@/components/pin";
 import { RoleGuard } from "@/components/role-guard";
 import { Avatar, ConfirmDelete, Empty, ErrorText, Field, Modal, PageHeader, Spinner, Tabs } from "@/components/ui";
@@ -34,6 +34,7 @@ export default function StaffPage() {
   const [adding, setAdding] = useState(false);
   const [deleting, setDeleting] = useState<Staff | null>(null);
   const [pinFor, setPinFor] = useState<Staff | null>(null);
+  const [editing, setEditing] = useState<Staff | null>(null);
 
   const q = useQuery({
     queryKey: qk.users(),
@@ -130,6 +131,11 @@ export default function StaffPage() {
                               <td>
                                 <div className="flex justify-end gap-1.5">
                                   {canPin && (
+                                    <button className="btn-ghost btn-sm" onClick={() => setEditing(u)}>
+                                      <Pencil size={13} /> Edit
+                                    </button>
+                                  )}
+                                  {canPin && (
                                     <button className="btn-ghost btn-sm" onClick={() => setPinFor(u)}>
                                       <KeyRound size={13} /> {u.hasPin ? "Reset PIN" : "Set PIN"}
                                     </button>
@@ -178,6 +184,11 @@ export default function StaffPage() {
                             <PinBadge hasPin={u.hasPin} />
                             <div className="flex gap-1.5">
                               {canPin && (
+                                <button className="btn-ghost btn-sm" onClick={() => setEditing(u)} aria-label={`Edit ${u.name}`}>
+                                  <Pencil size={12} />
+                                </button>
+                              )}
+                              {canPin && (
                                 <button className="btn-ghost btn-sm" onClick={() => setPinFor(u)}>
                                   <KeyRound size={12} /> {u.hasPin ? "Reset PIN" : "Set PIN"}
                                 </button>
@@ -202,6 +213,7 @@ export default function StaffPage() {
         )}
 
         {adding && <AddStaff onClose={() => setAdding(false)} />}
+        {editing && <EditStaff user={editing} onClose={() => setEditing(null)} />}
         <SetPinModal user={pinFor} onClose={() => setPinFor(null)} />
         <ConfirmDelete
           open={!!deleting}
@@ -351,6 +363,54 @@ function AddStaff({ onClose }: { onClose: () => void }) {
           <button className="btn-ghost" onClick={onClose}>Cancel</button>
           <button className="btn-primary" disabled={invalid || m.isPending} onClick={() => m.mutate()}>
             {m.isPending ? "Creating…" : "Create"}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/** Change a staff member's name, email or mobile number. The email is where their sign-in codes and leave emails go. */
+function EditStaff({ user, onClose }: { user: Staff; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [f, setF] = useState({ name: user.name, email: user.email ?? "", phone: user.phone });
+  const changes = {
+    ...(f.name.trim() !== user.name ? { name: f.name.trim() } : {}),
+    ...(f.email.trim().toLowerCase() !== (user.email ?? "").toLowerCase() ? { email: f.email.trim().toLowerCase() } : {}),
+    ...(f.phone.trim() !== user.phone ? { phone: f.phone.trim() } : {}),
+  };
+  const m = useMutation({
+    mutationFn: () => api.patch(`/users/${user.id}`, changes),
+    meta: { successMessage: `${f.name.trim().split(" ")[0]}'s details updated.` },
+    onSuccess: () => {
+      void refresh(qc, "staff");
+      onClose();
+    },
+  });
+  const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim());
+  const invalid = f.name.trim().length < 2 || !emailOk || !f.phone.trim();
+  return (
+    <Modal open onClose={onClose} title={`Edit ${user.name}`}>
+      <div className="space-y-3">
+        <Field label="Name *">
+          <input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+        </Field>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field label="Email *">
+            <input className="input" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
+          </Field>
+          <Field label="Mobile number *">
+            <input className="input" inputMode="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} />
+          </Field>
+        </div>
+        <p className="rounded-xl bg-navy-50 px-3 py-2 text-xs text-navy-700">
+          Web sign-in codes and leave emails go to this email address.
+        </p>
+        <ErrorText error={m.error} />
+        <div className="flex justify-end gap-2">
+          <button className="btn-ghost" onClick={onClose}>Cancel</button>
+          <button className="btn-primary" disabled={invalid || m.isPending || Object.keys(changes).length === 0} onClick={() => m.mutate()}>
+            {m.isPending ? "Saving…" : "Save"}
           </button>
         </div>
       </div>
