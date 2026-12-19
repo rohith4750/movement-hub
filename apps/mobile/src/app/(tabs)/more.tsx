@@ -15,6 +15,7 @@ type Section = { title: string; items: Item[] };
 const ITEMS = {
   addPatient: { href: "/patient/new", title: "Add patient", subtitle: "Register a new patient", icon: "person-add-outline", roles: ["ADMIN", "RECEPTIONIST"] },
   planner: { href: "/planner", title: "Day planner", subtitle: "Plan tomorrow's visits", icon: "clipboard-outline", roles: ["ADMIN", "RECEPTIONIST"] },
+  reminders: { href: "/reminders", title: "Visit reminders", subtitle: "WhatsApp patients about their visits", icon: "logo-whatsapp", roles: ["ADMIN", "RECEPTIONIST"] },
   book: { href: "/book", title: "Book appointment", subtitle: "New visit or walk-in", icon: "add-circle-outline", roles: ["ADMIN", "RECEPTIONIST"] },
   schedule: { href: "/schedule", title: "Schedule", subtitle: "Day grid and blocked slots", icon: "grid-outline", roles: ["ADMIN", "RECEPTIONIST", "PHYSIOTHERAPIST"] },
   homeVisits: { href: "/home-visits", title: "Home visits", subtitle: "Visits at home, GPS check-in", icon: "home-outline", roles: ["ADMIN", "RECEPTIONIST", "PHYSIOTHERAPIST"] },
@@ -33,7 +34,7 @@ const ITEMS = {
 
 /** Everything that doesn't fit in the tab bar, grouped like the web sidebar and filtered by role. */
 const SECTIONS: Section[] = [
-  { title: "Front desk", items: [ITEMS.addPatient, ITEMS.planner, ITEMS.book, ITEMS.schedule, ITEMS.homeVisits] },
+  { title: "Front desk", items: [ITEMS.addPatient, ITEMS.planner, ITEMS.book, ITEMS.reminders, ITEMS.schedule, ITEMS.homeVisits] },
   { title: "Clinical", items: [ITEMS.plans] },
   { title: "Finance", items: [ITEMS.billing, ITEMS.packages, ITEMS.reports] },
   { title: "Administration", items: [ITEMS.attendance, ITEMS.leave, ITEMS.therapists, ITEMS.staff, ITEMS.settings] },
@@ -45,7 +46,7 @@ const SECTIONS: Section[] = [
  */
 const THERAPIST_SECTIONS: Section[] = [
   { title: "My work", items: [ITEMS.plans, ITEMS.myLeave, ITEMS.homeVisits, ITEMS.schedule, ITEMS.allVisits] },
-  { title: "Front desk", items: [ITEMS.book, ITEMS.addPatient, ITEMS.planner] },
+  { title: "Front desk", items: [ITEMS.book, ITEMS.addPatient, ITEMS.planner, ITEMS.reminders] },
   { title: "Billing", items: [ITEMS.billing, ITEMS.packages] },
   { title: "Clinic", items: [ITEMS.reports, ITEMS.therapists] },
 ];

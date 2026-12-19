@@ -9,6 +9,8 @@ import {
   sendUpcomingVisitReminders,
 } from "../modules/notifications/situational.service";
 import { expirePackages } from "../modules/packages/package.service";
+import { sendVisitReminders } from "../modules/reminders/reminder.service";
+import { localTimeString } from "../lib/time";
 
 /**
  * In-process job runner. Runs:
@@ -88,6 +90,8 @@ export const jobs = {
   checkInReminder: sendLateCheckInReminders,
   eveningWrap: sendEveningWrap,
   upcomingReminders: sendUpcomingVisitReminders,
+  /** Patients: WhatsApp tomorrow's visits (Vercel cron ~6 PM IST; once per visit, so re-runs are safe). */
+  visitReminders: sendVisitReminders,
 } as const;
 export type JobName = keyof typeof jobs;
 
@@ -98,6 +102,8 @@ export function startJobs() {
     every(5 * 60_000, "upcomingReminders", sendUpcomingVisitReminders),
     every(60 * 60_000, "slots", topUpSlots),
     every(60 * 60_000, "packages", packageHousekeeping),
+    // Evening-before patient reminders: checked hourly, acts from 5 PM clinic time (each visit is reminded once).
+    every(60 * 60_000, "visitReminders", () => (Number(localTimeString(new Date()).slice(0, 2)) >= 17 ? sendVisitReminders() : Promise.resolve())),
   ];
   return () => timers.forEach(clearInterval);
 }

@@ -83,4 +83,6 @@ export const qk = {
   settings: () => ["settings"] as const,
   notificationPrefs: () => ["notification-prefs"] as const,
   treatmentPrices: () => ["treatment-prices"] as const,
+  /** Visits of a day with their patient-reminder state (Reminders screen). */
+  reminders: (date: string) => ["reminders", date] as const,
 };

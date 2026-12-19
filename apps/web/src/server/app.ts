@@ -25,6 +25,7 @@ import { plannerRouter } from "./modules/planner/planner.routes";
 import { tvRouter } from "./modules/tv/tv.routes";
 import { attendanceRouter } from "./modules/attendance/attendance.routes";
 import { leaveRouter } from "./modules/leave/leave.routes";
+import { reminderRouter } from "./modules/reminders/reminder.routes";
 import { auditRouter, branchRouter, settingsRouter } from "./modules/settings/settings.routes";
 import { unauthorized, notFound } from "./lib/http-error";
 
@@ -94,6 +95,7 @@ export function createApiHandler() {
   v1.use("/planner", plannerRouter);
   v1.use("/attendance", attendanceRouter);
   v1.use("/leave", leaveRouter);
+  v1.use("/reminders", reminderRouter);
   v1.use("/settings", settingsRouter);
   v1.use("/branches", branchRouter);
   v1.use("/audit-logs", auditRouter);

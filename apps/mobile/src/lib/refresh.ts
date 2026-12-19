@@ -10,7 +10,7 @@ import { onEdit } from "./form-activity";
  */
 const GROUPS = {
   /** Booking, rescheduling, cancelling, status changes, walk-ins, the day planner. A booking drafts a bill, and a cancel removes it, so the bill lists refresh too. */
-  appointments: ["appointments", "appointment", "planner", "calendar", "availability", "availability-summary", "sessions", "session", "home-visits", "patient", "patients", "plans", "plan", "patient-packages", "invoices", "invoice", "dashboard", "report"],
+  appointments: ["appointments", "appointment", "planner", "calendar", "availability", "availability-summary", "sessions", "session", "home-visits", "patient", "patients", "plans", "plan", "patient-packages", "invoices", "invoice", "dashboard", "report", "reminders"],
   /** Registering or editing a patient. */
   patients: ["patients", "patient", "progress", "planner", "appointments", "appointment", "dashboard"],
   /** Consultations, treatment plans, therapy sessions, daily progress. */
@@ -29,6 +29,8 @@ const GROUPS = {
   attendance: ["attendance"],
   /** My notification switches. */
   preferences: ["notification-prefs"],
+  /** Patient visit reminders sent (or undone) from the Reminders screen. */
+  reminders: ["reminders"],
   /** Clinic settings (fees, hours). */
   settings: ["settings", "treatment-prices", "dashboard", "invoice-preview"],
 } as const;

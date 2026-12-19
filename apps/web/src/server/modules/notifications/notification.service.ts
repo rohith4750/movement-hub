@@ -102,7 +102,8 @@ async function sendWhatsApp(phone: string, template: string, payload: Record<str
       template: {
         name: template,
         language: { code: "en" },
-        components: [{ type: "body", parameters: Object.values(payload).map((v) => ({ type: "text", text: String(v) })) }],
+        // Keys starting with "_" are bookkeeping (e.g. _appointmentId), not template text.
+        components: [{ type: "body", parameters: Object.entries(payload).filter(([k]) => !k.startsWith("_")).map(([, v]) => ({ type: "text", text: String(v) })) }],
       },
     }),
   });

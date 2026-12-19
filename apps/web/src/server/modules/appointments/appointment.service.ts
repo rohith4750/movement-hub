@@ -157,11 +157,8 @@ export async function afterBooked(appointmentId: string) {
     body: `${patientName(a.patient)} · ${when}`,
     route: `/appointment/${a.id}`,
   });
-  const settings = await prisma.hospitalSetting.findUnique({ where: { branchId: a.branchId } });
-  const reminderAt = new Date(a.startAt.getTime() - (settings?.reminderHoursBefore ?? 24) * 3_600_000);
-  if (reminderAt > new Date()) {
-    await notifyPatient(a.patientId, "APPOINTMENT_REMINDER", "appointment_reminder", { appointmentNo: a.appointmentNo, when }, reminderAt);
-  }
+  // The patient's reminder is not queued here: the evening-before job (modules/reminders) reads tomorrow's bookings
+  // when it runs, so a visit moved or cancelled after booking never gets a reminder with an out-of-date time.
 }
 
 /**

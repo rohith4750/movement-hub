@@ -27,6 +27,10 @@
     {
       "path": "/api/v1/cron/eveningWrap",
       "schedule": "45 14 * * *"
+    },
+    {
+      "path": "/api/v1/cron/visitReminders",
+      "schedule": "30 12 * * *"
     }
   ]
 }

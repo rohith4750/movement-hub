@@ -53,7 +53,7 @@ export function initSentry() {
 }
 
 /** Wraps the root layout so render crashes are reported (a no-op while Sentry is off). */
-export function withCrashReporting<P extends object>(Root: ComponentType<P>): ComponentType<P> {
+export function withCrashReporting(Root: ComponentType<Record<string, unknown>>): ComponentType<Record<string, unknown>> {
   return sentryOn ? Sentry.wrap(Root) : Root;
 }
 

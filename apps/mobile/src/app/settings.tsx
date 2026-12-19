@@ -20,7 +20,6 @@ interface Settings {
   homeVisitFee: string;
   travelChargePerKm: string;
   cancellationHours: number;
-  reminderHoursBefore: number;
   invoicePrefix: string;
   branchId: string;
   branch: Clinic;
@@ -39,7 +38,7 @@ interface Clinic {
 }
 type ClinicForm = Record<"name" | "address" | "city" | "state" | "pincode" | "phone" | "email" | "gstin", string>;
 const toClinicForm = (b: Clinic): ClinicForm => ({ name: b.name, address: b.address, city: b.city, state: b.state, pincode: b.pincode, phone: b.phone ?? "", email: b.email ?? "", gstin: b.gstin ?? "" });
-type Form = Record<"consultationFee" | "therapySessionFee" | "homeVisitFee" | "travelChargePerKm" | "gstPercent" | "defaultSlotMinutes" | "openingTime" | "closingTime" | "cancellationHours" | "reminderHoursBefore" | "invoicePrefix", string>;
+type Form = Record<"consultationFee" | "therapySessionFee" | "homeVisitFee" | "travelChargePerKm" | "gstPercent" | "defaultSlotMinutes" | "openingTime" | "closingTime" | "cancellationHours" | "invoicePrefix", string>;
 
 const TIMES: Option[] = Array.from({ length: 24 * 4 }, (_, i) => {
   const m = i * 15;
@@ -59,7 +58,6 @@ const toForm = (s: Settings): Form => ({
   openingTime: s.openingTime,
   closingTime: s.closingTime,
   cancellationHours: String(s.cancellationHours),
-  reminderHoursBefore: String(s.reminderHoursBefore),
   invoicePrefix: s.invoicePrefix,
 });
 
@@ -78,7 +76,6 @@ function formErrors(f: Form): Record<string, string | undefined> {
     gstPercent: amountProblem(f.gstPercent, "GST") ?? (Number(f.gstPercent) > 28 ? "GST can't be more than 28%" : undefined),
     closingTime: f.openingTime >= f.closingTime ? "Must be after opening" : undefined,
     cancellationHours: hours(f.cancellationHours, 0, 72),
-    reminderHoursBefore: hours(f.reminderHoursBefore, 1, 72),
     invoicePrefix: !prefix ? "Invoice prefix is required" : prefix.length > 10 ? "Use 10 characters or fewer" : undefined,
   };
 }
@@ -113,7 +110,6 @@ function SettingsForm() {
         openingTime: form.openingTime,
         closingTime: form.closingTime,
         cancellationHours: Number(form.cancellationHours),
-        reminderHoursBefore: Number(form.reminderHoursBefore),
         invoicePrefix: form.invoicePrefix.trim(),
       }),
     { refresh: ["settings"], onSuccess: () => setDraft(null) },
@@ -157,10 +153,9 @@ function SettingsForm() {
               <View style={{ flex: 1 }}><SelectField label="Closing" required error={err("closingTime")} value={f.closingTime} options={TIMES} onChange={(t) => set("closingTime", t)} /></View>
             </Row>
             <SelectField label="Default slot length" required value={f.defaultSlotMinutes} options={SLOTS} onChange={(t) => set("defaultSlotMinutes", t)} />
-            <Row gap={space.sm} style={{ alignItems: "flex-start" }}>
-              <View style={{ flex: 1 }}><Field label="Cancel up to (hours before)" required error={err("cancellationHours")}><Input value={f.cancellationHours} onChangeText={(t) => set("cancellationHours", t.replace(/\D/g, ""))} onBlur={() => mark("cancellationHours")} invalid={!!err("cancellationHours")} keyboardType="number-pad" /></Field></View>
-              <View style={{ flex: 1 }}><Field label="Reminder (hours before)" required error={err("reminderHoursBefore")}><Input value={f.reminderHoursBefore} onChangeText={(t) => set("reminderHoursBefore", t.replace(/\D/g, ""))} onBlur={() => mark("reminderHoursBefore")} invalid={!!err("reminderHoursBefore")} keyboardType="number-pad" /></Field></View>
-            </Row>
+            <Field label="Cancel up to (hours before)" required error={err("cancellationHours")}><Input value={f.cancellationHours} onChangeText={(t) => set("cancellationHours", t.replace(/\D/g, ""))} onBlur={() => mark("cancellationHours")} invalid={!!err("cancellationHours")} keyboardType="number-pad" /></Field>
+            {/* Patient reminders are no longer "N hours before": they go out the evening before (modules/reminders on the API). */}
+            <Muted style={{ fontSize: 12 }}>Visit reminders are sent on WhatsApp the evening before. See More → Visit reminders.</Muted>
           </Card>
 
           <SectionTitle>Invoices</SectionTitle>
