@@ -52,6 +52,18 @@ async function assertPackageUsable(tx: Tx, patientPackageId: string, patientId: 
   return pkg;
 }
 
+/** Statuses that don't count as the patient having had (or having booked) a visit. */
+const NOT_HELD: AppointmentStatus[] = ["CANCELLED", "NO_SHOW", "RESCHEDULED"];
+
+/**
+ * A patient gets one First Consultation. One that was cancelled, missed or moved (the moved-to copy counts instead)
+ * doesn't count, so it can be booked again. An admin can still change a visit's type afterwards.
+ */
+export async function hasFirstConsultation(db: Prisma.TransactionClient | typeof prisma, patientId: string) {
+  const found = await db.appointment.findFirst({ where: { patientId, type: "INITIAL_CONSULTATION", status: { notIn: NOT_HELD } }, select: { id: true } });
+  return !!found;
+}
+
 /** Core booking. Must run inside a transaction. */
 export async function bookInTx(tx: Prisma.TransactionClient, input: BookInput, bookedById: string) {
   const walkIn = input.source === "WALK_IN";
@@ -65,6 +77,10 @@ export async function bookInTx(tx: Prisma.TransactionClient, input: BookInput, b
     where: { patientId: patient.id, status: { in: ["SCHEDULED", "CONFIRMED", "CHECKED_IN", "IN_PROGRESS"] }, startAt: { lt: slot.endAt }, endAt: { gt: slot.startAt } },
   });
   if (clash) throw conflict("PATIENT_DOUBLE_BOOKED", `Patient already has appointment ${clash.appointmentNo} at this time`);
+
+  if (input.type === "INITIAL_CONSULTATION" && (await hasFirstConsultation(tx, patient.id))) {
+    throw conflict("FIRST_CONSULTATION_EXISTS", "This patient already has a First Consultation. Book a follow-up instead, or ask an admin to change the visit type.");
+  }
 
   if (input.type === "THERAPY_SESSION" && !input.treatmentPlanId) throw badRequest("treatmentPlanId is required for therapy sessions");
   let plan = null;

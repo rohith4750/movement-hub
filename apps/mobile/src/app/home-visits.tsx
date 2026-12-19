@@ -9,7 +9,7 @@ import { Badge, Button, Card, Empty, ErrorBox, KeyValue, Loading, Muted, Row, Sc
 import { api } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth";
 import { confirm } from "@/lib/confirm";
-import { addDays, date, fullName, inr, time, today } from "@/lib/format";
+import { addDays, addressLine, date, fullName, inr, time, today } from "@/lib/format";
 import { qk } from "@/lib/query-keys";
 import { useAction } from "@/lib/refresh";
 import { colors, space } from "@/theme";
@@ -22,6 +22,8 @@ interface Visit {
   checkInAt: string | null;
   checkOutAt: string | null;
   notes: string | null;
+  painScore?: number | null;
+  assessment?: string | null;
   patient: { id: string; patientCode: string; firstName: string; lastName: string | null; phone: string };
   therapist: { id: string; user: { name: string; phone: string } };
   address: { line1: string; line2: string | null; landmark: string | null; city: string; pincode: string; latitude: string | null; longitude: string | null };
@@ -85,7 +87,7 @@ function VisitList() {
   const openMap = (v: Visit) => {
     const url = v.address.latitude && v.address.longitude
       ? `https://www.google.com/maps/search/?api=1&query=${v.address.latitude},${v.address.longitude}`
-      : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${v.address.line1}, ${v.address.city} ${v.address.pincode}`)}`;
+      : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addressLine(v.address))}`;
     Linking.openURL(url).catch(() => setNotice("Couldn't open maps on this device."));
   };
 
@@ -154,9 +156,7 @@ function VisitList() {
                 <Row gap={6} style={{ alignItems: "flex-start" }}>
                   <Ionicons name="location-outline" size={15} color={colors.navy500} style={{ marginTop: 2 }} />
                   <Text style={[styles.addr]}>
-                    {v.address.line1}
-                    {v.address.line2 ? `, ${v.address.line2}` : ""}
-                    {v.address.landmark ? ` (near ${v.address.landmark})` : ""}, {v.address.city} {v.address.pincode}
+                    {addressLine(v.address)}
                   </Text>
                 </Row>
               </Pressable>
@@ -181,7 +181,18 @@ function VisitList() {
                     <Button title={assigned ? "Check out & complete (with GPS)" : "Mark completed"} icon="checkmark-done-outline" onPress={() => go("check-out")} loading={busy} disabled={step.isPending} />
                   ) : null}
                 </View>
-              ) : !mine && user?.role === "PHYSIOTHERAPIST" && ["SCHEDULED", "EN_ROUTE", "CHECKED_IN"].includes(v.status) ? (
+              ) : null}
+              {mine && ["CHECKED_IN", "COMPLETED"].includes(v.status) ? (
+                <Button
+                  title={v.painScore != null || v.assessment ? `Pain ${v.painScore ?? "–"}/10 · edit assessment` : "Record pain & assessment"}
+                  variant="ghost"
+                  small
+                  icon="pulse-outline"
+                  onPress={() => router.push({ pathname: "/appointment/[id]", params: { id: v.appointment.id } })}
+                  style={{ alignSelf: "flex-start" }}
+                />
+              ) : null}
+              {!mine && user?.role === "PHYSIOTHERAPIST" && ["SCHEDULED", "EN_ROUTE", "CHECKED_IN"].includes(v.status) ? (
                 <Muted style={{ fontSize: 12 }}>Assigned to {v.therapist.user.name}.</Muted>
               ) : null}
             </Card>

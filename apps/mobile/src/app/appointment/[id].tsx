@@ -5,6 +5,8 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Linking, Pressable, View } from "react-native";
 import { goBack, SelectField, Sheet } from "@/components/form";
+import { PriceTable } from "@/components/price-table";
+import { VisitAssessmentCard } from "@/components/visit-assessment";
 import { ActionTile, Avatar, Badge, Button, Card, Chips, ErrorBox, Field, FormProblem, H2, Input, KeyValue, Loading, Muted, Row, Screen, Text, TileGrid, TopBar } from "@/components/ui";
 import { api, fieldErrors } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth";
@@ -13,9 +15,9 @@ import { date, dateTime, fullName, inr, label, time } from "@/lib/format";
 import { useActivePlans, useConsultation, useConsultationHistory } from "@/lib/queries";
 import { qk } from "@/lib/query-keys";
 import { forget, refresh, useAction } from "@/lib/refresh";
-import type { Appointment, AppointmentType } from "@/lib/types";
+import type { Appointment, AppointmentType, PlanDetail } from "@/lib/types";
 import { choose, minLen, useValidation } from "@/lib/validation";
-import { colors, radius, space } from "@/theme";
+import { colors, space } from "@/theme";
 
 type Detail = Appointment & {
   history: { id: string; toStatus: string; fromStatus: string | null; note: string | null; createdAt: string }[];
@@ -24,9 +26,9 @@ type Detail = Appointment & {
 };
 
 const EDIT_TYPES: { value: AppointmentType; label: string }[] = [
-  { value: "INITIAL_CONSULTATION", label: "First consultation" },
-  { value: "FOLLOW_UP_CONSULTATION", label: "Follow-up" },
-  { value: "THERAPY_SESSION", label: "Therapy session" },
+  { value: "INITIAL_CONSULTATION", label: "First Consultation" },
+  { value: "THERAPY_SESSION", label: "Therapy session (In Hub)" },
+  { value: "FOLLOW_UP_CONSULTATION", label: "Follow up" },
 ];
 const STARTED = ["COMPLETED", "IN_PROGRESS", "CHECKED_IN"];
 const CLOSED = ["CANCELLED", "NO_SHOW", "RESCHEDULED", "COMPLETED"];
@@ -55,6 +57,14 @@ export default function AppointmentDetail() {
   // The bill drafted for this visit when it was booked (one entry per bill, not per line).
   const canSeeBills = hasRole(user, "ADMIN", "RECEPTIONIST", "ACCOUNTANT");
   const bills = canSeeBills && a && a.invoiceItems ? Array.from(new Map(a.invoiceItems.map((x) => [x.invoice.id, x.invoice])).values()) : [];
+
+  /* ── consultation visits: patient details, diagnosis & treatment plan, then the plan's price declaration ── */
+  const consultPlan = a && a.consultation && a.consultation.treatmentPlan ? a.consultation.treatmentPlan : null;
+  const planRef = consultPlan ?? (a ? a.treatmentPlan : null);
+  const planId = planRef ? planRef.id : "";
+  const plan = useQuery({ queryKey: qk.plan(planId), queryFn: () => api.get<PlanDetail>(`/treatment-plans/${planId}`), enabled: !!planId && !!a && isConsult });
+  const canPrice = hasRole(user, "ADMIN", "RECEPTIONIST", "PHYSIOTHERAPIST") && !!plan.data && ["DRAFT", "ACTIVE"].includes(plan.data.status);
+  const pricesDeclared = !!plan.data && plan.data.items.some((i) => i.price != null);
 
   /* ── consultation notes ── */
   const consult = useConsultation(a?.consultation && canClinical ? a.consultation.id : undefined);
@@ -111,40 +121,19 @@ export default function AppointmentDetail() {
   };
 
   const [consultOpen, setConsultOpen] = useState(false);
-  const [c, setC] = useState({ chiefComplaint: "", symptoms: "", historyOfIllness: "", clinicalImpression: "", recommendations: "", observations: "", painScore: 0, painLocation: "", diagnosis: "" });
+  // The consultation records only the diagnosis; editing it keeps whatever else an older consultation has.
+  const [c, setC] = useState({ painScore: null as number | null, diagnosis: "" });
   const openConsult = () => {
     const d = consult.data;
     if (!d) return;
-    setC({
-      chiefComplaint: d.chiefComplaint ?? "",
-      symptoms: d.symptoms ?? "",
-      historyOfIllness: d.historyOfIllness ?? "",
-      clinicalImpression: d.clinicalImpression ?? "",
-      recommendations: d.recommendations ?? "",
-      observations: d.assessment?.observations ?? "",
-      painScore: d.assessment?.painScore ?? 0,
-      painLocation: d.assessment?.painLocation ?? "",
-      diagnosis: d.assessment?.diagnosis ?? "",
-    });
+    setC({ painScore: d.assessment ? d.assessment.painScore : null, diagnosis: d.assessment ? d.assessment.diagnosis ?? "" : "" });
     saveConsult.reset();
     setConsultOpen(true);
   };
   const saveConsult = useAction(
     async () => {
       const cid = consultationId;
-      await api.patch(`/consultations/${cid}`, {
-        chiefComplaint: c.chiefComplaint.trim() || undefined,
-        symptoms: c.symptoms.trim() || undefined,
-        historyOfIllness: c.historyOfIllness.trim() || undefined,
-        clinicalImpression: c.clinicalImpression.trim() || undefined,
-        recommendations: c.recommendations.trim() || undefined,
-      });
-      await api.put(`/consultations/${cid}/assessment`, {
-        painScore: c.painScore,
-        painLocation: c.painLocation.trim() || undefined,
-        observations: c.observations.trim() || undefined,
-        diagnosis: c.diagnosis.trim() || undefined,
-      });
+      await api.put(`/consultations/${cid}/assessment`, { ...(c.painScore != null ? { painScore: c.painScore } : {}), diagnosis: c.diagnosis.trim() || undefined });
     },
     { refresh: ["clinical"], onSuccess: () => setConsultOpen(false) },
   );
@@ -202,29 +191,52 @@ export default function AppointmentDetail() {
               <Ionicons name="person-outline" size={18} color={colors.gold700} />
               <Text style={{ flex: 1 }}>Physio: {a.therapist.user.name}</Text>
             </Row>
-          </Card>
-
-          <Card>
-            <Button title={`Call ${a.patient.phone}`} variant="ghost" small icon="call-outline" onPress={() => Linking.openURL(`tel:${a.patient.phone}`)} style={{ alignSelf: "flex-start" }} />
-            <KeyValue k="Booking no." v={a.appointmentNo} />
-            {a.treatmentPlan ? (
-              <Pressable onPress={() => router.push({ pathname: "/plan/[id]", params: { id: a.treatmentPlan!.id } })} accessibilityRole="button">
-                <KeyValue k="Plan" v={a.treatmentPlan.title} vStyle={{ color: colors.gold700 }} />
+            {isConsult ? (
+              <Pressable onPress={() => Linking.openURL(`tel:${a.patient.phone}`)} accessibilityRole="link" accessibilityLabel={`Call ${a.patient.phone}`}>
+                <Row gap={space.sm}>
+                  <Ionicons name="call-outline" size={18} color={colors.gold700} />
+                  <Text style={{ flex: 1, color: colors.navy600, textDecorationLine: "underline" }}>{a.patient.phone}</Text>
+                </Row>
               </Pressable>
             ) : null}
-            <View style={{ marginTop: space.xs }}>
-              <Muted style={{ fontSize: 12 }}>Notes</Muted>
-              <Text>{a.notes || "—"}</Text>
-            </View>
           </Card>
 
+          {/* A consultation shows only the patient's details, then diagnosis & plan and its prices. */}
+          {!isConsult ? (
+            <Card>
+              <Button title={`Call ${a.patient.phone}`} variant="ghost" small icon="call-outline" onPress={() => Linking.openURL(`tel:${a.patient.phone}`)} style={{ alignSelf: "flex-start" }} />
+              <KeyValue k="Booking no." v={a.appointmentNo} />
+              {a.treatmentPlan ? (
+                <Pressable onPress={() => router.push({ pathname: "/plan/[id]", params: { id: a.treatmentPlan!.id } })} accessibilityRole="button">
+                  <KeyValue k="Plan" v={a.treatmentPlan.title} vStyle={{ color: colors.gold700 }} />
+                </Pressable>
+              ) : null}
+              <View style={{ marginTop: space.xs }}>
+                <Muted style={{ fontSize: 12 }}>Notes</Muted>
+                <Text>{a.notes || "—"}</Text>
+              </View>
+            </Card>
+          ) : null}
+
+          {/* A home visit's pain score and assessment for the day (a therapy session records them on its session screen) */}
+          {a.homeVisit && (canClinical || isFrontDesk) ? (
+            <VisitAssessmentCard
+              homeVisitId={a.homeVisit.id}
+              painScore={a.homeVisit.painScore ?? null}
+              assessment={a.homeVisit.assessment ?? null}
+              canEdit={hasRole(user, "PHYSIOTHERAPIST", "ADMIN") && !["CANCELLED", "NO_SHOW", "RESCHEDULED"].includes(a.status)}
+            />
+          ) : null}
+
           {/* What this visit costs, changeable until the bill is issued */}
-          {isFrontDesk ? <VisitChargeCard appointmentId={a.id} /> : null}
+          {isFrontDesk && !isConsult ? <VisitChargeCard appointmentId={a.id} /> : null}
 
           {/* The bill for this visit: drafted automatically at booking, for the front desk to check, edit and issue */}
-          {bills.map((b) => (
-            <BillCard key={b.id} bill={b} />
-          ))}
+          {!isConsult
+            ? bills.map((b) => (
+                <BillCard key={b.id} bill={b} />
+              ))
+            : null}
 
           <ErrorBox error={act.error} />
 
@@ -254,7 +266,7 @@ export default function AppointmentDetail() {
             <Card>
               <Row style={{ justifyContent: "space-between" }}>
                 <Row gap={6} style={{ flex: 1 }}>
-                  <H2>Consultation notes</H2>
+                  <H2>{isConsult ? "Diagnosis & treatment plan" : "Consultation notes"}</H2>
                   {isDraft ? <Badge status="DRAFT" text="Draft" /> : null}
                 </Row>
                 {consult.data && !isDraft ? <Button title="Edit" variant="ghost" small icon="create-outline" onPress={openConsult} /> : null}
@@ -273,7 +285,7 @@ export default function AppointmentDetail() {
               ) : consult.data ? (
                 <>
                   <KeyValue k="Complaint" v={consult.data.chiefComplaint || "—"} />
-                  {consult.data.assessment ? <KeyValue k="Pain" v={`${consult.data.assessment.painScore}/10${consult.data.assessment.painLocation ? ` · ${consult.data.assessment.painLocation}` : ""}`} /> : null}
+                  {consult.data.assessment && consult.data.assessment.painScore != null ? <KeyValue k="Pain" v={`${consult.data.assessment.painScore}/10${consult.data.assessment.painLocation ? ` · ${consult.data.assessment.painLocation}` : ""}`} /> : null}
                   {consult.data.symptoms ? <NoteLine k="Symptoms" v={consult.data.symptoms} /> : null}
                   {consult.data.historyOfIllness ? <NoteLine k="History" v={consult.data.historyOfIllness} /> : null}
                   {consult.data.clinicalImpression ? <NoteLine k="Impression" v={consult.data.clinicalImpression} /> : null}
@@ -282,6 +294,26 @@ export default function AppointmentDetail() {
                   {consult.data.assessment?.diagnosis ? <NoteLine k="Diagnosis" v={consult.data.assessment.diagnosis} /> : null}
                 </>
               ) : null}
+              {planRef ? <PlanLink id={planRef.id} title={planRef.title} /> : null}
+            </Card>
+          ) : null}
+
+          {/* Staff who don't see the clinical notes still see which plan came out of it. */}
+          {isConsult && !(a.consultation && canClinical) ? (
+            <Card>
+              <H2>Diagnosis & treatment plan</H2>
+              {planRef ? <PlanLink id={planRef.id} title={planRef.title} /> : <Muted>{a.consultation ? "Consultation written; no plan yet." : "Not written yet."}</Muted>}
+            </Card>
+          ) : null}
+
+          {/* Price declaration: after the plan is declared */}
+          {isConsult && planId ? (
+            <Card style={{ gap: space.sm }}>
+              <Row style={{ justifyContent: "space-between" }}>
+                <H2>Price declaration</H2>
+                {canPrice ? <Button title={pricesDeclared ? "Edit" : "Declare"} variant="ghost" small icon="pricetags-outline" onPress={() => router.push({ pathname: "/plan/prices/[id]", params: { id: planId } })} /> : null}
+              </Row>
+              {plan.isLoading ? <Loading /> : plan.error ? <ErrorBox error={plan.error} onRetry={() => plan.refetch()} /> : plan.data ? <PriceTable items={plan.data.items} /> : null}
             </Card>
           ) : null}
 
@@ -313,7 +345,7 @@ export default function AppointmentDetail() {
             </View>
           ) : null}
 
-          {a.history?.length ? (
+          {!isConsult && a.history?.length ? (
             <Card>
               <H2>History</H2>
               {a.history.map((h) => (
@@ -329,7 +361,7 @@ export default function AppointmentDetail() {
           ) : null}
 
           {/* Edit appointment sheet */}
-          <EditAppointmentSheet key={`edit-${editRun}`} a={a} open={editOpen} canEditBooking={canEditBooking} onClose={() => setEditOpen(false)} />
+          <EditAppointmentSheet key={`edit-${editRun}`} a={a} open={editOpen} canEditBooking={canEditBooking} canChangeType={isAdmin} onClose={() => setEditOpen(false)} />
 
           {/* Consultation edit history */}
           <Sheet open={historyOpen} onClose={() => setHistoryOpen(false)} title="Consultation history">
@@ -356,19 +388,9 @@ export default function AppointmentDetail() {
           <Sheet
             open={consultOpen}
             onClose={() => setConsultOpen(false)}
-            title="Consultation notes"
-            footer={<Button title="Save consultation" icon="save-outline" onPress={() => saveConsult.mutate()} loading={saveConsult.isPending} />}
+            title="Diagnosis"
+            footer={<Button title="Save diagnosis" icon="save-outline" onPress={() => saveConsult.mutate()} loading={saveConsult.isPending} />}
           >
-            <Field label="Chief complaint"><Input value={c.chiefComplaint} onChangeText={(t) => setC({ ...c, chiefComplaint: t })} maxLength={500} /></Field>
-            <Field label="Symptoms"><Input value={c.symptoms} onChangeText={(t) => setC({ ...c, symptoms: t })} multiline /></Field>
-            <Field label="History of present illness"><Input value={c.historyOfIllness} onChangeText={(t) => setC({ ...c, historyOfIllness: t })} multiline /></Field>
-            <Field label="Clinical impression"><Input value={c.clinicalImpression} onChangeText={(t) => setC({ ...c, clinicalImpression: t })} multiline /></Field>
-            <Field label="Recommendations"><Input value={c.recommendations} onChangeText={(t) => setC({ ...c, recommendations: t })} multiline /></Field>
-            <Field label="Observations"><Input value={c.observations} onChangeText={(t) => setC({ ...c, observations: t })} multiline /></Field>
-            <Field label={`Pain score: ${c.painScore}/10`}>
-              <PainScale value={c.painScore} onChange={(n) => setC({ ...c, painScore: n })} />
-            </Field>
-            <Field label="Pain location"><Input value={c.painLocation} onChangeText={(t) => setC({ ...c, painLocation: t })} /></Field>
             <Field label="Diagnosis"><Input value={c.diagnosis} onChangeText={(t) => setC({ ...c, diagnosis: t })} multiline maxLength={1000} placeholder="e.g. Lumbar disc prolapse L4–L5" /></Field>
             <ErrorBox error={saveConsult.error} />
           </Sheet>
@@ -402,7 +424,7 @@ function CancelVisitCard({ id, onClose }: { id: string; onClose: () => void }) {
  * Edit a booking (visit type, treatment plan, notes). The parent gives it a new key every time it is opened, so the
  * form and its validation messages always start fresh. A therapy session needs a treatment plan.
  */
-function EditAppointmentSheet({ a, open, canEditBooking, onClose }: { a: Detail; open: boolean; canEditBooking: boolean; onClose: () => void }) {
+function EditAppointmentSheet({ a, open, canEditBooking, canChangeType, onClose }: { a: Detail; open: boolean; canEditBooking: boolean; canChangeType: boolean; onClose: () => void }) {
   const startPlanId = a.treatmentPlan ? a.treatmentPlan.id : "";
   const [form, setForm] = useState<{ type: AppointmentType; planId: string; notes: string }>({ type: a.type, planId: startPlanId, notes: a.notes ?? "" });
   const plans = useActivePlans(open && canEditBooking ? a.patient.id : undefined);
@@ -411,7 +433,8 @@ function EditAppointmentSheet({ a, open, canEditBooking, onClose }: { a: Detail;
     () =>
       api.patch(`/appointments/${a.id}`, {
         notes: form.notes.trim() || null,
-        ...(canEditBooking ? { type: form.type, treatmentPlanId: form.type === "INITIAL_CONSULTATION" ? null : form.planId || null } : {}),
+        // Only an admin changes the visit type (the API checks too); others can still change the plan.
+        ...(canEditBooking ? { ...(canChangeType ? { type: form.type } : {}), treatmentPlanId: form.type === "INITIAL_CONSULTATION" ? null : form.planId || null } : {}),
       }),
     { refresh: ["appointments"], onSuccess: onClose },
   );
@@ -435,9 +458,13 @@ function EditAppointmentSheet({ a, open, canEditBooking, onClose }: { a: Detail;
     >
       {canEditBooking ? (
         <>
-          <Field label="Visit type">
-            <Chips<AppointmentType> value={form.type} onChange={(t) => setForm({ ...form, type: t })} options={EDIT_TYPES} />
-          </Field>
+          {canChangeType ? (
+            <Field label="Visit type">
+              <Chips<AppointmentType> value={form.type} onChange={(t) => setForm({ ...form, type: t })} options={EDIT_TYPES} />
+            </Field>
+          ) : (
+            <Muted style={{ fontSize: 12 }}>Visit type: {EDIT_TYPES.find((t) => t.value === form.type)?.label ?? form.type} · only an admin can change it.</Muted>
+          )}
           {form.type !== "INITIAL_CONSULTATION" ? (
             plans.isLoading ? (
               <Loading />
@@ -506,23 +533,11 @@ function NoteLine({ k, v }: { k: string; v: string }) {
   );
 }
 
-function PainScale({ value, onChange }: { value: number; onChange: (n: number) => void }) {
+/** The plan that came out of the consultation; opens the plan. */
+function PlanLink({ id, title }: { id: string; title: string }) {
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-      {Array.from({ length: 11 }, (_, n) => {
-        const on = n === value;
-        const hue = n <= 3 ? colors.success : n <= 6 ? colors.warning : colors.danger;
-        return (
-          <Pressable
-            key={n}
-            onPress={() => onChange(n)}
-            accessibilityLabel={`Pain ${n}`}
-            style={{ width: 34, height: 34, borderRadius: radius.sm, borderWidth: 1, borderColor: on ? hue : colors.border, backgroundColor: on ? hue : colors.white, alignItems: "center", justifyContent: "center" }}
-          >
-            <Text weight="semibold" style={{ fontSize: 13, color: on ? colors.white : colors.navy700 }}>{n}</Text>
-          </Pressable>
-        );
-      })}
-    </View>
+    <Pressable onPress={() => router.push({ pathname: "/plan/[id]", params: { id } })} accessibilityRole="button">
+      <KeyValue k="Plan" v={`${title} ›`} vStyle={{ color: colors.gold700 }} />
+    </Pressable>
   );
 }

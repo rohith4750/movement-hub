@@ -175,6 +175,41 @@ export async function updateDraftInvoice(tx: Tx, invoiceId: string, input: Invoi
  * Nothing is drafted when the visit is already on a bill, is paid for by a package, or the clinic has
  * not set a price yet (a bill of zero would be noise). Returns the draft, or null when none was made.
  */
+/** Visits that don't count when numbering the days of a plan. */
+const NOT_HELD_VISIT = ["CANCELLED", "RESCHEDULED", "NO_SHOW"] as const;
+
+/**
+ * The bill lines a plan's price declaration gives one visit, or null when the plan has no declared prices (then the
+ * clinic's price list is used, as before). A therapy is billed on a visit at its place (In Hub for a therapy session,
+ * Home for a home visit) while the visit's day number at that place is within the therapy's days.
+ */
+async function declaredLines(tx: Tx, a: { id: string; type: string; startAt: Date; treatmentPlanId: string | null }) {
+  if (!a.treatmentPlanId || (a.type !== "THERAPY_SESSION" && a.type !== "HOME_VISIT")) return null;
+  const priced = await tx.treatmentPlanItem.findMany({ where: { treatmentPlanId: a.treatmentPlanId, price: { not: null } }, orderBy: { sortOrder: "asc" } });
+  if (!priced.length) return null;
+  const place = a.type === "HOME_VISIT" ? "HOME" : "IN_HUB";
+  const earlier = await tx.appointment.count({
+    where: {
+      treatmentPlanId: a.treatmentPlanId,
+      type: a.type as "THERAPY_SESSION" | "HOME_VISIT",
+      status: { notIn: [...NOT_HELD_VISIT] },
+      OR: [{ startAt: { lt: a.startAt } }, { startAt: a.startAt, id: { lt: a.id } }],
+    },
+  });
+  const day = earlier + 1;
+  const lines = priced
+    .filter((i) => (i.place ?? "IN_HUB") === place && (i.days == null || day <= i.days))
+    .map((i) => {
+      const price = Number(i.price);
+      return {
+        item: { type: (a.type === "HOME_VISIT" ? "HOME_VISIT" : "THERAPY_SESSION") as InvoiceItemType, description: i.name, quantity: 1, unitPrice: price, discount: Math.min(Number(i.discount), price) },
+        reason: Number(i.discount) > 0 ? i.discountReason?.trim() || null : null,
+      };
+    });
+  const reasons = [...new Set(lines.map((l) => l.reason).filter((r): r is string => !!r))];
+  return { items: lines.map((l) => l.item), discountReason: reasons.length ? reasons.join("; ").slice(0, 300) : undefined };
+}
+
 export async function draftInvoiceForAppointment(appointmentId: string) {
   return prisma.$transaction(async (tx) => {
     const a = await tx.appointment.findUnique({
@@ -193,7 +228,11 @@ export async function draftInvoiceForAppointment(appointmentId: string) {
     if (!settings) return null;
 
     let items: InvoiceItemInput[] = [];
-    if (a.type === "THERAPY_SESSION") {
+    // The plan's price declaration, when there is one, decides what each session costs.
+    const declared = await declaredLines(tx, a);
+    if (declared) {
+      items = declared.items;
+    } else if (a.type === "THERAPY_SESSION") {
       const categories = [...new Set((a.treatmentPlan?.items ?? []).map((i) => i.category))];
       const priced = categories.length
         ? await tx.treatmentPrice.findMany({ where: { category: { in: categories }, isActive: true, price: { gt: 0 } }, orderBy: [{ sortOrder: "asc" }, { category: "asc" }] })
@@ -210,8 +249,28 @@ export async function draftInvoiceForAppointment(appointmentId: string) {
     if (!items.length) return null;
 
     // Billed to the visit's physio (createInvoice finds them from the linked appointment).
-    return createInvoice(tx, { patientId: a.patientId, items }, { id: a.bookedById, role: "ADMIN", therapistId: null });
+    return createInvoice(tx, { patientId: a.patientId, items, discountReason: declared?.discountReason }, { id: a.bookedById, role: "ADMIN", therapistId: null });
   });
+}
+
+/**
+ * After a plan's prices change, redraw the unissued bills of its visits still to come. A visit whose bill was issued
+ * is left alone (it's a financial record). Returns how many visits were redrawn.
+ */
+export async function redraftPlanBills(planId: string) {
+  const visits = await prisma.appointment.findMany({
+    where: { treatmentPlanId: planId, status: { in: ["SCHEDULED", "CONFIRMED", "CHECKED_IN", "IN_PROGRESS"] } },
+    select: { id: true, invoiceItems: { select: { invoice: { select: { status: true, deletedAt: true } } } } },
+    orderBy: { startAt: "asc" },
+  });
+  let redrawn = 0;
+  for (const v of visits) {
+    if (v.invoiceItems.some((i) => i.invoice.status !== "DRAFT" && !i.invoice.deletedAt)) continue;
+    await prisma.$transaction((tx) => discardDraftBills(tx, v.id));
+    await draftInvoiceForAppointment(v.id);
+    redrawn++;
+  }
+  return redrawn;
 }
 
 /**

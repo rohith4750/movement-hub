@@ -13,7 +13,6 @@ import { emailProblem, optionalPhoneProblem, phoneProblem, useValidation } from 
 import { colors, space } from "@/theme";
 
 type Gender = "MALE" | "FEMALE" | "OTHER";
-type PatientType = "REGULAR" | "WALK_IN";
 
 export default function EditPatient() {
   return (
@@ -49,7 +48,6 @@ function EditPatientForm({ patient }: { patient: PatientDetail & { consentGiven?
     emergencyPhone: patient.emergencyPhone ?? "",
   });
   const [gender, setGender] = useState<Gender>((patient.gender as Gender) ?? "OTHER");
-  const [patientType, setPatientType] = useState<PatientType>((patient.patientType as PatientType) ?? "REGULAR");
   const [consent, setConsent] = useState(!!patient.consentGiven);
   const [physio, setPhysio] = useState(patient.primaryTherapistId ?? "");
 
@@ -68,7 +66,6 @@ function EditPatientForm({ patient }: { patient: PatientDetail & { consentGiven?
         firstName: f.firstName.trim() || undefined,
         lastName: f.lastName.trim() || undefined,
         gender,
-        patientType,
         dateOfBirth: f.dateOfBirth || undefined,
         phone: f.phone.trim(),
         email: f.email.trim() || undefined,
@@ -102,9 +99,6 @@ function EditPatientForm({ patient }: { patient: PatientDetail & { consentGiven?
         </Field>
         <Field label="Mobile number" required error={err("phone")}>
           <Input value={f.phone} onChangeText={set("phone")} onBlur={() => mark("phone")} invalid={!!err("phone")} keyboardType="phone-pad" maxLength={18} />
-        </Field>
-        <Field label="Patient type">
-          <Chips<PatientType> value={patientType} onChange={setPatientType} options={[{ value: "REGULAR", label: "Regular" }, { value: "WALK_IN", label: "Walk-in" }]} />
         </Field>
         <Field label="Gender">
           <Chips<Gender> value={gender} onChange={setGender} options={[{ value: "FEMALE", label: "Female" }, { value: "MALE", label: "Male" }, { value: "OTHER", label: "Other" }]} />

@@ -401,12 +401,12 @@ const styles = StyleSheet.create({
 /** The signed-in physio's own therapist id (null for other roles) — the default regular physio for new patients. */
 export const useOwnTherapistId = () => useAuth((s) => (s.user?.role === "PHYSIOTHERAPIST" ? s.user.therapistId ?? "" : ""));
 
-/** "Regular physiotherapist" picker. Value "" = none. */
+/** "Consultant Physiotherapist" picker (stored as the patient's primary therapist). Value "" = none. */
 export function RegularPhysioField({ value, onChange }: { value: string; onChange: (id: string) => void }) {
   const therapists = useTherapists();
   return (
     <SelectField
-      label="Regular physiotherapist"
+      label="Consultant Physiotherapist"
       value={value}
       onChange={onChange}
       placeholder={therapists.isLoading ? "Loading…" : "None"}

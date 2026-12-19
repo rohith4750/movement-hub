@@ -25,8 +25,8 @@ const include = {
   therapist: { select: { id: true, colorTag: true, user: { select: { name: true } } } },
   treatmentPlan: { select: { id: true, title: true } },
   therapySession: { select: { id: true, status: true, sessionNumber: true, patientPackageId: true } },
-  consultation: { select: { id: true } },
-  homeVisit: { select: { id: true, status: true } },
+  consultation: { select: { id: true, treatmentPlan: { select: { id: true, title: true } } } },
+  homeVisit: { select: { id: true, status: true, painScore: true, assessment: true } },
 } satisfies Prisma.AppointmentInclude;
 
 /** Load and check that a patient user owns the appointment. */
@@ -350,6 +350,8 @@ appointmentRouter.patch(
   }),
   handler(async (req, res) => {
     const before = await prisma.appointment.findUniqueOrThrow({ where: { id: req.params.id } });
+    // Only an admin changes a visit's type (e.g. correcting a First Consultation); others can change notes and plan.
+    if (req.body.type && req.body.type !== before.type && req.user!.role !== "ADMIN") throw forbidden("Only an admin can change the visit type");
     const a = await editAppointment(req.params.id, req.body, req.user!.id);
     await audit(req, "UPDATE", "Appointment", a.id, { notes: before.notes, type: before.type, treatmentPlanId: before.treatmentPlanId }, req.body);
     ok(res, await prisma.appointment.findUnique({ where: { id: a.id }, include }));

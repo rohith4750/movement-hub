@@ -668,7 +668,7 @@ model Consultation {
 model ClinicalAssessment {
   id                 String   @id @default(uuid())
   consultationId     String   @unique
-  painScore          Int      // 0–10 (VAS)
+  painScore          Int?     // 0–10 (VAS); optional: a consultation may record only the diagnosis
   painLocation       String?
   painType           String?  // sharp, dull, burning, radiating...
   aggravatingFactors String?
@@ -757,8 +757,21 @@ model TreatmentPlanItem {
   reps            Int?
   durationMinutes Int?
   sortOrder       Int     @default(0)
+  // Price declaration (set after the plan is declared). Price and discount are per session, in rupees.
+  // A session's draft bill uses these lines when any line has a price.
+  days            Int?            // number of sessions this therapy is given (empty = every session)
+  place           TreatmentPlace? // where it is given (empty = In Hub)
+  price           Decimal?        @db.Decimal(10, 2)
+  discount        Decimal         @default(0) @db.Decimal(10, 2)
+  discountReason  String?
 
   treatmentPlan TreatmentPlan @relation(fields: [treatmentPlanId], references: [id], onDelete: Cascade)
+}
+
+/// Where a therapy of a plan is given: at the clinic or at the patient's home.
+enum TreatmentPlace {
+  IN_HUB
+  HOME
 }
 
 // ─────────────────────────── PACKAGES ───────────────────────────
@@ -904,6 +917,9 @@ model HomeVisit {
   checkOutLat   Decimal?        @db.Decimal(9, 6) // physio's GPS at check-out (not the patient's address)
   checkOutLng   Decimal?        @db.Decimal(9, 6)
   notes         String?
+  // The physio's record of the visit: pain score (0–10, VAS) and the assessment for the day.
+  painScore     Int?
+  assessment    String?
   createdAt     DateTime        @default(now())
   updatedAt     DateTime        @updatedAt
 

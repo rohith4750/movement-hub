@@ -13,7 +13,8 @@ export const consultationRouter = Router();
 const json = z.record(z.any());
 
 export const assessmentBody = z.object({
-  painScore: z.number().int().min(0).max(10),
+  // Optional: the consultation screen records only the diagnosis.
+  painScore: z.number().int().min(0).max(10).nullable().optional(),
   painLocation: z.string().optional(),
   painType: z.string().optional(),
   aggravatingFactors: z.string().optional(),

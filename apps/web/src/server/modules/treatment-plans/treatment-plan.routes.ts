@@ -9,6 +9,7 @@ import { dateOnly, todayLocal } from "../../lib/time";
 import { assertPatientAccess, authorize, scopePatient } from "../../middleware/auth";
 import { validate } from "../../middleware/validate";
 import { cancel as cancelAppointment } from "../appointments/appointment.service";
+import { redraftPlanBills } from "../billing/billing.service";
 
 export const treatmentPlanRouter = Router();
 
@@ -21,6 +22,9 @@ const item = z.object({
   reps: z.number().int().positive().optional(),
   durationMinutes: z.number().int().positive().optional(),
   sortOrder: z.number().int().default(0),
+  /** Days this therapy is given (declared with the treatment; also shown on the price declaration). */
+  days: z.number().int().min(1).max(365).optional(),
+  place: z.enum(["IN_HUB", "HOME"]).optional(),
 });
 
 const planBody = z.object({
@@ -47,6 +51,51 @@ const include = {
 const BOOKED: ("SCHEDULED" | "CONFIRMED")[] = ["SCHEDULED", "CONFIRMED"];
 /** Visits happening right now — a plan can't be closed under them. */
 const IN_VISIT: ("CHECKED_IN" | "IN_PROGRESS")[] = ["CHECKED_IN", "IN_PROGRESS"];
+
+/**
+ * The plan's visits as a day-by-day list: Day no. · Session (the therapies given that day) · Therapist · Time slot ·
+ * Visit type, with the pain score and assessment recorded. Cancelled and moved visits are left out; a missed visit is
+ * listed but gets no day number. The therapies of a day follow the price declaration: a therapy is given at its place
+ * (In Hub / Home) on that place's first `days` visits.
+ */
+async function planVisits(planId: string, items: { name: string; place: "IN_HUB" | "HOME" | null; days: number | null }[]) {
+  const visits = await prisma.appointment.findMany({
+    where: { treatmentPlanId: planId, status: { notIn: ["CANCELLED", "RESCHEDULED"] } },
+    orderBy: [{ startAt: "asc" }, { id: "asc" }],
+    select: {
+      id: true,
+      type: true,
+      status: true,
+      startAt: true,
+      endAt: true,
+      therapist: { select: { user: { select: { name: true } } } },
+      therapySession: { select: { id: true, status: true, painBefore: true, painAfter: true, notes: true } },
+      homeVisit: { select: { id: true, status: true, painScore: true, assessment: true } },
+    },
+  });
+  let day = 0;
+  const atPlace = { IN_HUB: 0, HOME: 0 };
+  return visits.map((v) => {
+    const held = v.status !== "NO_SHOW";
+    const place = v.type === "HOME_VISIT" ? "HOME" : "IN_HUB";
+    const n = held ? ++atPlace[place] : 0;
+    const therapies = held ? items.filter((i) => (i.place ?? "IN_HUB") === place && (i.days == null || n <= i.days)).map((i) => i.name) : [];
+    return {
+      id: v.id,
+      dayNo: held ? ++day : null,
+      sessionName: therapies.length ? therapies.join(", ") : v.type === "HOME_VISIT" ? "Home visit" : "Therapy session",
+      therapistName: v.therapist.user.name,
+      startAt: v.startAt,
+      endAt: v.endAt,
+      type: v.type,
+      status: v.status,
+      therapySessionId: v.therapySession?.id ?? null,
+      homeVisitId: v.homeVisit?.id ?? null,
+      painScore: v.therapySession ? (v.therapySession.painAfter ?? v.therapySession.painBefore) : (v.homeVisit?.painScore ?? null),
+      assessment: v.therapySession ? v.therapySession.notes : (v.homeVisit?.assessment ?? null),
+    };
+  });
+}
 
 export async function progressOf(planId: string, prescribed: number) {
   const [completed, upcoming, bookedVisits, lastDone] = await Promise.all([
@@ -206,7 +255,7 @@ treatmentPlanRouter.get(
       include: { ...include, consultation: { include: { assessment: true } }, therapySessions: { orderBy: { sessionNumber: "asc" }, select: { id: true, sessionNumber: true, status: true, painBefore: true, painAfter: true, completedAt: true } } },
     });
     assertPatientAccess(req, plan.patientId);
-    ok(res, { ...plan, progress: await progressOf(plan.id, plan.prescribedSessions) });
+    ok(res, { ...plan, progress: await progressOf(plan.id, plan.prescribedSessions), visits: await planVisits(plan.id, plan.items) });
   }),
 );
 
@@ -482,6 +531,56 @@ treatmentPlanRouter.post(
 );
 
 const itemParams = idParam.extend({ itemId: z.string().uuid() });
+
+/* ─────────────── Price declaration ─────────────── */
+
+const money = z.number().min(0).max(1_000_000);
+const pricesBody = z.object({
+  items: z
+    .array(
+      z.object({
+        id: z.string().uuid(),
+        days: z.number().int().min(1).max(365).nullable(),
+        place: z.enum(["IN_HUB", "HOME"]),
+        price: money.nullable(),
+        discount: money.default(0),
+        discountReason: z.string().trim().max(200).nullable().optional(),
+      }),
+    )
+    .min(1),
+});
+
+/**
+ * Declare what each therapy of the plan costs: days, place, price and discount per session. The unissued bills of the
+ * plan's visits still to come are redrawn with the new prices.
+ */
+treatmentPlanRouter.put(
+  "/:id/prices",
+  authorize("PHYSIOTHERAPIST", "ADMIN", "RECEPTIONIST"),
+  validate({ params: idParam, body: pricesBody }),
+  handler(async (req, res) => {
+    const plan = await prisma.treatmentPlan.findFirstOrThrow({ where: { id: req.params.id, deletedAt: null }, include: { items: true } });
+    if (plan.status === "COMPLETED" || plan.status === "CANCELLED") throw unprocessable("PLAN_CLOSED", "This plan is closed, so its prices can't be changed.");
+    const body = req.body as z.infer<typeof pricesBody>;
+    const known = new Set(plan.items.map((i) => i.id));
+    for (const row of body.items) {
+      if (!known.has(row.id)) throw badRequest("A therapy in the list is not part of this plan");
+      if (row.price != null && row.discount > row.price) throw badRequest("The discount can't be more than the price", "INVALID_DISCOUNT");
+      if (row.discount > 0 && !row.discountReason?.trim()) throw badRequest("Give a reason for the discount", "DISCOUNT_REASON");
+    }
+    await prisma.$transaction(
+      body.items.map((row) =>
+        prisma.treatmentPlanItem.update({
+          where: { id: row.id },
+          data: { days: row.days, place: row.place, price: row.price, discount: row.price == null ? 0 : row.discount, discountReason: row.discount > 0 ? row.discountReason?.trim() || null : null },
+        }),
+      ),
+    );
+    const redrawn = await redraftPlanBills(plan.id);
+    await audit(req, "UPDATE", "TreatmentPlan", plan.id, { prices: plan.items.map((i) => ({ id: i.id, days: i.days, place: i.place, price: i.price, discount: i.discount })) }, { prices: body.items });
+    ok(res, { ...(await prisma.treatmentPlan.findUniqueOrThrow({ where: { id: plan.id }, include })), redrawnBills: redrawn });
+  }),
+);
 
 treatmentPlanRouter.patch(
   "/:id/items/:itemId",

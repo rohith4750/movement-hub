@@ -27,8 +27,9 @@ export interface Appointment {
   therapist: { id: string; colorTag: string | null; user: { name: string } };
   treatmentPlan: { id: string; title: string } | null;
   therapySession: { id: string; status: string; sessionNumber: number | null } | null;
-  consultation: { id: string } | null;
-  homeVisit?: { id: string; status: string } | null;
+  /** The consultation's notes, and the plan declared in it. */
+  consultation: { id: string; treatmentPlan?: { id: string; title: string } | null } | null;
+  homeVisit?: { id: string; status: string; painScore?: number | null; assessment?: string | null } | null;
   /** What the visit costs (staff only; absent from an older API). */
   charge?: VisitCharge | null;
 }
@@ -75,6 +76,8 @@ export interface PatientListItem {
 
 export interface PatientDetail {
   patientType?: PatientType;
+  /** Already has a First Consultation (booked or held): booking no longer offers one. */
+  hasFirstConsultation?: boolean;
   id: string;
   patientCode: string;
   firstName: string;
@@ -143,11 +146,50 @@ export interface TreatmentPlan {
   homeProgram?: string | null;
   createdAt: string;
   therapist: { id: string; user: { name: string } };
-  items: { id: string; category: string; name: string; sets: number | null; reps: number | null }[];
+  items: PlanItem[];
+}
+
+export type TreatmentPlace = "IN_HUB" | "HOME";
+
+/** One therapy of a plan, with its price declaration (price and discount per session, in rupees, as decimal strings). */
+export interface PlanItem {
+  id: string;
+  category: string;
+  name: string;
+  sets: number | null;
+  reps: number | null;
+  /** Sessions this therapy is given (null = every session). Absent from an older API. */
+  days?: number | null;
+  place?: TreatmentPlace | null;
+  price?: string | null;
+  discount?: string;
+  discountReason?: string | null;
+}
+
+/** One visit of a plan, day by day (see planVisits() in the API). */
+export interface PlanVisit {
+  id: string;
+  /** Null for a missed visit. */
+  dayNo: number | null;
+  /** The therapies given that day. */
+  sessionName: string;
+  therapistName: string;
+  startAt: string;
+  endAt: string;
+  type: AppointmentType;
+  status: string;
+  therapySessionId: string | null;
+  homeVisitId: string | null;
+  /** VAS 0–10: pain after the session (else before), or the home visit's pain score. */
+  painScore: number | null;
+  /** The assessment for the day. */
+  assessment: string | null;
 }
 
 export interface PlanDetail extends TreatmentPlan {
   progress: PlanProgress;
+  /** Absent from an older API. */
+  visits?: PlanVisit[];
   therapySessions: { id: string; sessionNumber: number | null; status: string; painBefore: number | null; painAfter: number | null; completedAt: string | null }[];
 }
 
@@ -358,7 +400,7 @@ export interface PlannerBookResult {
 
 export interface Assessment {
   id: string;
-  painScore: number;
+  painScore: number | null;
   painLocation: string | null;
   painType: string | null;
   aggravatingFactors: string | null;

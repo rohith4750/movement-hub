@@ -7,7 +7,7 @@ import { forget, refresh, useAction } from "@/lib/refresh";
 import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Linking, Pressable, View } from "react-native";
-import { QuickPlanForm } from "@/components/clinical-plan-form";
+import { QuickPlanForm } from "@/components/treatment-picker";
 import { ListRow, SectionTitle, Sheet } from "@/components/form";
 import { MedicalHistorySheet, SellPackageSheet, trendOf, usePainProgress } from "@/components/patient-sheets";
 import type { MedicalHistoryEntry } from "@/lib/types";
@@ -15,7 +15,7 @@ import { ActionTile, Avatar, Badge, Button, Card, ErrorBox, H2, KeyValue, Loadin
 import { api } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth";
 import { confirm } from "@/lib/confirm";
-import { addDays, ageYears, clinicDay, date, dateTime, fullName, label, shortDate, time, today } from "@/lib/format";
+import { addDays, addressLine, ageYears, clinicDay, date, dateTime, fullName, label, shortDate, time, today } from "@/lib/format";
 import { colors, compact, space } from "@/theme";
 
 type Panel = "history" | "package" | "plan" | null;
@@ -66,6 +66,9 @@ export default function PatientScreen() {
       : attTotals.present + attTotals.absent
         ? `Came ${attTotals.present} of ${attTotals.present + attTotals.absent} · ${attTotals.rate}%`
         : "No sessions marked yet";
+  // A new patient (nothing held yet: no completed visit, plan or package) gets a simple file: their details and
+  // Book appointment, plus any visit already booked. Everything else appears once their care has started.
+  const simple = !!p && p.treatmentPlans.length === 0 && p.packages.length === 0 && !p.appointments.some((a) => a.status === "COMPLETED");
   const planHint = progress.data && progress.data.activePlan ? `${progress.data.activePlan.completedSessions} of ${progress.data.activePlan.prescribedSessions} sessions done` : "Sessions, therapies, discharge";
 
   const remove = useAction(
@@ -120,7 +123,7 @@ export default function PatientScreen() {
                   <Text weight="semibold" style={{ color: colors.gold700 }}>{p.patientCode}</Text>
                   <CategoryBadge visits={p.visits} />
                 </Row>
-                <Text style={{ color: colors.gold700 }}>{p.patientType === "WALK_IN" ? "Walk-in" : "Regular"} · {label(p.gender)}{age !== null ? ` · ${age} yrs` : ""}</Text>
+                <Text style={{ color: colors.gold700 }}>{label(p.gender)}{age !== null ? ` · ${age} yrs` : ""}</Text>
                 <Pressable onPress={() => Linking.openURL(`tel:${p.phone}`)} accessibilityRole="link" accessibilityLabel={`Call ${p.phone}`}>
                   <Row gap={6}>
                     <Ionicons name="call" size={14} color={colors.navy600} />
@@ -129,11 +132,11 @@ export default function PatientScreen() {
                 </Pressable>
               </View>
             </Row>
-            {p.primaryTherapist ? <Muted style={{ fontSize: 13 }}>Regular physio: {p.primaryTherapist.user.name}</Muted> : null}
+            {p.primaryTherapist ? <Muted style={{ fontSize: 13 }}>Consultant physio: {p.primaryTherapist.user.name}</Muted> : null}
             {p.visits ? <Muted style={{ fontSize: 13 }}>{visitSummary(p.visits)}</Muted> : null}
           </Card>
 
-          {canSeeProgress ? (
+          {canSeeProgress && !simple ? (
             <View style={{ gap: space.sm }}>
               <ListRow
                 icon="play-circle-outline"
@@ -166,7 +169,7 @@ export default function PatientScreen() {
             <Button title="Book appointment" variant="gold" icon="add-circle-outline" onPress={() => router.push({ pathname: "/book", params: { patientId: p.id } })} />
           ) : null}
 
-          {canSell || canPlan || canAddHistory ? (
+          {!simple && (canSell || canPlan || canAddHistory) ? (
             <View style={{ gap: space.sm }}>
               <SectionTitle>Actions</SectionTitle>
               <TileGrid>
@@ -198,105 +201,112 @@ export default function PatientScreen() {
             <KeyValue k="Emergency" v={p.emergencyName ? `${p.emergencyName}${p.emergencyPhone ? ` · ${p.emergencyPhone}` : ""}` : "—"} />
             {p.referredBy ? <KeyValue k="Referred by" v={p.referredBy} /> : null}
             {p.addresses.map((a) => (
-              <KeyValue key={a.id} k={a.label} v={`${a.line1}, ${a.city}`} />
+              <KeyValue key={a.id} k={a.label} v={addressLine(a)} />
             ))}
           </Card>
 
-          <Card>
-            <Row style={{ justifyContent: "space-between" }}>
-              <H2>Medical history</H2>
-              {canAddHistory ? <Button title="Add" variant="ghost" small icon="add" onPress={() => { setEditingHistory(null); setPanel("history"); }} /> : null}
-            </Row>
-            {p.medicalHistory.length === 0 ? (
-              <Muted>None recorded.</Muted>
-            ) : (
-              p.medicalHistory.map((h) => (
-                <View key={h.id} style={{ paddingVertical: 4 }}>
-                  <Row gap={6}>
-                    <Text weight="semibold" style={{ flex: 1 }}>{h.condition}</Text>
-                    {h.isOngoing ? <Badge status="ACTIVE" text="Ongoing" /> : null}
-                    {canAddHistory ? (
-                      <Pressable
-                        onPress={() => {
-                          setEditingHistory(h);
-                          setPanel("history");
-                        }}
-                        hitSlop={10}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Edit ${h.condition}`}
-                        style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: colors.navy50, alignItems: "center", justifyContent: "center" }}
-                      >
-                        <Ionicons name="create-outline" size={16} color={colors.navy700} />
-                      </Pressable>
-                    ) : null}
-                  </Row>
-                  {h.details ? <Muted style={{ fontSize: 12 }}>{h.details}</Muted> : null}
-                  {h.medications || h.allergies ? <Muted style={{ fontSize: 12 }}>Medications: {h.medications ?? "—"} · Allergies: {h.allergies ?? "—"}</Muted> : null}
-                </View>
-              ))
-            )}
-          </Card>
-
-          <Card>
-            <Row style={{ justifyContent: "space-between" }}>
-              <H2>Treatment plans</H2>
-              {canPlan ? <Button title="New" variant="ghost" small icon="add" onPress={() => setPanel("plan")} /> : null}
-            </Row>
-            {p.treatmentPlans.length === 0 ? (
-              <Muted>No plans yet.</Muted>
-            ) : (
-              p.treatmentPlans.map((t) => (
-                <Pressable key={t.id} onPress={() => router.push({ pathname: "/plan/[id]", params: { id: t.id } })} accessibilityRole="button">
-                  <Row style={{ justifyContent: "space-between", paddingVertical: 6 }}>
-                    <View style={{ flex: 1 }}>
-                      <Text weight="semibold">{t.title}</Text>
-                      <Muted style={{ fontSize: 12 }}>{t.prescribedSessions} sessions · {date(t.createdAt)}</Muted>
-                    </View>
-                    <Badge status={t.status} />
-                  </Row>
-                </Pressable>
-              ))
-            )}
-          </Card>
-
-          <Card>
-            <Row style={{ justifyContent: "space-between" }}>
-              <H2>Packages</H2>
-              {canSell ? <Button title="Sell" variant="ghost" small icon="add" onPress={() => setPanel("package")} /> : null}
-            </Row>
-            {p.packages.length === 0 ? (
-              <Muted>No packages.</Muted>
-            ) : (
-              p.packages.map((k) => (
-                <Row key={k.id} style={{ justifyContent: "space-between", paddingVertical: 4 }}>
-                  <View style={{ flex: 1 }}>
-                    <Text weight="semibold">{k.package.name}</Text>
-                    <Muted style={{ fontSize: 12 }}>{k.remainingSessions}/{k.totalSessions} left · till {date(k.expiryDate)}</Muted>
+          {/* Clinical history, plans and packages: once care has started. */}
+          {!simple ? (
+            <>
+            <Card>
+              <Row style={{ justifyContent: "space-between" }}>
+                <H2>Medical history</H2>
+                {canAddHistory ? <Button title="Add" variant="ghost" small icon="add" onPress={() => { setEditingHistory(null); setPanel("history"); }} /> : null}
+              </Row>
+              {p.medicalHistory.length === 0 ? (
+                <Muted>None recorded.</Muted>
+              ) : (
+                p.medicalHistory.map((h) => (
+                  <View key={h.id} style={{ paddingVertical: 4 }}>
+                    <Row gap={6}>
+                      <Text weight="semibold" style={{ flex: 1 }}>{h.condition}</Text>
+                      {h.isOngoing ? <Badge status="ACTIVE" text="Ongoing" /> : null}
+                      {canAddHistory ? (
+                        <Pressable
+                          onPress={() => {
+                            setEditingHistory(h);
+                            setPanel("history");
+                          }}
+                          hitSlop={10}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Edit ${h.condition}`}
+                          style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: colors.navy50, alignItems: "center", justifyContent: "center" }}
+                        >
+                          <Ionicons name="create-outline" size={16} color={colors.navy700} />
+                        </Pressable>
+                      ) : null}
+                    </Row>
+                    {h.details ? <Muted style={{ fontSize: 12 }}>{h.details}</Muted> : null}
+                    {h.medications || h.allergies ? <Muted style={{ fontSize: 12 }}>Medications: {h.medications ?? "—"} · Allergies: {h.allergies ?? "—"}</Muted> : null}
                   </View>
-                  <Badge status={k.status} />
-                </Row>
-              ))
-            )}
-          </Card>
+                ))
+              )}
+            </Card>
 
-          <Card>
-            <H2>Recent visits</H2>
-            {p.appointments.length === 0 ? (
-              <Muted>No visits yet.</Muted>
-            ) : (
-              p.appointments.map((a) => (
-                <Pressable key={a.id} onPress={() => router.push({ pathname: "/appointment/[id]", params: { id: a.id } })} accessibilityRole="button">
-                  <Row style={{ justifyContent: "space-between", paddingVertical: 6 }}>
+            <Card>
+              <Row style={{ justifyContent: "space-between" }}>
+                <H2>Treatment plans</H2>
+                {canPlan ? <Button title="New" variant="ghost" small icon="add" onPress={() => setPanel("plan")} /> : null}
+              </Row>
+              {p.treatmentPlans.length === 0 ? (
+                <Muted>No plans yet.</Muted>
+              ) : (
+                p.treatmentPlans.map((t) => (
+                  <Pressable key={t.id} onPress={() => router.push({ pathname: "/plan/[id]", params: { id: t.id } })} accessibilityRole="button">
+                    <Row style={{ justifyContent: "space-between", paddingVertical: 6 }}>
+                      <View style={{ flex: 1 }}>
+                        <Text weight="semibold">{t.title}</Text>
+                        <Muted style={{ fontSize: 12 }}>{t.prescribedSessions} sessions · {date(t.createdAt)}</Muted>
+                      </View>
+                      <Badge status={t.status} />
+                    </Row>
+                  </Pressable>
+                ))
+              )}
+            </Card>
+
+            <Card>
+              <Row style={{ justifyContent: "space-between" }}>
+                <H2>Packages</H2>
+                {canSell ? <Button title="Sell" variant="ghost" small icon="add" onPress={() => setPanel("package")} /> : null}
+              </Row>
+              {p.packages.length === 0 ? (
+                <Muted>No packages.</Muted>
+              ) : (
+                p.packages.map((k) => (
+                  <Row key={k.id} style={{ justifyContent: "space-between", paddingVertical: 4 }}>
                     <View style={{ flex: 1 }}>
-                      <Text weight="semibold" style={{ fontSize: 13 }}>{dateTime(a.startAt)}</Text>
-                      <Muted style={{ fontSize: 12 }}>{label(a.type)} · {a.therapist.user.name}</Muted>
+                      <Text weight="semibold">{k.package.name}</Text>
+                      <Muted style={{ fontSize: 12 }}>{k.remainingSessions}/{k.totalSessions} left · till {date(k.expiryDate)}</Muted>
                     </View>
-                    <Badge status={a.status} />
+                    <Badge status={k.status} />
                   </Row>
-                </Pressable>
-              ))
-            )}
-          </Card>
+                ))
+              )}
+            </Card>
+            </>
+          ) : null}
+
+          {simple && p.appointments.length === 0 ? null : (
+            <Card>
+              <H2>{simple ? "Appointments" : "Recent visits"}</H2>
+              {p.appointments.length === 0 ? (
+                <Muted>No visits yet.</Muted>
+              ) : (
+                p.appointments.map((a) => (
+                  <Pressable key={a.id} onPress={() => router.push({ pathname: "/appointment/[id]", params: { id: a.id } })} accessibilityRole="button">
+                    <Row style={{ justifyContent: "space-between", paddingVertical: 6 }}>
+                      <View style={{ flex: 1 }}>
+                        <Text weight="semibold" style={{ fontSize: 13 }}>{dateTime(a.startAt)}</Text>
+                        <Muted style={{ fontSize: 12 }}>{label(a.type)} · {a.therapist.user.name}</Muted>
+                      </View>
+                      <Badge status={a.status} />
+                    </Row>
+                  </Pressable>
+                ))
+              )}
+            </Card>
+          )}
 
           {canDelete ? (
             <>
@@ -323,7 +333,8 @@ export default function PatientScreen() {
               onCancel={() => setPanel(null)}
               onCreated={(planId) => {
                 setPanel(null);
-                router.push({ pathname: "/plan/[id]", params: { id: planId } });
+                // Treatment first, then payment: the price declaration of the new plan.
+                router.push({ pathname: "/plan/prices/[id]", params: { id: planId } });
               }}
             />
           </Sheet>

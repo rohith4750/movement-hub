@@ -6,6 +6,8 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { goBack, ListRow, Sheet, StatTile } from "@/components/form";
+import { PriceTable } from "@/components/price-table";
+import { SessionsTable } from "@/components/sessions-table";
 import { Badge, Button, Card, Chips, ErrorBox, Field, FormProblem, H2, Input, KeyValue, Loading, Muted, ProgressBar, Row, Screen, Text, TopBar } from "@/components/ui";
 import { api, fieldErrors } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth";
@@ -41,6 +43,7 @@ export default function PlanScreen() {
   const canManage = hasRole(user, "PHYSIOTHERAPIST", "ADMIN");
   const open = !!p && ["DRAFT", "ACTIVE"].includes(p.status);
   const canEdit = canManage && open;
+  const canPrice = hasRole(user, "PHYSIOTHERAPIST", "ADMIN", "RECEPTIONIST") && open;
   const canActivate = canManage && p?.status === "DRAFT";
   const canComplete = canManage && p?.status === "ACTIVE";
   const canCancel = canManage && open;
@@ -133,7 +136,7 @@ export default function PlanScreen() {
               <KeyValue k="Outcome" v={OUTCOME_LABEL[p.outcome]} />
               {p.completedAt ? <KeyValue k="Completed" v={date(p.completedAt)} /> : null}
               {p.finalPainScore != null ? (
-                <KeyValue k="Pain" v={`${p.consultation?.assessment ? `${p.consultation.assessment.painScore}/10 → ` : ""}${p.finalPainScore}/10`} />
+                <KeyValue k="Pain" v={`${p.consultation?.assessment && p.consultation.assessment.painScore != null ? `${p.consultation.assessment.painScore}/10 → ` : ""}${p.finalPainScore}/10`} />
               ) : null}
               {p.dischargeSummary ? (
                 <View style={{ marginTop: space.xs }}>
@@ -161,7 +164,7 @@ export default function PlanScreen() {
           <Card>
             <H2>Clinical summary</H2>
             {p.consultation ? <KeyValue k="Complaint" v={p.consultation.chiefComplaint || "—"} /> : null}
-            {p.consultation?.assessment ? <KeyValue k="Initial pain" v={`${p.consultation.assessment.painScore}/10${p.consultation.assessment.painLocation ? ` (${p.consultation.assessment.painLocation})` : ""}`} /> : null}
+            {p.consultation?.assessment && p.consultation.assessment.painScore != null ? <KeyValue k="Initial pain" v={`${p.consultation.assessment.painScore}/10${p.consultation.assessment.painLocation ? ` (${p.consultation.assessment.painLocation})` : ""}`} /> : null}
             {p.consultation?.assessment?.diagnosis ? <KeyValue k="Assessment diagnosis" v={p.consultation.assessment.diagnosis} /> : null}
             <KeyValue k="Diagnosis" v={p.diagnosis ?? "—"} />
             {p.goals ? (
@@ -179,7 +182,7 @@ export default function PlanScreen() {
           </Card>
 
           <Card>
-            <H2>Prescribed treatments</H2>
+            <H2>Treatments</H2>
             {p.items.length === 0 ? (
               <Muted>No treatments added.</Muted>
             ) : (
@@ -187,21 +190,33 @@ export default function PlanScreen() {
                 <View key={i.id} style={{ paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.navy50 }}>
                   <Row style={{ justifyContent: "space-between" }}>
                     <Text weight="semibold" style={{ flex: 1 }}>{i.name}</Text>
-                    {priceOf.has(i.category) ? <Text weight="semibold" style={{ fontSize: 13, color: colors.gold700 }}>{inr(priceOf.get(i.category))}</Text> : null}
+                    {i.price == null && priceOf.has(i.category) ? <Text weight="semibold" style={{ fontSize: 13, color: colors.gold700 }}>{inr(priceOf.get(i.category))}</Text> : null}
                   </Row>
                   <Muted style={{ fontSize: 12 }}>
-                    {[i.category, i.sets && `${i.sets} sets`, i.reps && `${i.reps} reps`].filter(Boolean).join(" · ")}
+                    {[i.days ? `${i.days} days` : null, i.category !== i.name ? i.category : null, i.sets && `${i.sets} sets`, i.reps && `${i.reps} reps`].filter(Boolean).join(" · ") || "Every session"}
                   </Muted>
                 </View>
               ))
             )}
           </Card>
 
+          {p.items.length ? (
+            <Card style={{ gap: space.sm }}>
+              <Row style={{ justifyContent: "space-between" }}>
+                <H2>Price declaration</H2>
+                {canPrice ? <Button title={p.items.some((i) => i.price != null) ? "Edit" : "Declare"} variant="ghost" small icon="pricetags-outline" onPress={() => router.push({ pathname: "/plan/prices/[id]", params: { id: p.id } })} /> : null}
+              </Row>
+              <PriceTable items={p.items} />
+            </Card>
+          ) : null}
+
           <ListRow icon="trending-up-outline" title="Progress" subtitle="Record today, see the day-by-day trend" onPress={() => router.push({ pathname: "/progress/[id]", params: { id: p.patient.id } })} />
 
           <Card>
             <H2>Sessions</H2>
-            {p.therapySessions.length === 0 ? (
+            {p.visits ? (
+              <SessionsTable visits={p.visits} />
+            ) : p.therapySessions.length === 0 ? (
               <Muted>No sessions booked yet.</Muted>
             ) : (
               p.therapySessions.map((s) => (

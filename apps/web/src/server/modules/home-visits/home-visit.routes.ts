@@ -131,6 +131,20 @@ homeVisitRouter.patch(
   }),
 );
 
+/** The physio's record of a home visit: pain score (VAS 0–10) and the assessment for the day. */
+homeVisitRouter.put(
+  "/:id/assessment",
+  authorize("PHYSIOTHERAPIST", "ADMIN"),
+  validate({ params: idParam, body: z.object({ painScore: z.number().int().min(0).max(10).nullable(), assessment: z.string().trim().max(2000).nullable() }) }),
+  handler(async (req, res) => {
+    const before = await prisma.homeVisit.findUniqueOrThrow({ where: { id: req.params.id }, include: { appointment: { select: { status: true } } } });
+    if (["CANCELLED", "RESCHEDULED", "NO_SHOW"].includes(before.appointment.status)) throw unprocessable("INVALID_STATUS", "This visit didn't happen, so it has no assessment.");
+    const v = await prisma.homeVisit.update({ where: { id: before.id }, data: { painScore: req.body.painScore, assessment: req.body.assessment || null }, include });
+    await audit(req, "UPDATE", "HomeVisit", v.id, { painScore: before.painScore, assessment: before.assessment }, req.body);
+    ok(res, redactGps(req, v));
+  }),
+);
+
 const NEXT: Record<string, { from: HomeVisitStatus[]; to: HomeVisitStatus }> = {
   "en-route": { from: ["SCHEDULED"], to: "EN_ROUTE" },
   "check-in": { from: ["SCHEDULED", "EN_ROUTE"], to: "CHECKED_IN" },

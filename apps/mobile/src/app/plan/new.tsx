@@ -64,7 +64,8 @@ function NewPlan() {
           )}
         </Card>
       ) : null}
-      <PlanEditor patientId={patientId} onSaved={(id) => router.replace({ pathname: "/plan/[id]", params: { id } })} />
+      {/* Treatment first, then payment: the new plan's price declaration. */}
+      <PlanEditor patientId={patientId} onSaved={(id) => router.replace({ pathname: "/plan/prices/[id]", params: { id } })} />
     </Screen>
   );
 }

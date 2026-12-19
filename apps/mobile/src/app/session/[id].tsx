@@ -173,14 +173,14 @@ export default function SessionScreen() {
           ) : s.status === "SCHEDULED" ? (
             <Card>
               <H2>Start session</H2>
-              <PainScale label="Pain before treatment" value={before} onChange={setPainBefore} />
+              <PainScale label="VAS pain before treatment" value={before} onChange={setPainBefore} />
               {reasonField}
               <ErrorBox error={start.error} />
             </Card>
           ) : s.status === "IN_PROGRESS" ? (
             <Card style={{ gap: space.md }}>
               <H2>Complete session</H2>
-              <PainScale label={`Pain before: ${before}/10 · Pain after`} value={painAfter} onChange={setPainAfter} />
+              <PainScale label={`VAS pain after (was ${before})`} value={painAfter} onChange={setPainAfter} />
               <Field label={`Progress: ${rating}/5`}>
                 <Row gap={space.sm}>
                   {[1, 2, 3, 4, 5].map((n) => (
@@ -223,7 +223,7 @@ export default function SessionScreen() {
                 <Button title="Add exercise" variant="ghost" small icon="add" onPress={() => setExercises([...exList, { name: "", sets: "", reps: "" }])} style={{ alignSelf: "flex-start" }} />
               </View>
 
-              <Field label="Session notes"><Input multiline value={notes} onChangeText={setNotes} placeholder="How did the patient respond?" /></Field>
+              <Field label="Assessment for the day"><Input multiline value={notes} onChangeText={setNotes} placeholder="How the patient is today and how they responded" /></Field>
               <Field label="Home advice"><Input multiline value={advice} onChangeText={setAdvice} placeholder="Exercises to do at home" /></Field>
               {reasonField}
               <ErrorBox error={complete.error} />
@@ -231,9 +231,14 @@ export default function SessionScreen() {
           ) : (
             <Card>
               <H2>Session summary</H2>
-              <KeyValue k="Pain" v={`${s.painBefore ?? "–"} → ${s.painAfter ?? "–"}`} />
+              <KeyValue k="Pain (VAS)" v={`${s.painBefore ?? "–"} → ${s.painAfter ?? "–"}`} />
               {s.progressRating ? <KeyValue k="Progress" v={`${s.progressRating}/5`} /> : null}
-              {s.notes ? <Text>{s.notes}</Text> : null}
+              {s.notes ? (
+                <View style={{ gap: 2 }}>
+                  <Muted style={{ fontSize: 12 }}>Assessment for the day</Muted>
+                  <Text>{s.notes}</Text>
+                </View>
+              ) : null}
               {s.exercises.map((e) => (
                 <Muted key={e.id}>• {e.name}{e.sets ? ` ${e.sets}×${e.reps ?? ""}` : ""}</Muted>
               ))}

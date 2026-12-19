@@ -222,7 +222,7 @@ export function renderInvoiceHtml(inv: InvoiceDoc) {
       <div class="big">${esc(inv.patient.firstName)} ${esc(inv.patient.lastName ?? "")}</div>
       <div class="muted">Patient ID ${esc(inv.patient.patientCode)}</div>
       <div>${esc(inv.patient.phone)}${inv.patient.email ? ` · ${esc(inv.patient.email)}` : ""}</div>
-      ${addr ? `<div class="muted">${esc(addr.line1)}${addr.line2 ? `, ${esc(addr.line2)}` : ""}, ${esc(addr.city)} ${esc(addr.pincode)}</div>` : ""}
+      ${addr ? `<div class="muted">${esc([addr.line1, addr.line2, [addr.city, addr.pincode].filter((x) => x?.trim()).join(" ")].filter((x) => x?.trim()).join(", "))}</div>` : ""}
     </div>
     <div class="card">
       <div class="label">Invoice details</div>

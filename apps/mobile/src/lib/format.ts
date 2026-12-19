@@ -109,3 +109,10 @@ export const dobFromAge = (years: number) => {
   const md = t.slice(5) === "02-29" ? "02-28" : t.slice(5);
   return `${String(y).padStart(4, "0")}-${md}`;
 };
+
+/** One line for an address. New addresses are a single free-text block, so city, state and pincode may be empty. */
+export const addressLine = (a: { line1: string; line2?: string | null; landmark?: string | null; city?: string | null; pincode?: string | null }) =>
+  [a.line1, a.line2, a.landmark ? `near ${a.landmark}` : null, [a.city, a.pincode].filter((x) => x?.trim()).join(" ")]
+    .map((x) => x?.trim())
+    .filter(Boolean)
+    .join(", ");

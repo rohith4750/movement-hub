@@ -1,11 +1,12 @@
 /**
- * Create or edit a treatment plan (title, diagnosis, goals, numbers, instructions, treating physio,
- * prescribed treatments). Editing syncs treatments: removed → deleted, changed → updated, new → added.
+ * Create or edit a treatment plan the clinic's way: Diagnosis, then the treatments with the number of days each (and,
+ * for an admin, the treating physio). Editing syncs treatments: removed → deleted, kept → days updated, new → added.
+ * Prices come after, on the price declaration.
  */
 import { useState } from "react";
 import { Switch, View } from "react-native";
-import { emptyItem, emptyPlan, planBody, planProblems, PlanFields, PlanItemsEditor, toApiItems, type PlanDraft, type PlanItemDraft } from "@/components/clinical-plan-form";
 import { SelectField } from "@/components/form";
+import { DiagnosisField, itemBody, planFields, picksFromItems, TreatmentPicker, treatmentProblems, type TreatmentPick } from "@/components/treatment-picker";
 import { Button, Card, ErrorBox, FieldError, FormProblem, Muted, Row, Text } from "@/components/ui";
 import { api, fieldErrors } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -21,59 +22,41 @@ export function PlanEditor({ plan, patientId, onSaved }: { plan?: TreatmentPlan;
   const editing = !!plan;
   const therapists = useTherapists();
 
-  const [draft, setDraft] = useState<PlanDraft>(() =>
-    plan
-      ? {
-          title: plan.title,
-          diagnosis: plan.diagnosis ?? "",
-          goals: plan.goals ?? "",
-          sessions: String(plan.prescribedSessions),
-          perWeek: String(plan.frequencyPerWeek),
-          instructions: plan.instructions ?? "",
-        }
-      : emptyPlan(),
-  );
-  const [items, setItems] = useState<PlanItemDraft[]>(() =>
-    plan?.items.length
-      ? plan.items.map((i) => ({ id: i.id, category: i.category, name: i.name, sets: i.sets?.toString() ?? "", reps: i.reps?.toString() ?? "" }))
-      : [emptyItem()],
-  );
+  const [diagnosis, setDiagnosis] = useState(plan?.diagnosis ?? "");
+  const [picked, setPicked] = useState<TreatmentPick[]>(() => (plan ? picksFromItems(plan.items) : []));
   const [therapistId, setTherapistId] = useState(plan?.therapist.id ?? user?.therapistId ?? "");
   const [activate, setActivate] = useState(true);
 
   const save = useAction(
     async () => {
-      const body = planBody(draft, items);
+      const fields = planFields(diagnosis, picked);
       if (!editing) {
+        const body = { ...fields, items: picked.map(itemBody), patientId, therapistId, activate };
         // Starting it now while the patient has another active plan asks to replace that one.
         const created = activate
-          ? await withActivePlanCheck((replaceActive) => api.post<{ id: string }>("/treatment-plans", { ...body, patientId, therapistId, activate, replaceActive }))
-          : await api.post<{ id: string }>("/treatment-plans", { ...body, patientId, therapistId, activate });
+          ? await withActivePlanCheck((replaceActive) => api.post<{ id: string }>("/treatment-plans", { ...body, replaceActive }))
+          : await api.post<{ id: string }>("/treatment-plans", body);
         return created.id;
       }
-      const { items: _ignored, ...fields } = body;
       await api.patch(`/treatment-plans/${plan.id}`, { ...fields, therapistId });
-      // Sync treatments with the editor rows.
-      const rows = items.filter((i) => i.name.trim());
-      const apiRows = toApiItems(rows);
-      const kept = new Set(rows.filter((r) => r.id).map((r) => r.id));
+      // Sync treatments with what's ticked.
+      const kept = new Set(picked.filter((p) => p.id).map((p) => p.id));
       for (const old of plan.items) if (!kept.has(old.id)) await api.del(`/treatment-plans/${plan.id}/items/${old.id}`);
-      for (const [n, r] of rows.entries()) {
-        if (r.id) await api.patch(`/treatment-plans/${plan.id}/items/${r.id}`, apiRows[n]);
-        else await api.post(`/treatment-plans/${plan.id}/items`, apiRows[n]);
+      for (const [n, p] of picked.entries()) {
+        if (p.id) await api.patch(`/treatment-plans/${plan.id}/items/${p.id}`, { days: Number(p.days), sortOrder: n });
+        else await api.post(`/treatment-plans/${plan.id}/items`, itemBody(p, n));
       }
       return plan.id;
     },
     { refresh: ["clinical"], onSuccess: (id) => onSaved(id) },
   );
 
-  // Nothing about the plan itself is required. Only who it is for (the patient, the physiotherapist) has to be known;
-  // a physiotherapist is never asked, because the plan is theirs. The rest is range and name checks (see planProblems).
+  // A physiotherapist is never asked who treats: the plan is theirs.
   const isPhysio = !!user && user.role === "PHYSIOTHERAPIST";
   const errors = {
     patientId: editing ? undefined : choose(patientId, "the patient"),
     therapistId: choose(therapistId, "the treating physiotherapist"),
-    ...planProblems(draft, items),
+    ...treatmentProblems(diagnosis, picked),
   };
   const v = useValidation(errors, fieldErrors(save.error));
   // The patient is picked on the screen above this form, and a physiotherapist has no picker here, so their messages stand alone.
@@ -85,7 +68,7 @@ export function PlanEditor({ plan, patientId, onSaved }: { plan?: TreatmentPlan;
       {patientError ? <FieldError>{patientError}</FieldError> : null}
       {isPhysio && therapistError ? <FieldError>{therapistError}</FieldError> : null}
       <Card style={{ gap: space.md }}>
-        <PlanFields plan={draft} onChange={setDraft} showExtras v={v} />
+        <DiagnosisField value={diagnosis} onChange={setDiagnosis} v={v} />
         {!isPhysio ? (
           <SelectField
             label="Treating physiotherapist"
@@ -99,7 +82,7 @@ export function PlanEditor({ plan, patientId, onSaved }: { plan?: TreatmentPlan;
         ) : null}
       </Card>
       <Card>
-        <PlanItemsEditor items={items} onChange={setItems} v={v} />
+        <TreatmentPicker picked={picked} onChange={setPicked} v={v} />
       </Card>
       {!editing ? (
         <Card>
@@ -114,7 +97,7 @@ export function PlanEditor({ plan, patientId, onSaved }: { plan?: TreatmentPlan;
       ) : null}
       <ErrorBox error={save.error instanceof PlanReplaceCancelled ? null : save.error} />
       <FormProblem show={v.showSummary} />
-      <Button title={editing ? "Save changes" : activate ? "Create & activate plan" : "Save draft plan"} icon="checkmark-circle-outline" onPress={() => v.attempt(() => save.mutate())} loading={save.isPending} />
+      <Button title={editing ? "Save changes" : "Next: Payment"} icon={editing ? "checkmark-circle-outline" : "arrow-forward"} onPress={() => v.attempt(() => save.mutate())} loading={save.isPending} />
     </View>
   );
 }

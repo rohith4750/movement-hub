@@ -3,7 +3,7 @@ import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstac
 import { router, useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
-import { QuickPlanForm } from "@/components/clinical-plan-form";
+import { QuickPlanForm } from "@/components/treatment-picker";
 import { DobAgeFields, RegularPhysioField, useOwnTherapistId } from "@/components/form";
 import { CategoryBadge, VisitLine } from "@/components/patient-visits";
 import { MultiDateCalendar } from "@/components/multi-date-calendar";
@@ -16,14 +16,15 @@ import { useActivePlans, useAppointment, usePatient, useTherapists } from "@/lib
 import { qk } from "@/lib/query-keys";
 import { refresh, useAction } from "@/lib/refresh";
 import type { AppointmentType, AvailabilityRow, PatientListItem, PatientPackage } from "@/lib/types";
-import { choose, minLen, need, phoneProblem, pincodeProblem, useValidation } from "@/lib/validation";
+import { choose, minLen, phoneProblem, useValidation } from "@/lib/validation";
 import { colors, radius, space } from "@/theme";
 
+// In the clinic's order. A patient gets one First Consultation, so it's hidden once they have one.
 const TYPES: { value: AppointmentType; label: string; hint: string }[] = [
-  { value: "INITIAL_CONSULTATION", label: "First consultation", hint: "Assessment and treatment plan" },
-  { value: "FOLLOW_UP_CONSULTATION", label: "Follow-up", hint: "Review progress" },
-  { value: "THERAPY_SESSION", label: "Therapy session", hint: "Treatment under a plan" },
-  { value: "HOME_VISIT", label: "Home visit", hint: "Treatment at the patient's address" },
+  { value: "INITIAL_CONSULTATION", label: "First Consultation", hint: "Assessment and treatment plan" },
+  { value: "THERAPY_SESSION", label: "Therapy session (In Hub)", hint: "Treatment at the clinic under a plan" },
+  { value: "HOME_VISIT", label: "Home Visit", hint: "Treatment at the patient's address" },
+  { value: "FOLLOW_UP_CONSULTATION", label: "Follow up", hint: "Review progress" },
 ];
 const DAYS = 14;
 const PERIODS = [
@@ -94,7 +95,9 @@ export default function Book() {
   const [addingAddress, setAddingAddress] = useState(false);
 
   const patientId = original.data?.patient.id ?? fixedPatient ?? patientChoice ?? "";
-  const initialType = TYPES.some((t) => t.value === params.type) ? (params.type as AppointmentType) : null;
+  const patient = usePatient(patientId || undefined);
+  const typeOptions = patient.data?.hasFirstConsultation ? TYPES.filter((t) => t.value !== "INITIAL_CONSULTATION") : TYPES;
+  const initialType = typeOptions.some((t) => t.value === params.type) ? (params.type as AppointmentType) : null;
   const typePicked = original.data?.type ?? typeChoice ?? initialType;
   const type: AppointmentType = typePicked ?? "INITIAL_CONSULTATION";
   const isConsult = type === "INITIAL_CONSULTATION";
@@ -109,7 +112,6 @@ export default function Book() {
     enabled: !patientId && !rescheduleId,
     placeholderData: keepPreviousData,
   });
-  const patient = usePatient(patientId || undefined);
   const plans = useActivePlans(!rescheduleId && patientId ? patientId : undefined);
   const pkgs = useQuery({
     queryKey: qk.patientPackages.activeFor(patientId),
@@ -252,7 +254,12 @@ export default function Book() {
     },
     {
       refresh: ["appointments"],
-      onSuccess: (id) => router.replace({ pathname: "/appointment/[id]", params: { id } }),
+      // A First Consultation opens its consultation page (Diagnosis & treatment plan) and a reschedule goes back to the
+      // visit; any other booking goes back to the patient's file (not to payment).
+      onSuccess: (id) =>
+        rescheduleId || type === "INITIAL_CONSULTATION"
+          ? router.replace({ pathname: "/appointment/[id]", params: { id } })
+          : router.dismissTo({ pathname: "/patient/[id]", params: { id: patientId } }),
       // Someone else took the time while we were confirming: show fresh times and go back a step.
       onError: (e) => {
         if (e instanceof ApiError && (e.code === "SLOT_UNAVAILABLE" || e.code === "SLOT_IN_PAST")) {
@@ -386,7 +393,7 @@ export default function Book() {
       {step === "visit" ? (
         <Card>
           <H2>What kind of visit?</H2>
-          {TYPES.map((t) => {
+          {typeOptions.map((t) => {
             const on = typePicked === t.value;
             return (
               <Pressable
@@ -777,7 +784,6 @@ type Gender = "MALE" | "FEMALE" | "OTHER";
 function QuickPatientForm({ onCreated, onCancel }: { onCreated: (id: string) => void; onCancel: () => void }) {
   const [f, setF] = useState({ firstName: "", lastName: "", phone: "", dateOfBirth: "" });
   const [gender, setGender] = useState<Gender>("FEMALE");
-  const [patientType, setPatientType] = useState<"REGULAR" | "WALK_IN">("REGULAR");
   const ownTherapist = useOwnTherapistId();
   const [physio, setPhysio] = useState<string | null>(null);
   const primaryTherapistId = physio ?? ownTherapist;
@@ -787,7 +793,6 @@ function QuickPatientForm({ onCreated, onCancel }: { onCreated: (id: string) => 
         firstName: f.firstName.trim() || undefined,
         lastName: f.lastName.trim() || undefined,
         gender,
-        patientType,
         dateOfBirth: f.dateOfBirth || undefined,
         phone: f.phone.trim(),
         primaryTherapistId: primaryTherapistId || null,
@@ -806,9 +811,6 @@ function QuickPatientForm({ onCreated, onCancel }: { onCreated: (id: string) => 
         <View style={{ flex: 1 }}><Field label="Last name"><Input value={f.lastName} onChangeText={(t) => setF({ ...f, lastName: t })} /></Field></View>
       </Row>
       <Field label="Mobile" required error={v.err("phone")}><Input value={f.phone} onChangeText={(t) => setF({ ...f, phone: t })} onBlur={() => v.mark("phone")} invalid={!!v.err("phone")} keyboardType="phone-pad" placeholder="98765 43210" maxLength={18} /></Field>
-      <Field label="Patient type">
-        <Chips<"REGULAR" | "WALK_IN"> value={patientType} onChange={setPatientType} options={[{ value: "REGULAR", label: "Regular" }, { value: "WALK_IN", label: "Walk-in" }]} />
-      </Field>
       <Field label="Gender">
         <Chips<Gender> value={gender} onChange={setGender} options={[{ value: "FEMALE", label: "Female" }, { value: "MALE", label: "Male" }, { value: "OTHER", label: "Other" }]} />
       </Field>
@@ -826,42 +828,22 @@ function QuickPatientForm({ onCreated, onCancel }: { onCreated: (id: string) => 
 
 function QuickAddressForm({ patientId, onCreated, onCancel }: { patientId: string; onCreated: (id: string) => void; onCancel: () => void }) {
   const qc = useQueryClient();
-  const [f, setF] = useState({ line1: "", city: "", state: "", pincode: "" });
+  const [line1, setLine1] = useState("");
   const save = useAction(
-    () => api.post<{ id: string }>(`/patients/${patientId}/addresses`, { label: "Home", line1: f.line1.trim(), city: f.city.trim(), state: f.state.trim(), pincode: f.pincode.trim(), isDefault: true }),
+    () => api.post<{ id: string }>(`/patients/${patientId}/addresses`, { label: "Home", line1: line1.trim(), isDefault: true }),
     {
       // The new address must be in the patient record before it's selected, so wait for it.
       onSuccess: (a) => void qc.invalidateQueries({ queryKey: qk.patient(patientId) }).then(() => onCreated(a.id)),
     },
   );
-  // The API needs all four: an address line of 2+ characters, city, state and a 6-digit pincode.
-  const errors = {
-    line1: minLen(f.line1, 2, "Address"),
-    city: need(f.city, "City"),
-    state: need(f.state, "State"),
-    pincode: pincodeProblem(f.pincode),
-  };
+  // One free-text block (2+ characters); city, state and pincode go in it.
+  const errors = { line1: minLen(line1, 2, "Address") };
   const v = useValidation(errors, fieldErrors(save.error));
 
   return (
     <View style={{ gap: space.sm }}>
       <Field label="Address" required error={v.err("line1")}>
-        <Input value={f.line1} onChangeText={(t) => setF({ ...f, line1: t })} onBlur={() => v.mark("line1")} invalid={!!v.err("line1")} placeholder="House / street" autoFocus />
-      </Field>
-      <Row gap={space.sm} style={{ alignItems: "flex-start" }}>
-        <View style={{ flex: 1 }}>
-          <Field label="City" required error={v.err("city")}>
-            <Input value={f.city} onChangeText={(t) => setF({ ...f, city: t })} onBlur={() => v.mark("city")} invalid={!!v.err("city")} />
-          </Field>
-        </View>
-        <View style={{ flex: 1 }}>
-          <Field label="State" required error={v.err("state")}>
-            <Input value={f.state} onChangeText={(t) => setF({ ...f, state: t })} onBlur={() => v.mark("state")} invalid={!!v.err("state")} />
-          </Field>
-        </View>
-      </Row>
-      <Field label="Pincode" required error={v.err("pincode")}>
-        <Input value={f.pincode} onChangeText={(t) => setF({ ...f, pincode: t.replace(/\D/g, "").slice(0, 6) })} onBlur={() => v.mark("pincode")} invalid={!!v.err("pincode")} keyboardType="number-pad" maxLength={6} />
+        <Input value={line1} onChangeText={setLine1} onBlur={() => v.mark("line1")} invalid={!!v.err("line1")} multiline placeholder="House, street, area, city, pincode" autoFocus />
       </Field>
       <ErrorBox error={save.error} />
       <FormProblem show={v.showSummary} />

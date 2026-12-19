@@ -10,6 +10,7 @@ import { validate } from "../../middleware/validate";
 import { phoneSchema } from "../../lib/validators";
 import { badRequest, notFound, unprocessable } from "../../lib/http-error";
 import { visitStats } from "./patient-stats";
+import { hasFirstConsultation } from "../appointments/appointment.service";
 import { billingScope } from "../billing/billing.service";
 
 export const patientRouter = Router();
@@ -22,9 +23,10 @@ const address = z.object({
   line1: z.string().min(2),
   line2: z.string().optional(),
   landmark: z.string().optional(),
-  city: z.string(),
-  state: z.string(),
-  pincode: z.string().regex(/^\d{6}$/),
+  // The address is one free-text block (line1); city, state and pincode are optional.
+  city: z.string().trim().default(""),
+  state: z.string().trim().default(""),
+  pincode: z.union([z.string().regex(/^\d{6}$/), z.literal("")]).default(""),
   latitude: z.number().optional(),
   longitude: z.number().optional(),
   isDefault: z.boolean().default(false),
@@ -170,7 +172,8 @@ patientRouter.get(
     });
     const activePlans = patient.treatmentPlans.filter((t) => t.status === "ACTIVE").length;
     const stats = await visitStats([{ id: patient.id, primaryTherapistId: patient.primaryTherapistId, activePlans }]);
-    ok(res, { ...patient, visits: stats.get(patient.id) });
+    // Booking hides "First Consultation" once the patient has one.
+    ok(res, { ...patient, visits: stats.get(patient.id), hasFirstConsultation: await hasFirstConsultation(prisma, patient.id) });
   }),
 );
 
