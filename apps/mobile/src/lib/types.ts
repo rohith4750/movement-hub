@@ -215,7 +215,15 @@ export interface InvoiceDetail extends Invoice {
     /** The visit this line was drafted for (set when the bill was made automatically at booking). */
     appointment?: { id: string; appointmentNo: string; startAt: string; type: string } | null;
   }[];
-  payments: { id: string; receiptNo: string; method: string; amount: string; status: string; paidAt: string | null }[];
+  payments: {
+    id: string;
+    receiptNo: string;
+    method: string;
+    amount: string;
+    status: string;
+    paidAt: string | null;
+    refunds?: { id: string; amount: string; reason: string; status: string; createdAt: string }[];
+  }[];
   patient: { id: string; patientCode: string; firstName: string; lastName: string | null; phone: string };
 }
 

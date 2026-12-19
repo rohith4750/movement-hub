@@ -1,6 +1,7 @@
 import { File, Paths } from "expo-file-system";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
+import { Platform } from "react-native";
 import { ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { API_URL } from "@/lib/config";
@@ -45,4 +46,40 @@ export async function sharePdfFromApi(path: string) {
 
   // Native print spooler (provides "Save as PDF" and physical printing without FileProvider permission issues)
   await Print.printAsync({ html });
+}
+
+/**
+ * Download a CSV export from the API (e.g. /reports/export) with the signed-in user's token, save it to the app's cache
+ * and open the share sheet (Drive, email, WhatsApp, Excel / Sheets…). On the web build it downloads the file instead.
+ */
+export async function shareCsvFromApi(path: string, params: Record<string, string>, fileName: string) {
+  const token = useAuth.getState().accessToken;
+  const qs = new URLSearchParams(params).toString();
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}?${qs}`, { headers: { Authorization: `Bearer ${token ?? ""}`, Accept: "text/csv" } });
+  } catch {
+    throw new ApiError(0, "NETWORK", "Can't reach Movement Hub. Check your internet connection.");
+  }
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
+    throw new ApiError(res.status, body?.error?.code ?? "ERROR", body?.error?.message ?? `Couldn't export the report (${res.status})`);
+  }
+  const csv = await res.text();
+
+  if (Platform.OS === "web") {
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fileName;
+    a.click();
+    URL.revokeObjectURL(url);
+    return;
+  }
+
+  const file = new File(Paths.cache, fileName);
+  file.create({ overwrite: true });
+  file.write(csv);
+  if (!(await Sharing.isAvailableAsync())) throw new ApiError(0, "NO_SHARE", "Sharing isn't available on this phone.");
+  await Sharing.shareAsync(file.uri, { mimeType: "text/csv", UTI: "public.comma-separated-values-text", dialogTitle: "Share report" });
 }

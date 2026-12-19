@@ -95,6 +95,8 @@ function InvoiceDetailScreen() {
   // The cancel sheet is its own component (own form state and checks); a new key each time it opens makes it start fresh.
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelKey, setCancelKey] = useState(0);
+  // Refund sheet: the payment being refunded (null = closed); keyed by payment so the form starts fresh.
+  const [refundFor, setRefundFor] = useState<RefundTarget | null>(null);
 
   /* ── PDFs ── */
   const [pdfBusy, setPdfBusy] = useState<string | null>(null);
@@ -175,7 +177,7 @@ function InvoiceDetailScreen() {
             <Button title="Print / share PDF" variant="ghost" icon="share-outline" onPress={() => sharePdf("invoice", `/invoices/${id}/pdf`)} loading={pdfBusy === "invoice"} disabled={!!pdfBusy} />
             {cancellable && canCancel ? <Button title="Cancel invoice" variant="danger" icon="close-circle-outline" onPress={() => { setCancelKey((k) => k + 1); setCancelOpen(true); }} /> : null}
             {["ISSUED", "PARTIALLY_PAID"].includes(inv.status) && Number(inv.paidAmount) > 0 && canCancel ? (
-              <Muted style={{ fontSize: 12 }}>This invoice has payments, so it can&apos;t be cancelled. Refunds are handled on the web portal.</Muted>
+              <Muted style={{ fontSize: 12 }}>This invoice has payments, so it can&apos;t be cancelled. To return money, use Refund on a payment below.</Muted>
             ) : null}
           </View>
 
@@ -207,6 +209,9 @@ function InvoiceDetailScreen() {
               <H2>Payments</H2>
               {inv.payments.map((p) => {
                 const receiptOk = p.status === "SUCCESS" || p.status === "PARTIALLY_REFUNDED";
+                const refunds = (p.refunds ?? []).filter((r) => r.status !== "FAILED");
+                const refundable = Math.max(0, Number(p.amount) - refunds.reduce((s, r) => s + Number(r.amount), 0));
+                const canRefund = canCancel && receiptOk && refundable > 0;
                 return (
                   <View key={p.id} style={{ paddingVertical: 6, gap: 4, borderBottomWidth: 1, borderBottomColor: colors.navy50 }}>
                     <Row style={{ justifyContent: "space-between" }}>
@@ -217,17 +222,36 @@ function InvoiceDetailScreen() {
                       </View>
                       <Badge status={p.status} />
                     </Row>
-                    {receiptOk ? (
-                      <Button
-                        title="Share receipt"
-                        variant="ghost"
-                        small
-                        icon="receipt-outline"
-                        onPress={() => sharePdf(p.id, `/payments/${p.id}/receipt`)}
-                        loading={pdfBusy === p.id}
-                        disabled={!!pdfBusy}
-                        style={{ alignSelf: "flex-start" }}
-                      />
+                    {refunds.map((r) => (
+                      <Muted key={r.id} style={{ fontSize: 12, color: colors.danger }}>
+                        Refunded {inr(r.amount)} · {date(r.createdAt)}{r.status === "PENDING" ? " · processing" : ""} · {r.reason}
+                      </Muted>
+                    ))}
+                    {receiptOk || canRefund ? (
+                      <Row>
+                        {receiptOk ? (
+                          <Button
+                            title="Share receipt"
+                            variant="ghost"
+                            small
+                            icon="receipt-outline"
+                            onPress={() => sharePdf(p.id, `/payments/${p.id}/receipt`)}
+                            loading={pdfBusy === p.id}
+                            disabled={!!pdfBusy}
+                            style={{ flex: 1 }}
+                          />
+                        ) : null}
+                        {canRefund ? (
+                          <Button
+                            title="Refund"
+                            variant="ghost"
+                            small
+                            icon="return-down-back-outline"
+                            onPress={() => setRefundFor({ id: p.id, receiptNo: p.receiptNo, method: p.method, refundable })}
+                            style={{ flex: 1 }}
+                          />
+                        ) : null}
+                      </Row>
                     ) : null}
                   </View>
                 );
@@ -235,10 +259,72 @@ function InvoiceDetailScreen() {
             </Card>
           ) : null}
 
+          <RefundSheet key={refundFor ? refundFor.id : "closed"} payment={refundFor} onClose={() => setRefundFor(null)} />
           <CancelInvoiceSheet key={`cancel-${cancelKey}`} open={cancelOpen} onClose={() => setCancelOpen(false)} invoiceId={id} invoiceNo={inv.invoiceNo} />
         </>
       ) : null}
     </Screen>
+  );
+}
+
+type RefundTarget = { id: string; receiptNo: string; method: string; refundable: number };
+
+/**
+ * Refund all or part of a payment (POST /payments/:id/refunds; admin / accountant). Amount defaults to what is still
+ * refundable; the reason is required (3+ characters, like the API). Online (Razorpay) payments are sent back through
+ * Razorpay; for cash / UPI / card the clinic hands the money back and this records it. The bill's balance updates.
+ */
+function RefundSheet({ payment, onClose }: { payment: RefundTarget | null; onClose: () => void }) {
+  const [amount, setAmount] = useState("");
+  const [reason, setReason] = useState("");
+  // Plain values, not payment!.x inside callbacks (React Compiler optional-chain crash while closed).
+  const paymentId = payment ? payment.id : "";
+  const max = payment ? payment.refundable : 0;
+  const online = payment ? payment.method === "RAZORPAY" : false;
+  const value = amount.trim() ? Number(amount) : max;
+  const refund = useAction(
+    async () => {
+      const ok = await confirm(
+        "Refund this payment?",
+        `${inr(value)} will be refunded${online ? " to the patient through Razorpay" : ". Hand the money back to the patient; this records it"}. This can't be undone.`,
+        "Refund",
+        true,
+      );
+      return ok ? api.post(`/payments/${paymentId}/refunds`, { amount: value, reason: reason.trim() }) : null;
+    },
+    { refresh: ["billing"], onSuccess: (r) => { if (r) onClose(); } },
+  );
+  // Left empty, the amount is the whole refundable sum (the placeholder). A typed amount must be above 0 and not above it.
+  const errors = {
+    amount: amount.trim() ? amountProblem(amount, "Amount", 0.01) ?? (Number(amount) > max ? `Amount cannot be more than ${inr(max)}` : undefined) : undefined,
+    reason: minLen(reason, 3, "Reason"),
+  };
+  const v = useValidation(errors, fieldErrors(refund.error));
+  return (
+    <Sheet
+      open={!!payment}
+      onClose={onClose}
+      title={`Refund ${payment ? payment.receiptNo : ""}`}
+      footer={
+        <View style={{ gap: space.sm }}>
+          <FormProblem show={v.showSummary} />
+          <Button title={refund.isPending ? "Refunding…" : `Refund ${inr(value)}`} variant="danger" icon="return-down-back-outline" onPress={() => v.attempt(() => refund.mutate())} loading={refund.isPending} />
+        </View>
+      }
+    >
+      <Muted>
+        {online
+          ? "Paid online, so the money goes back to the patient through Razorpay (usually 5–7 days)."
+          : "Hand the money back to the patient yourself; this records the refund and updates the bill."}
+      </Muted>
+      <Field label={`Amount (up to ${inr(max)})`} error={v.err("amount")}>
+        <Input value={amount} onChangeText={(t) => setAmount(t.replace(/[^\d.]/g, ""))} onBlur={() => v.mark("amount")} invalid={!!v.err("amount")} keyboardType="decimal-pad" placeholder={String(max)} />
+      </Field>
+      <Field label="Reason (min 3 characters)" required error={v.err("reason")}>
+        <Input value={reason} onChangeText={setReason} onBlur={() => v.mark("reason")} invalid={!!v.err("reason")} multiline maxLength={300} placeholder="e.g. session not given" />
+      </Field>
+      <ErrorBox error={refund.error} />
+    </Sheet>
   );
 }
 

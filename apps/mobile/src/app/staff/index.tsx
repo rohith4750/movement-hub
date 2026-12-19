@@ -3,14 +3,15 @@ import { router } from "expo-router";
 import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { PinBadge, SetPinSheet } from "@/components/admin-pin";
-import { RequireRole, goBack } from "@/components/form";
-import { Button, Card, Empty, ErrorBox, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
-import { api } from "@/lib/api";
+import { RequireRole, Sheet, goBack } from "@/components/form";
+import { Button, Card, Empty, ErrorBox, Field, FormProblem, Input, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
+import { api, fieldErrors } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { confirm } from "@/lib/confirm";
 import { dateTime, label } from "@/lib/format";
 import { qk } from "@/lib/query-keys";
 import { useAction } from "@/lib/refresh";
+import { minLen, phoneProblem, requiredEmailProblem, useValidation } from "@/lib/validation";
 import { colors, radius, space } from "@/theme";
 
 interface Staff { id: string; name: string; email: string | null; phone: string; role: string; isActive: boolean; lastLoginAt: string | null; hasPin: boolean }
@@ -27,6 +28,7 @@ function StaffList() {
   const me = useAuth((s) => s.user);
   const isSuper = me?.role === "SUPER_ADMIN";
   const [pinFor, setPinFor] = useState<Staff | null>(null);
+  const [editing, setEditing] = useState<Staff | null>(null);
   const q = useQuery({ queryKey: qk.users(), queryFn: () => api.page<Staff>("/users", { limit: 100 }) });
 
   const remove = useAction(
@@ -78,17 +80,66 @@ function StaffList() {
                   <Muted style={{ fontSize: 11 }}>Last login: {dateTime(u.lastLoginAt)}</Muted>
                 </Row>
                 <Row style={{ marginTop: 4 }}>
+                  {canPin ? <Button title="Edit" variant="ghost" small icon="create-outline" onPress={() => setEditing(u)} style={{ flex: 1 }} /> : null}
                   {canPin ? <Button title={u.hasPin ? "Reset PIN" : "Set PIN"} variant="ghost" small icon="key-outline" onPress={() => setPinFor(u)} style={{ flex: 1 }} /> : null}
                   {!self ? <Button title="Delete" variant="danger" small icon="trash-outline" onPress={() => remove.mutate(u)} disabled={remove.isPending} style={{ flex: 1 }} /> : null}
                 </Row>
-                {!canPin ? <Muted style={{ fontSize: 11 }}>Only a Super Admin can change a Super Admin&apos;s PIN.</Muted> : null}
+                {!canPin ? <Muted style={{ fontSize: 11 }}>Only a Super Admin can change a Super Admin&apos;s details or PIN.</Muted> : null}
               </Card>
             );
           })}
         </View>
       )}
       <SetPinSheet user={pinFor} onClose={() => setPinFor(null)} />
+      <EditStaffSheet key={editing ? editing.id : "closed"} user={editing} onClose={() => setEditing(null)} />
     </Screen>
+  );
+}
+
+/**
+ * Change a staff member's name, email or mobile number (PATCH /users/:id). Only changed fields are sent. The email is
+ * where their web sign-in codes and leave emails go. Keyed by the user, so the form starts fresh each time it opens.
+ */
+function EditStaffSheet({ user, onClose }: { user: Staff | null; onClose: () => void }) {
+  const [f, setF] = useState({ name: user ? user.name : "", email: user ? user.email ?? "" : "", phone: user ? user.phone : "" });
+  // Plain values, not user!.x inside callbacks (React Compiler optional-chain crash while closed).
+  const userId = user ? user.id : "";
+  const before = { name: user ? user.name : "", email: user ? (user.email ?? "").toLowerCase() : "", phone: user ? user.phone : "" };
+  const changes = {
+    ...(f.name.trim() !== before.name ? { name: f.name.trim() } : {}),
+    ...(f.email.trim().toLowerCase() !== before.email ? { email: f.email.trim().toLowerCase() } : {}),
+    ...(f.phone.trim() !== before.phone ? { phone: f.phone.trim() } : {}),
+  };
+  const nothingChanged = Object.keys(changes).length === 0;
+  const save = useAction(() => (nothingChanged ? Promise.resolve(null) : api.patch(`/users/${userId}`, changes)), { refresh: ["staff"], onSuccess: () => onClose() });
+  // What the API requires: name 2+ characters, a valid email, a mobile number.
+  const v = useValidation(
+    { name: minLen(f.name, 2, "Name"), email: requiredEmailProblem(f.email), phone: phoneProblem(f.phone) },
+    fieldErrors(save.error),
+  );
+  return (
+    <Sheet
+      open={!!user}
+      onClose={onClose}
+      title="Edit staff details"
+      footer={
+        <View style={{ gap: space.sm }}>
+          <FormProblem show={v.showSummary} />
+          <Button title={save.isPending ? "Saving…" : "Save"} icon="checkmark-circle-outline" onPress={() => v.attempt(() => save.mutate())} loading={save.isPending} />
+        </View>
+      }
+    >
+      <Field label="Name" required error={v.err("name")}>
+        <Input value={f.name} onChangeText={(t) => setF({ ...f, name: t })} onBlur={() => v.mark("name")} invalid={!!v.err("name")} autoCapitalize="words" />
+      </Field>
+      <Field label="Email" required error={v.err("email")} hint="Web sign-in codes and leave emails go here.">
+        <Input value={f.email} onChangeText={(t) => setF({ ...f, email: t })} onBlur={() => v.mark("email")} invalid={!!v.err("email")} keyboardType="email-address" autoCapitalize="none" autoComplete="email" />
+      </Field>
+      <Field label="Mobile number" required error={v.err("phone")}>
+        <Input value={f.phone} onChangeText={(t) => setF({ ...f, phone: t })} onBlur={() => v.mark("phone")} invalid={!!v.err("phone")} keyboardType="phone-pad" />
+      </Field>
+      <ErrorBox error={save.error} />
+    </Sheet>
   );
 }
 

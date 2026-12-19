@@ -19,6 +19,8 @@ import { ApiError, warmUp } from "@/lib/api";
 import * as Notifications from "expo-notifications";
 import { openFromNotification, pushSupported, registerForPush } from "@/lib/push";
 import { colors } from "@/theme";
+import { UpdateBanner } from "@/components/update-banner";
+import { initSentry, withCrashReporting } from "@/lib/sentry";
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -30,9 +32,12 @@ function onAppStateChange(status: AppStateStatus) {
 }
 onlineManager.setOnline(true);
 
+// Crash reporting: a no-op until a Sentry DSN is configured (see lib/sentry.ts).
+initSentry();
+
 const LOCK_AFTER_MS = 5 * 60_000; // ask for the PIN again after 5 minutes away
 
-export default function RootLayout() {
+function RootLayout() {
   const [queryClient] = useState(
     () =>
       new QueryClient({
@@ -147,7 +152,10 @@ export default function RootLayout() {
           <Stack.Screen name="welcome" options={{ animation: "fade" }} />
           <Stack.Screen name="login" options={{ animation: "fade" }} />
         </Stack>
+        <UpdateBanner />
       </QueryClientProvider>
     </SafeAreaProvider>
   );
 }
+
+export default withCrashReporting(RootLayout);

@@ -14,7 +14,8 @@
       },
       "env": {
         "EXPO_PUBLIC_API_URL": "https://www.movementhub.site/api/v1"
-      }
+      },
+      "channel": "preview"
     },
     "production": {
       "android": {
@@ -22,11 +23,11 @@
       },
       "env": {
         "EXPO_PUBLIC_API_URL": "https://www.movementhub.site/api/v1"
-      }
+      },
+      "channel": "production"
     }
   },
   "submit": {
     "production": {}
   }
 }
-

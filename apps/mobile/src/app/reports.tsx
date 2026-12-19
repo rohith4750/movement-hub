@@ -8,7 +8,8 @@ import { useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { Bars, DateField, goBack, RequireRole, SectionTitle, StatTile } from "@/components/form";
 import { FinanceTab, OperationsTab, OutcomesTab, PatientsTab } from "@/components/analytics-tabs";
-import { Card, Chips, ErrorBox, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
+import { Button, Card, Chips, ErrorBox, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
+import { shareCsvFromApi } from "@/components/billing-print";
 import { hasRole, useAuth } from "@/lib/auth";
 import { api } from "@/lib/api";
 import { useRefresh } from "@/lib/refresh";
@@ -40,6 +41,41 @@ interface Outstanding {
   totalDue: number;
   count: number;
   invoices: { id: string; invoiceNo: string; dueAmount: string; issuedAt: string | null; patient: { firstName: string; lastName: string | null; phone: string } }[];
+}
+
+type ExportType = "payments" | "appointments" | "invoices";
+const EXPORTS: { type: ExportType; title: string }[] = [
+  { type: "payments", title: "Payments" },
+  { type: "appointments", title: "Visits" },
+  { type: "invoices", title: "Invoices" },
+];
+
+/** Export the chosen dates as a CSV (opens in Excel / Google Sheets) and share it. Physios get their own patients only (the API scopes it). */
+function ExportRow({ from, to, disabled }: { from: string; to: string; disabled: boolean }) {
+  const [busy, setBusy] = useState<ExportType | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const run = async (type: ExportType) => {
+    setBusy(type);
+    setError(null);
+    try {
+      await shareCsvFromApi("/reports/export", { type, from, to }, `${type}-${from}-to-${to}.csv`);
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <View style={{ gap: space.xs, marginTop: space.sm }}>
+      <Muted style={{ fontSize: 12 }}>Download these dates as a spreadsheet (CSV):</Muted>
+      <Row gap={space.xs}>
+        {EXPORTS.map((e) => (
+          <Button key={e.type} title={e.title} variant="ghost" small onPress={() => run(e.type)} loading={busy === e.type} disabled={disabled || !!busy} style={{ flex: 1 }} />
+        ))}
+      </Row>
+      <ErrorBox error={error} />
+    </View>
+  );
 }
 
 /** Clinic reports. Revenue / packages / outstanding: admin + accountant. Visits & utilisation: admin only (same as the API). */
@@ -123,7 +159,7 @@ function ReportsScreen() {
           <View style={{ flex: 1 }}><DateField label="To" value={to} onChange={setTo} /></View>
         </Row>
         {!rangeOk ? <Muted style={{ fontSize: 12, color: colors.warning }}>“From” must be on or before “To”.</Muted> : null}
-        <Muted style={{ fontSize: 12 }}>CSV export is available on the web portal (Reports).</Muted>
+        <ExportRow from={from} to={to} disabled={!rangeOk} />
       </Card>
 
       {view === "patients" && isAdmin ? <PatientsTab range={range} /> : null}
