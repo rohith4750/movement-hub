@@ -6,6 +6,7 @@ import { audit } from "../../lib/audit";
 import { badRequest, forbidden, notFound } from "../../lib/http-error";
 import { authorize, roleAllows, STAFF } from "../../middleware/auth";
 import { validate } from "../../middleware/validate";
+import { CLINIC_INFO } from "../../../lib/clinic-info";
 import { addDays, dateOnly, dayRange, localDateString, localDateTime, localDayCode, localTimeString, todayLocal } from "../../lib/time";
 
 /**
@@ -102,13 +103,44 @@ attendanceRouter.get(
   }),
 );
 
-/** Check in now. Tapping twice keeps the first check-in time. */
+/** Metres between two GPS points (haversine). */
+function distanceM(a: { latitude: number; longitude: number }, b: { latitude: number; longitude: number }) {
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const h = Math.sin(rad(b.latitude - a.latitude) / 2) ** 2 + Math.cos(rad(a.latitude)) * Math.cos(rad(b.latitude)) * Math.sin(rad(b.longitude - a.longitude) / 2) ** 2;
+  return 2 * 6_371_000 * Math.asin(Math.sqrt(h));
+}
+
+/** "850 m" / "2.3 km". */
+const farText = (m: number) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1)} km`);
+
+const checkInBody = z.object({
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
+  /** GPS accuracy radius in metres, as the phone reports it. */
+  accuracy: z.number().nonnegative().optional(),
+  /** Android flags positions that come from a fake-location app. */
+  mocked: z.boolean().optional(),
+});
+
+/**
+ * Check in now, only from the clinic: the phone's GPS position must be within CLINIC_INFO.checkInRadiusM of the
+ * clinic. Up to 100 m of the phone's reported GPS error is forgiven, because a fix indoors is often that loose.
+ * Tapping twice keeps the first check-in time.
+ */
 attendanceRouter.post(
   "/check-in",
   authorize(...STAFF),
   handler(async (req, res) => {
     const date = todayLocal();
     const userId = req.user!.id;
+    const pos = checkInBody.safeParse(req.body ?? {});
+    if (!pos.success) throw badRequest("Turn on location to check in. Your location is used to confirm you're at the clinic.", "LOCATION_REQUIRED");
+    if (pos.data.mocked) throw badRequest("A fake-location app is on. Turn it off to check in.", "LOCATION_MOCKED");
+    const away = distanceM(pos.data, CLINIC_INFO.location);
+    const slack = Math.min(pos.data.accuracy ?? 0, 100);
+    if (away - slack > CLINIC_INFO.checkInRadiusM) {
+      throw badRequest(`You're ${farText(away)} from the clinic. Check in when you reach the clinic.`, "NOT_AT_CLINIC", { distanceM: Math.round(away) });
+    }
     const rec = await prisma.staffAttendance.upsert({
       where: { userId_date: { userId, date: dateOnly(date) } },
       create: { userId, date: dateOnly(date), checkInAt: new Date() },

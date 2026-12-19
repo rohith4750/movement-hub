@@ -2,6 +2,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { useEffect, useState, type ComponentProps } from "react";
 import { StyleSheet, View } from "react-native";
 import { router } from "expo-router";
+import * as Location from "expo-location";
 import { ListRow } from "@/components/form";
 import { Animated, pop, PressScale } from "@/components/motion";
 import { Button, Card, ErrorBox, Muted, Skeleton, Text } from "@/components/ui";
@@ -40,6 +41,20 @@ function useNow() {
   return now;
 }
 
+/**
+ * The phone's position for check-in. The server only accepts a check-in from the clinic, so this throws a message the
+ * card shows when there is no position to send (permission refused, location off, no GPS fix in time).
+ */
+async function clinicPosition() {
+  const perm = await Location.requestForegroundPermissionsAsync();
+  if (!perm.granted) throw new Error("Allow location to check in. It is used only to confirm you're at the clinic.");
+  if (!(await Location.hasServicesEnabledAsync())) throw new Error("Turn on location (GPS) to check in.");
+  const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), 15_000));
+  const pos = await Promise.race([Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }), timeout]);
+  if (!pos) throw new Error("Couldn't find your location. Move near a window and try again.");
+  return { latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy: pos.coords.accuracy ?? undefined, mocked: pos.mocked ?? false };
+}
+
 type Look = { icon: ComponentProps<typeof Ionicons>["name"]; tint: string; fg: string; title: string; line: string; lineColor?: string };
 
 /**
@@ -50,7 +65,7 @@ export function AttendanceCard() {
   const q = useMyAttendance();
   const now = useNow();
   const isPhysio = useAuth((st) => st.user?.role === "PHYSIOTHERAPIST");
-  const checkIn = useAction(() => api.post("/attendance/check-in"), { refresh: ["attendance"] });
+  const checkIn = useAction(async () => api.post("/attendance/check-in", await clinicPosition()), { refresh: ["attendance"] });
   const checkOut = useAction(() => api.post("/attendance/check-out"), { refresh: ["attendance"] });
 
   if (q.isLoading) return <Card style={styles.card}><Skeleton height={44} /></Card>;

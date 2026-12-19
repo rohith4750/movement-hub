@@ -26,4 +26,7 @@ export const CLINIC_INFO = {
     "Balance exercise therapy",
     "Foot and ankle pain",
   ],
+  /** The clinic's position (given by the clinic). Staff can only check in within `checkInRadiusM` metres of it. */
+  location: { latitude: 17.398476, longitude: 78.364975 },
+  checkInRadiusM: 150,
 } as const;
