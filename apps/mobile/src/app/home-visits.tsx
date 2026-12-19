@@ -27,7 +27,7 @@ interface Visit {
   patient: { id: string; patientCode: string; firstName: string; lastName: string | null; phone: string };
   therapist: { id: string; user: { name: string; phone: string } };
   address: { line1: string; line2: string | null; landmark: string | null; city: string; pincode: string; latitude: string | null; longitude: string | null };
-  appointment: { id: string; appointmentNo: string; startAt: string; endAt: string; status: string };
+  appointment: { id: string; appointmentNo: string; startAt: string; endAt: string; status: string; therapySession?: { id: string; status: string } | null };
 }
 
 type Step = "en-route" | "check-in" | "check-out";
@@ -133,6 +133,10 @@ function VisitList() {
           const assigned = user?.role === "PHYSIOTHERAPIST" && user.therapistId === v.therapist.id;
           const adminOverride = user?.role === "SUPER_ADMIN"; // updates on the physio's behalf, without GPS
           const mine = assigned || adminOverride;
+          const session = v.appointment.therapySession ?? null;
+          const sessionId = session ? session.id : "";
+          const sessionStatus = session ? session.status : "";
+          const appointmentId = v.appointment.id;
           const go = (action: Step) => step.mutate({ v, action, gps: assigned });
           const busy = step.isPending && step.variables?.v.id === v.id;
           return (
@@ -182,14 +186,15 @@ function VisitList() {
                   ) : null}
                 </View>
               ) : null}
+              {/* Once at the patient's home, the same treatment steps as a hub visit: start session → pain → therapies → complete. */}
               {mine && ["CHECKED_IN", "COMPLETED"].includes(v.status) ? (
                 <Button
-                  title={v.painScore != null || v.assessment ? `Pain ${v.painScore ?? "–"}/10 · edit assessment` : "Record pain & assessment"}
-                  variant="ghost"
-                  small
+                  title={sessionStatus === "COMPLETED" ? "View session summary" : sessionStatus === "IN_PROGRESS" ? "Continue session" : sessionId ? "Start session" : "Open visit"}
+                  variant={sessionId && sessionStatus !== "COMPLETED" ? "gold" : "ghost"}
+                  small={!sessionId || sessionStatus === "COMPLETED"}
                   icon="pulse-outline"
-                  onPress={() => router.push({ pathname: "/appointment/[id]", params: { id: v.appointment.id } })}
-                  style={{ alignSelf: "flex-start" }}
+                  onPress={() => (sessionId ? router.push({ pathname: "/session/[id]", params: { id: sessionId } }) : router.push({ pathname: "/appointment/[id]", params: { id: appointmentId } }))}
+                  style={{ alignSelf: sessionId && sessionStatus !== "COMPLETED" ? "stretch" : "flex-start" }}
                 />
               ) : null}
               {!mine && user?.role === "PHYSIOTHERAPIST" && ["SCHEDULED", "EN_ROUTE", "CHECKED_IN"].includes(v.status) ? (

@@ -97,13 +97,20 @@ async function planVisits(planId: string, items: { name: string; place: "IN_HUB"
   });
 }
 
+/**
+ * How far a plan has got. Plans run in days: a day is done when its session is recorded (Today's progress, one
+ * session a day). Completed therapy-session visits count too, for plans run the older way; the larger count wins.
+ */
 export async function progressOf(planId: string, prescribed: number) {
-  const [completed, upcoming, bookedVisits, lastDone] = await Promise.all([
+  const [sessionsDone, upcoming, bookedVisits, lastDone, daysDone, lastDay] = await Promise.all([
     prisma.therapySession.count({ where: { treatmentPlanId: planId, status: "COMPLETED" } }),
     prisma.therapySession.count({ where: { treatmentPlanId: planId, status: "SCHEDULED" } }),
     prisma.appointment.count({ where: { treatmentPlanId: planId, status: { in: [...BOOKED, ...IN_VISIT] } } }),
     prisma.therapySession.findFirst({ where: { treatmentPlanId: planId, status: "COMPLETED", painAfter: { not: null } }, orderBy: { completedAt: "desc" }, select: { painAfter: true } }),
+    prisma.treatmentProgress.count({ where: { treatmentPlanId: planId } }),
+    prisma.treatmentProgress.findFirst({ where: { treatmentPlanId: planId, painScore: { not: null } }, orderBy: { date: "desc" }, select: { painScore: true } }),
   ]);
+  const completed = Math.max(sessionsDone, daysDone);
   return {
     completedSessions: completed,
     upcomingSessions: upcoming,
@@ -112,7 +119,7 @@ export async function progressOf(planId: string, prescribed: number) {
     percent: Math.min(100, Math.round((completed / prescribed) * 100)),
     /** Every prescribed session is done — time to complete the treatment. */
     readyToComplete: completed >= prescribed,
-    latestPain: lastDone?.painAfter ?? null,
+    latestPain: lastDay?.painScore ?? lastDone?.painAfter ?? null,
   };
 }
 
@@ -356,6 +363,9 @@ treatmentPlanRouter.get(
     if (addDaysYmd(start, MAX_DAYS) < end) start = addDaysYmd(end, -MAX_DAYS);
 
     const byDay = new Map(entries.map((e) => [ymd(e.date), e]));
+    // Who recorded each day's session (the physio's name on the entry).
+    const recorderIds = [...new Set(entries.map((e) => e.recordedById).filter((x): x is string => !!x))];
+    const recorders = new Map((recorderIds.length ? await prisma.user.findMany({ where: { id: { in: recorderIds } }, select: { id: true, name: true } }) : []).map((u) => [u.id, u.name]));
     // Seed the carried values from entries before the visible window.
     let painScore: number | null = null;
     let status: z.infer<typeof progressStatus> | null = null;
@@ -381,6 +391,7 @@ treatmentPlanRouter.get(
       carriedForward: boolean;
       recordedOn: string | null;
       entryId: string | null;
+      recordedBy: string | null;
     }[] = [];
     for (let d = start; d <= end; d = addDaysYmd(d, 1)) {
       const e = byDay.get(d);
@@ -393,7 +404,7 @@ treatmentPlanRouter.get(
       }
       // A therapy done in a session belongs to that day only; ratings carry forward until changed.
       const items = [...therapy.values()].filter((x) => x.status !== "DONE" || x.on === d).map((x) => ({ itemId: x.itemId ?? null, name: x.name, status: x.status, note: x.on === d ? x.note ?? null : null, carriedForward: x.on !== d }));
-      days.push({ date: d, painScore, status, notes, items, carriedForward: !e && since !== null, recordedOn: since, entryId: e?.id ?? null });
+      days.push({ date: d, painScore, status, notes, items, carriedForward: !e && since !== null, recordedOn: since, entryId: e?.id ?? null, recordedBy: e && e.recordedById ? recorders.get(e.recordedById) ?? null : null });
     }
     ok(res, { days: days.reverse(), entries: entries.length, editable: plan.status === "ACTIVE" });
   }),

@@ -61,8 +61,7 @@ export function DiagnosisField({ value, onChange, v }: { value: string; onChange
 
 /**
  * The number of days first, then the treatments ticked from the clinic's price list. A ticked treatment starts with
- * the plan's days and can be lowered (e.g. 10 days of exercise, of which 5 with taping). Changing the plan's days
- * moves the treatments that were on the old number with it, and lowers any that are now above it.
+ * no days: the physio enters each one, up to the plan's days (e.g. 10 days of exercise, of which 5 with taping).
  */
 export function TreatmentPicker({ total, onTotal, picked, onChange, v }: { total: string; onTotal: (t: string) => void; picked: TreatmentPick[]; onChange: (p: TreatmentPick[]) => void; v: { err: (k: string) => string | undefined; mark: (k: string) => void } }) {
   const prices = useTreatmentPrices();
@@ -70,22 +69,17 @@ export function TreatmentPicker({ total, onTotal, picked, onChange, v }: { total
   const categories = listed.length ? listed : PLAN_CATEGORIES;
   const totalOk = !wholeBetween(total, 1, MAX_DAYS, "Days");
   const isOn = (cat: string) => picked.some((p) => p.name === cat);
-  const toggle = (cat: string) => onChange(isOn(cat) ? picked.filter((p) => p.name !== cat) : [...picked, { name: cat, category: cat, days: total }]);
-  const setTotal = (t: string) => {
-    const next = t.replace(/\D/g, "").slice(0, 3);
-    const n = Number(next);
-    if (next && n >= 1) onChange(picked.map((p) => (p.days === total || !p.days || Number(p.days) > n ? { ...p, days: next } : p)));
-    onTotal(next);
-  };
+  const toggle = (cat: string) => onChange(isOn(cat) ? picked.filter((p) => p.name !== cat) : [...picked, { name: cat, category: cat, days: "" }]);
+  const setTotal = (t: string) => onTotal(t.replace(/\D/g, "").slice(0, 3));
   // Treatments of an older plan that aren't in the price list still show, so they can be kept or removed.
   const extra = picked.filter((p) => !categories.includes(p.name));
 
   return (
     <View style={{ gap: space.md }}>
-      <Field label="Number of days" required error={v.err("total")} hint="Enter this first. Each treatment starts with these days; lower one if it's given on fewer days.">
+      <Field label="Number of days" required error={v.err("total")} hint="Enter this first. Each treatment's days can't be more than this.">
         <Input value={total} onChangeText={setTotal} onBlur={() => v.mark("total")} invalid={!!v.err("total")} keyboardType="number-pad" placeholder="e.g. 10" style={{ maxWidth: 160 }} />
       </Field>
-      <Field label="Treatments" required error={v.err("treatments")} hint={totalOk ? "Tap to select. Adjust the days of any treatment below." : "Enter the number of days first."}>
+      <Field label="Treatments" required error={v.err("treatments")} hint={totalOk ? "Tap to select, then enter each treatment's days below." : "Enter the number of days first."}>
         {prices.isLoading ? (
           <Loading />
         ) : (
@@ -120,7 +114,7 @@ export function TreatmentPicker({ total, onTotal, picked, onChange, v }: { total
                 onBlur={() => v.mark(`days-${p.name}`)}
                 invalid={!!v.err(`days-${p.name}`)}
                 keyboardType="number-pad"
-                placeholder="10"
+                placeholder={totalOk ? `max ${total}` : "days"}
               />
             </Field>
           </View>

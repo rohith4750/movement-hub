@@ -116,15 +116,14 @@ export default function PlanScreen() {
           </Card>
 
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
-            <StatTile label="Done" value={`${p.progress.completedSessions}/${p.prescribedSessions}`} />
-            <StatTile label="Booked" value={p.progress.upcomingSessions} />
-            <StatTile label="Per week" value={p.frequencyPerWeek} hint="sessions a week" />
-            <StatTile label="Package left" value={p.patientPackages.find((x) => x.status === "ACTIVE")?.remainingSessions ?? "—"} />
+            {/* Plans run in days: a day is done when its session is recorded. */}
+            <StatTile label="Days done" value={`${p.progress.completedSessions}/${p.prescribedSessions}`} />
+            <StatTile label="Days left" value={p.progress.remaining} />
           </View>
 
           {canComplete && p.progress.readyToComplete ? (
             <Card gold>
-              <Text weight="semibold" style={{ color: colors.navy900 }}>All {p.prescribedSessions} prescribed sessions are done</Text>
+              <Text weight="semibold" style={{ color: colors.navy900 }}>All {p.prescribedSessions} days are done</Text>
               <Muted>Record the outcome and complete the treatment.</Muted>
               <Button title="Complete treatment" variant="gold" icon="checkmark-done-outline" onPress={openDischarge} />
             </Card>
@@ -300,7 +299,7 @@ function CompleteSheet({ open, onClose, planId, plan }: { open: boolean; onClose
       }
     >
       <Muted>
-        {plan.progress.completedSessions} of {plan.prescribedSessions} prescribed sessions done.
+        {plan.progress.completedSessions} of {plan.prescribedSessions} days done.
         {plan.progress.completedSessions < plan.prescribedSessions ? " The plan will close early." : ""} It can&apos;t be edited afterwards.
       </Muted>
       {booked > 0 ? (

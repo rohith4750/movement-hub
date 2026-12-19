@@ -99,7 +99,8 @@ export default function Book() {
   const typePicked = original.data?.type ?? typeChoice ?? initialType;
   const type: AppointmentType = typePicked ?? "INITIAL_CONSULTATION";
   const isConsult = type === "INITIAL_CONSULTATION";
-  const needsPlan = type === "THERAPY_SESSION";
+  // Hub and home visits are both treatment under a plan, with the same session steps.
+  const needsPlan = type === "THERAPY_SESSION" || type === "HOME_VISIT";
   const usesPackage = type === "THERAPY_SESSION" || type === "HOME_VISIT";
   // Home visits are always planned ahead; a reschedule keeps the original's source.
   const walkIn = walkInChoice && !rescheduleId && type !== "HOME_VISIT";

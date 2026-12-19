@@ -37,10 +37,10 @@ export const colors = {
 };
 
 export const fonts = {
-  regular: "Montserrat_400Regular",
-  medium: "Montserrat_500Medium",
-  semibold: "Montserrat_600SemiBold",
-  bold: "Montserrat_700Bold",
+  regular: "PlusJakartaSans_400Regular",
+  medium: "PlusJakartaSans_500Medium",
+  semibold: "PlusJakartaSans_600SemiBold",
+  bold: "PlusJakartaSans_700Bold",
 };
 
 /**
@@ -50,8 +50,12 @@ export const fonts = {
  */
 export const compact = Dimensions.get("window").width < 400;
 
-/** Font size for this phone: a bit smaller on compact screens, but never below 11 so captions stay readable. */
-export const fs = (size: number) => (compact && size > 11 ? Math.max(11, Math.round(size * 0.94 * 2) / 2) : size);
+/**
+ * The app's type scale. Every text size is snapped to one of these steps, so the same kind of text is the same size
+ * on every screen, and nothing is smaller than 12 (clear on 360 dp phones). No fractional sizes: they blur on Android.
+ */
+export const TYPE_STEPS = [12, 13, 14, 15, 17, 20, 24, 32, 40] as const;
+export const fs = (size: number) => TYPE_STEPS.reduce<number>((best, step) => (Math.abs(step - size) <= Math.abs(best - size) ? step : best), TYPE_STEPS[0]);
 
 /** Rounded corners: small controls 10–12, cards 16, hero headers 24, pills fully round. */
 export const radius = { sm: 10, md: 12, lg: 16, xl: 24, pill: 999 };

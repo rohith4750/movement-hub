@@ -5,6 +5,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Linking, Pressable, View } from "react-native";
 import { goBack, SelectField, Sheet } from "@/components/form";
+import { DailyProgressCard } from "@/components/daily-progress";
 import { PriceTable } from "@/components/price-table";
 import { VisitAssessmentCard } from "@/components/visit-assessment";
 import { ActionTile, Avatar, Badge, Button, Card, Chips, ErrorBox, Field, FormProblem, H2, Input, KeyValue, Loading, Muted, Row, Screen, Text, TileGrid, TopBar } from "@/components/ui";
@@ -62,7 +63,12 @@ export default function AppointmentDetail() {
   const consultPlan = a && a.consultation && a.consultation.treatmentPlan ? a.consultation.treatmentPlan : null;
   const planRef = consultPlan ?? (a ? a.treatmentPlan : null);
   const planId = planRef ? planRef.id : "";
-  const plan = useQuery({ queryKey: qk.plan(planId), queryFn: () => api.get<PlanDetail>(`/treatment-plans/${planId}`), enabled: !!planId && !!a && isConsult });
+  // A treatment visit, in the hub or at home, records its day the same way: one session a day on the plan
+  // (VAS, the plan's therapies given that day, the assessment).
+  const treatsOnPlan = !!a && (a.type === "THERAPY_SESSION" || a.type === "HOME_VISIT") && !!a.treatmentPlan;
+  const plan = useQuery({ queryKey: qk.plan(planId), queryFn: () => api.get<PlanDetail>(`/treatment-plans/${planId}`), enabled: !!planId && !!a && (isConsult || treatsOnPlan) });
+  const therapies = plan.data ? plan.data.items.map((i) => ({ id: i.id, name: i.name, category: i.category, days: i.days ?? null })) : [];
+  const canRecordDay = hasRole(user, "PHYSIOTHERAPIST", "ADMIN") && !!a && !["CANCELLED", "NO_SHOW", "RESCHEDULED"].includes(a.status);
   const canPrice = hasRole(user, "ADMIN", "RECEPTIONIST", "PHYSIOTHERAPIST") && !!plan.data && ["DRAFT", "ACTIVE"].includes(plan.data.status);
   const pricesDeclared = !!plan.data && plan.data.items.some((i) => i.price != null);
 
@@ -218,8 +224,13 @@ export default function AppointmentDetail() {
             </Card>
           ) : null}
 
-          {/* A home visit's pain score and assessment for the day (a therapy session records them on its session screen) */}
-          {a.homeVisit && (canClinical || isFrontDesk) ? (
+          {/* Hub and home visits on a plan: the same "Today's session" (VAS, therapies given, assessment) */}
+          {treatsOnPlan && planId && (canClinical || isFrontDesk) ? (
+            <DailyProgressCard title="Today's session" planId={planId} canRecord={canRecordDay} therapies={therapies} />
+          ) : null}
+
+          {/* A home visit with no plan keeps its own pain score and assessment for the day */}
+          {a.homeVisit && !treatsOnPlan && (canClinical || isFrontDesk) ? (
             <VisitAssessmentCard
               homeVisitId={a.homeVisit.id}
               painScore={a.homeVisit.painScore ?? null}

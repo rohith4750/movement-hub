@@ -1,6 +1,6 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { Image } from "expo-image";
-import { Children, cloneElement, isValidElement, useEffect, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
+import { Children, cloneElement, Fragment, isValidElement, useEffect, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import {
   ActivityIndicator,
   Animated,
@@ -29,14 +29,15 @@ import { colors, compact, control, fonts, fs, radius, shadow, space, statusColor
 
 type Weight = "regular" | "medium" | "semibold" | "bold";
 export function Text({ weight = "regular", style, ...p }: TextProps & { weight?: Weight }) {
-  return <RNText {...p} style={[styles.text, { fontFamily: fonts[weight] }, compact ? scaleType(style) : style]} />;
+  return <RNText {...p} style={[styles.text, { fontFamily: fonts[weight] }, snapType(style)]} />;
 }
 
-/** On compact phones every explicit font size is shrunk a little (see fs() in the theme); a set line height follows it. */
-function scaleType(style: StyleProp<TextStyle>): StyleProp<TextStyle> {
+/** Every explicit font size is snapped to the app's type scale (fs() in the theme); a set line height follows it. */
+function snapType(style: StyleProp<TextStyle>): StyleProp<TextStyle> {
   const flat = StyleSheet.flatten(style);
   if (!flat || typeof flat.fontSize !== "number") return style;
   const size = fs(flat.fontSize);
+  if (size === flat.fontSize) return style;
   return [style, { fontSize: size, ...(typeof flat.lineHeight === "number" ? { lineHeight: Math.round((flat.lineHeight * size) / flat.fontSize) } : null) }];
 }
 
@@ -83,7 +84,7 @@ export function Screen({
   const content = pinned ? parts.slice(1) : children;
   // Each block of a scrolling page fades up a beat after the one above (see components/motion). A block that is
   // replaced by a different kind of element (a spinner becoming the loaded card) animates in again.
-  const blocks = scroll ? Children.toArray(content).map((c, i) => <Reveal key={blockKey(c, i)} index={i}>{c}</Reveal>) : content;
+  const blocks = scroll ? blocksOf(content).map((c, i) => <Reveal key={blockKey(c, i)} index={i}>{c}</Reveal>) : content;
   const inner = [styles.screenContent, pinned ? styles.contentUnderHeader : null, body, contentStyle];
 
   return (
@@ -118,6 +119,17 @@ export function Screen({
 }
 
 /** Stable key for a page block: its position key plus the kind of element, so a swap (loading -> loaded) re-animates. */
+/**
+ * The blocks of a page, with fragments opened up: a page often groups its loaded sections in one <>…</>, and that
+ * must still give one block (and the page gap) per section, not one block holding everything with no space between.
+ */
+function blocksOf(n: ReactNode, prefix = ""): ReturnType<typeof Children.toArray> {
+  return Children.toArray(n).flatMap((c) => {
+    if (isValidElement(c) && c.type === Fragment) return blocksOf((c.props as { children?: ReactNode }).children, `${prefix}${String(c.key)}/`);
+    return [prefix && isValidElement(c) ? cloneElement(c, { key: prefix + String(c.key) }) : c];
+  });
+}
+
 function blockKey(c: ReturnType<typeof Children.toArray>[number], i: number) {
   if (!isValidElement(c)) return `t${i}`;
   const t = c.type as string | { displayName?: string; name?: string };
@@ -315,7 +327,7 @@ export function RequiredMark() {
 
 /** The message under a field that failed its check (same look in Field, SelectField and DateField). */
 export function FieldError({ children }: { children: string }) {
-  return <Text style={{ fontSize: 12, color: colors.danger, fontWeight: "500" }}>{children}</Text>;
+  return <Text weight="medium" style={{ fontSize: 12, color: colors.danger }}>{children}</Text>;
 }
 
 /** Above a submit button after a failed attempt: says why nothing happened and where to look. */

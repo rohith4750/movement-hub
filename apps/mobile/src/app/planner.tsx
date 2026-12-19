@@ -342,7 +342,7 @@ function CandidateCard({ c, pick, slot, therapistName, onToggle, onPick }: { c: 
         ) : null}
         {c.plan ? (
           <Muted style={{ fontSize: 12 }} numberOfLines={2}>
-            {c.plan.full ? "Plan fully booked → follow-up visit" : label(c.type)} · {c.plan.title} · {c.plan.sessionsBooked}/{c.plan.prescribedSessions} booked · {c.plan.frequencyPerWeek}×/week
+            {c.plan.full ? "Plan fully booked → follow-up visit" : label(c.type)} · {c.plan.title} · {c.plan.sessionsBooked}/{c.plan.prescribedSessions} days booked
           </Muted>
         ) : (
           <Muted style={{ fontSize: 12 }}>{c.type === "INITIAL_CONSULTATION" ? "New patient → initial consultation" : "No active plan → follow-up consultation"}</Muted>

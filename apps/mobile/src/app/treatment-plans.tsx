@@ -95,7 +95,7 @@ function PlansList() {
                 <Text weight="semibold" style={{ fontSize: 13 }}>{fullName(p.patient)} · {p.patient.patientCode}</Text>
                 <Row style={{ justifyContent: "space-between" }}>
                   <Muted style={{ fontSize: 12, flex: 1 }} numberOfLines={2}>
-                    {p.therapist.user.name} · {p.prescribedSessions} sessions · {p.frequencyPerWeek}×/wk · {shortDate(p.createdAt)}
+                    {p.therapist.user.name} · {p.prescribedSessions} days · {shortDate(p.createdAt)}
                   </Muted>
                   <Ionicons name="chevron-forward" size={16} color={colors.muted} />
                 </Row>

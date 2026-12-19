@@ -191,7 +191,8 @@ async function declaredLines(tx: Tx, a: { id: string; type: string; startAt: Dat
   const earlier = await tx.appointment.count({
     where: {
       treatmentPlanId: a.treatmentPlanId,
-      type: a.type as "THERAPY_SESSION" | "HOME_VISIT",
+      // Hub and home visits share the plan's days: day 6 is day 6 wherever it is given.
+      type: { in: ["THERAPY_SESSION", "HOME_VISIT"] },
       status: { notIn: [...NOT_HELD_VISIT] },
       OR: [{ startAt: { lt: a.startAt } }, { startAt: a.startAt, id: { lt: a.id } }],
     },

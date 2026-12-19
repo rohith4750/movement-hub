@@ -497,7 +497,14 @@ export async function patientProgress(patientId: string) {
     // Daily check-ins across all of the patient's plans (typed by a physio, or filled in when a session is completed).
     prisma.treatmentProgress.findMany({ where: { treatmentPlan: { patientId, deletedAt: null } }, orderBy: { date: "asc" }, select: { date: true, updatedAt: true, painScore: true, status: true } }),
   ]);
-  const completed = plan ? await prisma.therapySession.count({ where: { treatmentPlanId: plan.id, status: "COMPLETED" } }) : 0;
+  // Plans run in days: a recorded day (Today's progress) counts, as does a completed therapy-session visit; larger wins.
+  const [sessionsDone, daysDone] = plan
+    ? await Promise.all([
+        prisma.therapySession.count({ where: { treatmentPlanId: plan.id, status: "COMPLETED" } }),
+        prisma.treatmentProgress.count({ where: { treatmentPlanId: plan.id } }),
+      ])
+    : [0, 0];
+  const completed = Math.max(sessionsDone, daysDone);
   const first = consultations[0]?.assessment?.painScore ?? sessions[0]?.painBefore ?? null;
   // "Pain now" is the newest reading from either source, ranked by when it was written. A daily entry is dated
   // no later than the end of its own (clinic-local) day, so back-filling an earlier day never outranks today's session.

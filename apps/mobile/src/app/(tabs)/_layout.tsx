@@ -2,7 +2,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { Redirect, Tabs } from "expo-router";
 import { useEffect, type ComponentProps } from "react";
 import Animated, { ReduceMotion, useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
-import { useWindowDimensions, type ColorValue } from "react-native";
+import { type ColorValue } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { hasRole, useAuth } from "@/lib/auth";
 import { colors, fonts } from "@/theme";
@@ -42,8 +42,6 @@ export default function TabLayout() {
   const status = useAuth((s) => s.status);
   const user = useAuth((s) => s.user);
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
-  const narrow = width < 340; // the smallest phones: five labels share ~64 dp each, so the text goes one step smaller
   if (status !== "signedIn") return <Redirect href="/login" />;
 
   const show = (ok: boolean) => (ok ? undefined : null); // href: null hides a tab
@@ -65,7 +63,7 @@ export default function TabLayout() {
         // Three tabs have room for bigger, easier-to-read labels than five.
         tabBarLabelStyle: simple
           ? { fontFamily: fonts.bold, fontSize: 13, lineHeight: 16 }
-          : { fontFamily: fonts.semibold, fontSize: narrow ? 10 : 11, lineHeight: 14, letterSpacing: narrow ? 0 : 0.1 },
+          : { fontFamily: fonts.semibold, fontSize: 12, lineHeight: 15, letterSpacing: 0 },
         tabBarStyle: {
           // An explicit height replaces the default, so the phone's navigation bar (insets.bottom) has to be added here.
           height: TAB_ROW_HEIGHT + (simple ? 4 : 0) + insets.bottom,

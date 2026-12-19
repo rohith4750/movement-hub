@@ -1,8 +1,8 @@
 // Import only the four weights the app uses (the package root would bundle all 18 font files).
-import { Montserrat_400Regular } from "@expo-google-fonts/montserrat/400Regular";
-import { Montserrat_500Medium } from "@expo-google-fonts/montserrat/500Medium";
-import { Montserrat_600SemiBold } from "@expo-google-fonts/montserrat/600SemiBold";
-import { Montserrat_700Bold } from "@expo-google-fonts/montserrat/700Bold";
+import { PlusJakartaSans_400Regular } from "@expo-google-fonts/plus-jakarta-sans/400Regular";
+import { PlusJakartaSans_500Medium } from "@expo-google-fonts/plus-jakarta-sans/500Medium";
+import { PlusJakartaSans_600SemiBold } from "@expo-google-fonts/plus-jakarta-sans/600SemiBold";
+import { PlusJakartaSans_700Bold } from "@expo-google-fonts/plus-jakarta-sans/700Bold";
 import { useFonts } from "expo-font";
 import { QueryClient, QueryClientProvider, focusManager, onlineManager } from "@tanstack/react-query";
 import { Stack, useRouter, useSegments } from "expo-router";
@@ -54,7 +54,7 @@ function RootLayout() {
         },
       }),
   );
-  const [fontsLoaded, fontError] = useFonts({ Montserrat_400Regular, Montserrat_500Medium, Montserrat_600SemiBold, Montserrat_700Bold });
+  const [fontsLoaded, fontError] = useFonts({ PlusJakartaSans_400Regular, PlusJakartaSans_500Medium, PlusJakartaSans_600SemiBold, PlusJakartaSans_700Bold });
   const status = useAuth((s) => s.status);
   const hydrate = useAuth((s) => s.hydrate);
   const router = useRouter();

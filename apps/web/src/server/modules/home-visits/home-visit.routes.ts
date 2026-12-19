@@ -15,7 +15,7 @@ const include = {
   patient: { select: { id: true, patientCode: true, firstName: true, lastName: true, phone: true } },
   therapist: { select: { id: true, user: { select: { name: true, phone: true } } } },
   address: true,
-  appointment: { select: { id: true, appointmentNo: true, startAt: true, endAt: true, status: true } },
+  appointment: { select: { id: true, appointmentNo: true, startAt: true, endAt: true, status: true, therapySession: { select: { id: true, status: true } } } },
 } satisfies Prisma.HomeVisitInclude;
 
 /**
@@ -73,7 +73,8 @@ homeVisitRouter.post(
       patientId: z.string().uuid().optional(),
       slotId: z.string().uuid(),
       addressId: z.string().uuid(),
-      treatmentPlanId: z.string().uuid().optional(),
+      // A home visit is treatment under a plan, like a therapy session in the hub: it gets the same session steps.
+      treatmentPlanId: z.string().uuid(),
       patientPackageId: z.string().uuid().optional(),
       distanceKm: z.number().nonnegative().optional(),
       notes: z.string().optional(),
@@ -181,7 +182,8 @@ for (const [path, rule] of Object.entries(NEXT)) {
         }
         if (rule.to === "COMPLETED") {
           if (appt.status === "CHECKED_IN") await transition(tx, appt.id, "IN_PROGRESS", req.user!.id, by.trim() || undefined);
-          await transition(tx, appt.id, "COMPLETED", req.user!.id, `Home visit completed${by}`, { completedAt: new Date() });
+          // Completing the visit's therapy session already completed the appointment; checking out then just records it.
+          if (appt.status !== "COMPLETED") await transition(tx, appt.id, "COMPLETED", req.user!.id, `Home visit completed${by}`, { completedAt: new Date() });
         }
         const visit = await tx.homeVisit.update({
           where: { id: v.id },

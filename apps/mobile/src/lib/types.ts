@@ -317,6 +317,8 @@ export interface ProgressDay {
   /** Date of the entry these values come from. */
   recordedOn: string | null;
   entryId: string | null;
+  /** The physio who recorded that day's session (absent when the server is older than the app). */
+  recordedBy?: string | null;
 }
 
 export interface ProgressLog {

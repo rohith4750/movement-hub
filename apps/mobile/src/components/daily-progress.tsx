@@ -48,7 +48,7 @@ const doneCounts = (days: ProgressDay[], except: string) => {
   return out;
 };
 
-export function DailyProgressCard({ planId, canRecord, therapies = [] }: { planId: string; canRecord: boolean; therapies?: PlanTherapy[] }) {
+export function DailyProgressCard({ planId, canRecord, therapies = [], title = "Daily progress" }: { planId: string; canRecord: boolean; therapies?: PlanTherapy[]; title?: string }) {
   const q = useQuery({ queryKey: qk.progressLog(planId), queryFn: () => api.get<ProgressLog>(`/treatment-plans/${planId}/progress-log`) });
   const [showAll, setShowAll] = useState(false);
   // The record-progress sheet is its own component (own form state and checks). It gets a new key each time it opens,
@@ -72,12 +72,12 @@ export function DailyProgressCard({ planId, canRecord, therapies = [] }: { planI
   return (
     <Card>
       <Row style={{ justifyContent: "space-between" }}>
-        <H2>Daily progress</H2>
+        <H2>{title}</H2>
         {log ? <Muted style={{ fontSize: 12 }}>{log.entries} entr{log.entries === 1 ? "y" : "ies"}</Muted> : null}
       </Row>
 
       {recordable ? (
-        <Button title={todayRow && !todayRow.carriedForward ? "Update today's progress" : "Record today's progress"} icon="create-outline" variant="ghost" onPress={() => openSheet(todayRow, todayYmd)} />
+        <Button title={todayRow && !todayRow.carriedForward ? "Update today's session" : "Record today's session"} icon="create-outline" variant="ghost" onPress={() => openSheet(todayRow, todayYmd)} />
       ) : null}
 
       {q.isLoading ? (
@@ -119,6 +119,7 @@ export function DailyProgressCard({ planId, canRecord, therapies = [] }: { planI
                   </View>
                 ) : null}
                 {d.items && d.items.some((i) => i.note) ? <Muted style={{ fontSize: 12 }} numberOfLines={2}>{d.items.filter((i) => i.note).map((i) => `${i.name}: ${i.note}`).join(" · ")}</Muted> : null}
+                {d.recordedBy && !d.carriedForward ? <Muted style={{ fontSize: 12 }}>By {d.recordedBy}</Muted> : null}
                 {nothing ? (
                   <Muted style={{ fontSize: 12 }}>No entry</Muted>
                 ) : d.carriedForward && d.recordedOn ? (
