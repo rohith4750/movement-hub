@@ -306,6 +306,11 @@ export default function AppointmentDetail() {
             </Card>
           ) : null}
 
+          {/* A finished consultation without a plan (e.g. its plan was deleted): write the plan from here */}
+          {isConsult && a.consultation && !isDraft && !consultPlan && (isTreating || isAdmin) && !["CANCELLED", "NO_SHOW", "RESCHEDULED"].includes(a.status) ? (
+            <Button title="Create treatment plan" variant="gold" icon="clipboard-outline" onPress={() => router.push({ pathname: "/consultation/new", params: { appointmentId: a.id } })} />
+          ) : null}
+
           {/* Price declaration: after the plan is declared */}
           {isConsult && planId ? (
             <Card style={{ gap: space.sm }}>

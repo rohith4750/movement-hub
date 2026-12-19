@@ -7,8 +7,7 @@ import { forget, refresh, useAction } from "@/lib/refresh";
 import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Linking, Pressable, View } from "react-native";
-import { QuickPlanForm } from "@/components/treatment-picker";
-import { ListRow, SectionTitle, Sheet } from "@/components/form";
+import { ListRow, SectionTitle } from "@/components/form";
 import { MedicalHistorySheet, SellPackageSheet, trendOf, usePainProgress } from "@/components/patient-sheets";
 import type { MedicalHistoryEntry } from "@/lib/types";
 import { ActionTile, Avatar, Badge, Button, Card, ErrorBox, H2, KeyValue, Loading, Muted, Row, Screen, Text, TileGrid, TopBar } from "@/components/ui";
@@ -173,7 +172,6 @@ export default function PatientScreen() {
             <View style={{ gap: space.sm }}>
               <SectionTitle>Actions</SectionTitle>
               <TileGrid>
-                {canPlan ? <ActionTile icon="clipboard-outline" title="Create treatment plan" onPress={() => router.push({ pathname: "/plan/new", params: { patientId: id } })} /> : null}
                 {canSell ? <ActionTile icon="pricetags-outline" title="Sell package" onPress={() => setPanel("package")} /> : null}
                 {canAddHistory ? (
                   <ActionTile
@@ -246,7 +244,6 @@ export default function PatientScreen() {
             <Card>
               <Row style={{ justifyContent: "space-between" }}>
                 <H2>Treatment plans</H2>
-                {canPlan ? <Button title="New" variant="ghost" small icon="add" onPress={() => setPanel("plan")} /> : null}
               </Row>
               {p.treatmentPlans.length === 0 ? (
                 <Muted>No plans yet.</Muted>
@@ -327,17 +324,6 @@ export default function PatientScreen() {
             }}
           />
           <SellPackageSheet patientId={p.id} open={panel === "package"} onClose={() => setPanel(null)} />
-          <Sheet open={panel === "plan"} onClose={() => setPanel(null)} title={`New plan · ${fullName(p)}`}>
-            <QuickPlanForm
-              patientId={p.id}
-              onCancel={() => setPanel(null)}
-              onCreated={(planId) => {
-                setPanel(null);
-                // Treatment first, then payment: the price declaration of the new plan.
-                router.push({ pathname: "/plan/prices/[id]", params: { id: planId } });
-              }}
-            />
-          </Sheet>
         </>
       ) : null}
     </Screen>

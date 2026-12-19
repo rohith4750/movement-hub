@@ -195,7 +195,8 @@ treatmentPlanRouter.post(
   validate({
     body: planBody.extend({
       patientId: z.string().uuid(),
-      consultationId: z.string().uuid().optional(),
+      /** One appointment, one plan: every plan comes from a consultation. */
+      consultationId: z.string().uuid({ message: "A treatment plan is created in the patient's consultation" }),
       therapistId: z.string().uuid().optional(), // admins choose the treating physiotherapist
       activate: z.boolean().default(false),
       /** Confirmed by the user: complete the patient's current active plan and carry its bookings over. */
@@ -219,6 +220,8 @@ treatmentPlanRouter.post(
     if (data.consultationId) {
       const c = await prisma.consultation.findUniqueOrThrow({ where: { id: data.consultationId }, include: { assessment: { select: { diagnosis: true } } } });
       if (c.patientId !== data.patientId) throw badRequest("Consultation belongs to another patient");
+      const existing = await prisma.treatmentPlan.findFirst({ where: { consultationId: c.id, deletedAt: null }, select: { planNo: true } });
+      if (existing) throw unprocessable("PLAN_EXISTS", `This consultation already has a treatment plan (${existing.planNo}). Edit that plan instead.`);
       // The diagnosis recorded at the end of the assessment carries over to the plan.
       data.diagnosis ||= c.assessment?.diagnosis ?? undefined;
     }
@@ -516,7 +519,8 @@ treatmentPlanRouter.delete(
     if (booked > 0) throw unprocessable("PLAN_HAS_BOOKINGS", `${booked} visit(s) are booked under this plan. Cancel or reschedule them first, or cancel the plan instead.`);
     await prisma.$transaction([
       prisma.patientPackage.updateMany({ where: { treatmentPlanId: plan.id }, data: { treatmentPlanId: null } }),
-      prisma.treatmentPlan.update({ where: { id: plan.id }, data: { deletedAt: new Date() } }),
+      // Free the consultation, so a new plan can be written from it (one consultation, one plan).
+      prisma.treatmentPlan.update({ where: { id: plan.id }, data: { deletedAt: new Date(), consultationId: null } }),
     ]);
     await audit(req, "DELETE", "TreatmentPlan", plan.id, { planNo: plan.planNo, title: plan.title, status: plan.status });
     ok(res, { deleted: true });

@@ -3,7 +3,6 @@ import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstac
 import { router, useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
-import { QuickPlanForm } from "@/components/treatment-picker";
 import { DobAgeFields, RegularPhysioField, useOwnTherapistId } from "@/components/form";
 import { CategoryBadge, VisitLine } from "@/components/patient-visits";
 import { MultiDateCalendar } from "@/components/multi-date-calendar";
@@ -91,7 +90,6 @@ export default function Book() {
   const [weeksChoice, setWeeksChoice] = useState<number | null>(null);
   const [notes, setNotes] = useState("");
   const [registering, setRegistering] = useState(false);
-  const [creatingPlan, setCreatingPlan] = useState(false);
   const [addingAddress, setAddingAddress] = useState(false);
 
   const patientId = original.data?.patient.id ?? fixedPatient ?? patientChoice ?? "";
@@ -426,21 +424,6 @@ export default function Book() {
         <Card>
           <H2>{label(type)} details</H2>
 
-          {creatingPlan ? (
-            <>
-              <Text weight="semibold">New treatment plan</Text>
-              <QuickPlanForm
-                patientId={patientId}
-                onCreated={(id) => {
-                  setCreatingPlan(false);
-                  setPlanChoice(id);
-                  setTherapistChoice(null);
-                  void plans.refetch();
-                }}
-                onCancel={() => setCreatingPlan(false)}
-              />
-            </>
-          ) : (
             <Field label={`Treatment plan${needsPlan ? "" : " (optional)"}`} required={needsPlan} error={v.err("plan")}>
               {plans.isLoading ? (
                 <Loading />
@@ -457,21 +440,20 @@ export default function Book() {
                       options={[...(needsPlan ? [] : [{ value: "", label: "None" }]), ...planList.map((p) => ({ value: p.id, label: `${p.title} · ${p.therapist.user.name}` }))]}
                     />
                   ) : (
-                    <Muted style={{ fontSize: 12 }}>No active treatment plan yet.</Muted>
+                    // One appointment, one plan: plans come only from the First Consultation.
+                    <Muted style={{ fontSize: 12 }}>No active treatment plan yet. It&apos;s created in the patient&apos;s First Consultation.</Muted>
                   )}
-                  <Button title={planList.length ? "Create another plan" : "Create treatment plan"} variant="ghost" small icon="add-circle-outline" onPress={() => setCreatingPlan(true)} />
                 </View>
               )}
             </Field>
-          )}
 
-          {!creatingPlan && usesPackage && pkgList.length ? (
+          {usesPackage && pkgList.length ? (
             <Field label="Payment">
               <Chips value={packageId} onChange={setPkgChoice} options={[{ value: "", label: "Pay per visit" }, ...pkgList.map((p) => ({ value: p.id, label: `${p.package.name} · ${p.remainingSessions} left` }))]} />
             </Field>
           ) : null}
 
-          {!creatingPlan && type === "HOME_VISIT" ? (
+          {type === "HOME_VISIT" ? (
             <Field label="Visit address" required error={addingAddress ? undefined : v.err("address")}>
               {addingAddress ? (
                 <QuickAddressForm
@@ -495,7 +477,7 @@ export default function Book() {
             </Field>
           ) : null}
 
-          {!creatingPlan && !addingAddress ? (
+          {!addingAddress ? (
             <>
               <FormProblem show={v.showSummary} />
               <Button title="Next: date & time" icon="arrow-forward-outline" onPress={() => v.attempt(next)} />

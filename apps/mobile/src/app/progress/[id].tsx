@@ -3,7 +3,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { DailyProgressCard } from "@/components/daily-progress";
 import { ListRow } from "@/components/form";
 import { PainProgressCard, TrendCard, usePainProgress } from "@/components/patient-sheets";
-import { Button, Card, ErrorBox, H2, Loading, Muted, Screen, Text, TopBar } from "@/components/ui";
+import { Card, ErrorBox, H2, Loading, Muted, Screen, Text, TopBar } from "@/components/ui";
 import { api } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth";
 import { fullName } from "@/lib/format";
@@ -60,7 +60,7 @@ export default function ProgressScreen() {
             <Card>
               <H2>No treatment plan yet</H2>
               <Muted>Progress is recorded against a treatment plan.</Muted>
-              {canManage ? <Button title="Create treatment plan" icon="clipboard-outline" onPress={() => router.push({ pathname: "/plan/new", params: { patientId: id } })} /> : null}
+              <Muted>The plan is created in the patient&apos;s First Consultation.</Muted>
             </Card>
           )}
 

@@ -3,8 +3,7 @@ import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { goBack, RequireRole } from "@/components/form";
-import { Badge, Button, Card, Chips, Empty, ErrorBox, Input, LoadMore, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
-import { useHasRole } from "@/lib/auth";
+import { Badge, Card, Chips, Empty, ErrorBox, Input, LoadMore, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
 import { fullName, shortDate } from "@/lib/format";
 import { useListValue } from "@/lib/list-state";
 import { usePagedList } from "@/lib/paged";
@@ -34,7 +33,6 @@ export default function TreatmentPlans() {
 }
 
 function PlansList() {
-  const canCreate = useHasRole("PHYSIOTHERAPIST", "ADMIN");
   // Remembered while signed in, so opening a plan and coming back shows the same list.
   const [status, setStatus] = useListValue<Status>("plans", "status", "ACTIVE");
   const [search, setSearch] = useListValue<string>("plans", "search", "");
@@ -53,7 +51,6 @@ function PlansList() {
       refreshing={q.isRefetching && !q.isFetchingNextPage}
       onRefresh={() => q.refetch()}
       onEndReached={q.loadMore}
-      footer={canCreate ? <Button title="New plan" variant="gold" icon="add-circle-outline" onPress={() => router.push("/plan/new")} /> : undefined}
     >
       <TopBar title="Treatment plans" onBack={() => goBack("/more")} />
       <Muted style={{ fontSize: 12 }}>Plans are written during a consultation, or from a patient&apos;s profile.</Muted>

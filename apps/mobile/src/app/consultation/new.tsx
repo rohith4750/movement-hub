@@ -67,6 +67,7 @@ function ConsultationForm({ appt, draft }: { appt: Appointment; draft: Consultat
   const [diagnosis, setDiagnosis] = useState(str(da?.diagnosis));
   const [savedAt, setSavedAt] = useState<string | null>(draft?.status === "DRAFT" ? draft.updatedAt : null);
   // The chosen treatments, in the order picked, with the days typed for each.
+  const [total, setTotal] = useState("");
   const [picked, setPicked] = useState<TreatmentPick[]>([]);
   // Remember what was saved so pressing Save again after an error never creates duplicates.
   const createdPlanId = useRef<string | null>(null);
@@ -102,7 +103,7 @@ function ConsultationForm({ appt, draft }: { appt: Appointment; draft: Consultat
       if (!planId) {
         const p = await withActivePlanCheck((replaceActive) =>
           api.post<{ id: string }>("/treatment-plans", {
-            ...planFields(diagnosis, picked),
+            ...planFields(diagnosis, total),
             items: picked.map(itemBody),
             patientId: current.patient.id,
             consultationId,
@@ -126,7 +127,7 @@ function ConsultationForm({ appt, draft }: { appt: Appointment; draft: Consultat
   );
   const saveError = save.error instanceof PlanReplaceCancelled ? null : save.error;
 
-  const v = useValidation(treatmentProblems(diagnosis, picked));
+  const v = useValidation(treatmentProblems(diagnosis, total, picked));
 
   const problem = !mine
     ? `This consultation belongs to ${appt.therapist.user.name}.`
@@ -172,7 +173,7 @@ function ConsultationForm({ appt, draft }: { appt: Appointment; draft: Consultat
 
       <Card style={{ gap: space.md }}>
         <SectionTitle>2. Treatment</SectionTitle>
-        <TreatmentPicker picked={picked} onChange={setPicked} v={v} />
+        <TreatmentPicker total={total} onTotal={setTotal} picked={picked} onChange={setPicked} v={v} />
       </Card>
 
       <ErrorBox error={saveError ?? saveDraft.error} />

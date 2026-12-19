@@ -23,13 +23,14 @@ export function PlanEditor({ plan, patientId, onSaved }: { plan?: TreatmentPlan;
   const therapists = useTherapists();
 
   const [diagnosis, setDiagnosis] = useState(plan?.diagnosis ?? "");
-  const [picked, setPicked] = useState<TreatmentPick[]>(() => (plan ? picksFromItems(plan.items) : []));
+  const [total, setTotal] = useState(plan ? String(plan.prescribedSessions) : "");
+  const [picked, setPicked] = useState<TreatmentPick[]>(() => (plan ? picksFromItems(plan.items).map((p) => (p.days ? p : { ...p, days: String(plan.prescribedSessions) })) : []));
   const [therapistId, setTherapistId] = useState(plan?.therapist.id ?? user?.therapistId ?? "");
   const [activate, setActivate] = useState(true);
 
   const save = useAction(
     async () => {
-      const fields = planFields(diagnosis, picked);
+      const fields = planFields(diagnosis, total);
       if (!editing) {
         const body = { ...fields, items: picked.map(itemBody), patientId, therapistId, activate };
         // Starting it now while the patient has another active plan asks to replace that one.
@@ -56,7 +57,7 @@ export function PlanEditor({ plan, patientId, onSaved }: { plan?: TreatmentPlan;
   const errors = {
     patientId: editing ? undefined : choose(patientId, "the patient"),
     therapistId: choose(therapistId, "the treating physiotherapist"),
-    ...treatmentProblems(diagnosis, picked),
+    ...treatmentProblems(diagnosis, total, picked),
   };
   const v = useValidation(errors, fieldErrors(save.error));
   // The patient is picked on the screen above this form, and a physiotherapist has no picker here, so their messages stand alone.
@@ -82,7 +83,7 @@ export function PlanEditor({ plan, patientId, onSaved }: { plan?: TreatmentPlan;
         ) : null}
       </Card>
       <Card>
-        <TreatmentPicker picked={picked} onChange={setPicked} v={v} />
+        <TreatmentPicker total={total} onTotal={setTotal} picked={picked} onChange={setPicked} v={v} />
       </Card>
       {!editing ? (
         <Card>
