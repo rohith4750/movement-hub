@@ -3,11 +3,13 @@
  * shows the last recorded values, muted and marked "carried forward", until a new entry changes them.
  */
 import { useQuery } from "@tanstack/react-query";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
+import { PainScale } from "@/components/clinical-plan-form";
 import { Sheet } from "@/components/form";
 import { PressScale, Reveal } from "@/components/motion";
-import { Badge, Button, Card, Chips, ErrorBox, Field, FieldError, FormProblem, H2, Input, Loading, Muted, Row, Text } from "@/components/ui";
+import { Badge, Button, Card, ErrorBox, Field, FormProblem, H2, Input, Loading, Muted, Row, Text } from "@/components/ui";
 import { api, fieldErrors } from "@/lib/api";
 import { dayParts, today } from "@/lib/format";
 import { qk } from "@/lib/query-keys";
@@ -17,7 +19,6 @@ import { useValidation } from "@/lib/validation";
 import { colors, space } from "@/theme";
 
 const VISIBLE = 14;
-type StatusChoice = ProgressStatus | "NONE";
 
 const dayLabel = (d: string) => {
   const x = dayParts(d);
@@ -29,14 +30,23 @@ const shortDay = (d: string) => {
 };
 const STATUS_BADGE: Record<ProgressStatus, string> = { IMPROVED: "COMPLETED", SAME: "SCHEDULED", WORSE: "CANCELLED" };
 
-/** A therapy of the plan: it gets its own status each day. */
+/** A therapy of the plan, and how many days it was prescribed for (null = every day). */
 export interface PlanTherapy {
   id: string;
   name: string;
   category: string;
+  days?: number | null;
 }
 
-type ItemInput = { status: StatusChoice; note: string };
+/** How many sessions (days with their own entry, other than `except`) each therapy was done in. */
+const doneCounts = (days: ProgressDay[], except: string) => {
+  const out = new Map<string, number>();
+  for (const d of days) {
+    if (d.carriedForward || d.date === except || d.recordedOn !== d.date) continue;
+    for (const i of d.items ?? []) if (i.status === "DONE" && i.itemId && !i.carriedForward) out.set(i.itemId, (out.get(i.itemId) ?? 0) + 1);
+  }
+  return out;
+};
 
 export function DailyProgressCard({ planId, canRecord, therapies = [] }: { planId: string; canRecord: boolean; therapies?: PlanTherapy[] }) {
   const q = useQuery({ queryKey: qk.progressLog(planId), queryFn: () => api.get<ProgressLog>(`/treatment-plans/${planId}/progress-log`) });
@@ -103,7 +113,7 @@ export function DailyProgressCard({ planId, canRecord, therapies = [] }: { planI
                   <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
                     {d.items.map((i) => (
                       <View key={i.name} style={{ opacity: i.carriedForward ? 0.6 : 1 }}>
-                        <Badge status={STATUS_BADGE[i.status]} text={`${i.name}: ${PROGRESS_STATUS_LABEL[i.status]}`} />
+                        <Badge status={i.status === "DONE" ? "COMPLETED" : STATUS_BADGE[i.status]} text={i.status === "DONE" ? `✓ ${i.name}` : `${i.name}: ${PROGRESS_STATUS_LABEL[i.status]}`} />
                       </View>
                     ))}
                   </View>
@@ -124,7 +134,7 @@ export function DailyProgressCard({ planId, canRecord, therapies = [] }: { planI
         </>
       )}
 
-      {sheet ? <ProgressSheet key={sheet.key} open={sheetOpen} onClose={() => setSheetOpen(false)} planId={planId} date={sheet.date} day={sheet.day} therapies={therapies} /> : null}
+      {sheet ? <ProgressSheet key={sheet.key} open={sheetOpen} onClose={() => setSheetOpen(false)} planId={planId} date={sheet.date} day={sheet.day} therapies={therapies} counts={doneCounts(days, sheet.date)} /> : null}
     </Card>
   );
 }
@@ -133,107 +143,76 @@ export function DailyProgressCard({ planId, canRecord, therapies = [] }: { planI
 /* ───────────────────────── Record progress sheet ───────────────────────── */
 
 /**
- * One day's entry. Nothing is required on its own, but an entry needs at least one thing in it, and the pain score
- * must be 0-10 (the text boxes already stop at the API's lengths: 2000 for notes, 500 for a therapy's note).
- * Prefilled from the day when it mounts; the card gives it a new key every time it opens.
+ * One day = one session: the pain score (VAS), the plan's therapies given in it, and the assessment for the day.
+ * New days start with the therapies that still have days left ticked; a day already recorded opens as it was saved.
+ * Prefilled when it mounts; the card gives it a new key every time it opens.
  */
-function ProgressSheet({ open, onClose, planId, date, day, therapies }: { open: boolean; onClose: () => void; planId: string; date: string; day: ProgressDay | undefined; therapies: PlanTherapy[] }) {
-  const [pain, setPain] = useState(day && day.painScore != null ? String(day.painScore) : "");
-  const [status, setStatus] = useState<StatusChoice>(day && day.status ? day.status : "NONE");
-  // Notes describe one day: only pre-fill them when that day has its own entry.
-  const [notes, setNotes] = useState(day && !day.carriedForward && day.date === day.recordedOn ? day.notes ?? "" : "");
-  // Status (and an optional note) for each therapy of the plan, keyed by the therapy's id. Each therapy starts from its
-  // latest status (so only what changed needs touching); a note only belongs to its own day.
-  const [itemInputs, setItemInputs] = useState<Record<string, ItemInput>>(() => {
-    const dayItems = day && day.items ? day.items : [];
-    const next: Record<string, ItemInput> = {};
-    for (const t of therapies) {
-      const found = dayItems.find((i) => i.itemId === t.id) ?? dayItems.find((i) => i.name === t.name);
-      next[t.id] = { status: found ? found.status : "NONE", note: found && !found.carriedForward ? found.note ?? "" : "" };
+function ProgressSheet({ open, onClose, planId, date, day, therapies, counts }: { open: boolean; onClose: () => void; planId: string; date: string; day: ProgressDay | undefined; therapies: PlanTherapy[]; counts: Map<string, number> }) {
+  const own = !!day && !day.carriedForward && day.recordedOn === day.date;
+  const [pain, setPain] = useState(day && day.painScore != null ? day.painScore : 5);
+  const [notes, setNotes] = useState(own && day ? day.notes ?? "" : "");
+  const [done, setDone] = useState<string[]>(() => {
+    if (own && day) {
+      const saved = (day.items ?? []).filter((i) => i.status === "DONE" && !i.carriedForward && i.itemId).map((i) => i.itemId as string);
+      if (saved.length) return saved;
     }
-    return next;
+    // A new session: every therapy that still has days left.
+    return therapies.filter((t) => !t.days || (counts.get(t.id) ?? 0) < t.days).map((t) => t.id);
   });
+  const toggle = (id: string) => setDone((d) => (d.includes(id) ? d.filter((x) => x !== id) : [...d, id]));
 
-  const chosen = therapies.filter((t) => (itemInputs[t.id] ? itemInputs[t.id].status : "NONE") !== "NONE");
-  const empty = pain === "" && status === "NONE" && !notes.trim() && chosen.length === 0;
   const save = useAction(
     () =>
       api.put(`/treatment-plans/${planId}/progress-log/${date}`, {
-        painScore: pain === "" ? null : Number(pain),
-        status: status === "NONE" ? null : status,
+        painScore: pain,
+        // The overall rating is no longer asked; a day that already had one keeps it.
+        status: own && day ? day.status : null,
         notes: notes.trim() || null,
-        // Only plans with therapies send this; a server that doesn't know it yet simply ignores it.
-        ...(therapies.length ? { items: chosen.map((t) => ({ itemId: t.id, status: itemInputs[t.id].status as ProgressStatus, note: itemInputs[t.id].note.trim() || null })) } : {}),
+        ...(therapies.length ? { items: done.map((id) => ({ itemId: id, status: "DONE" as const })) } : {}),
       }),
     { refresh: ["clinical"], onSuccess: onClose },
   );
-
-  const errors = {
-    painScore: pain !== "" && Number(pain) > 10 ? "Pain must be 0 to 10" : undefined,
-    entry: empty ? "Fill in at least one field to save" : undefined,
-  };
-  const v = useValidation(errors, fieldErrors(save.error));
-  // "Fill in at least one" replaces the general message (it has no red field to point at).
-  const entryError = v.err("entry");
-  const painError = v.err("painScore");
+  const v = useValidation({ therapies: therapies.length && !done.length ? "Tick the therapies given in this session" : undefined }, fieldErrors(save.error));
 
   return (
     <Sheet
       open={open}
       onClose={onClose}
-      title={`Progress · ${date === today() ? "Today" : dayLabel(date)}`}
+      title={`Session · ${date === today() ? "Today" : dayLabel(date)}`}
       footer={
         <View style={{ gap: space.sm }}>
-          {entryError ? <FieldError>{entryError}</FieldError> : null}
-          <FormProblem show={v.showSummary && !entryError} />
-          <Button title="Save progress" icon="save-outline" onPress={() => v.attempt(() => save.mutate())} loading={save.isPending} />
+          <FormProblem show={v.showSummary} />
+          <Button title="Save session" icon="save-outline" onPress={() => v.attempt(() => save.mutate())} loading={save.isPending} />
         </View>
       }
     >
-      <Muted>Days without an entry keep showing the last values until you record a change.</Muted>
-      <Field label="Pain score (0–10)" error={painError}>
-        <Input value={pain} onChangeText={(t) => setPain(t.replace(/\D/g, "").slice(0, 2))} onBlur={() => v.mark("painScore")} invalid={!!painError} keyboardType="number-pad" placeholder="e.g. 4" />
-      </Field>
-      <Field label="Status">
-        <Chips<StatusChoice>
-          value={status}
-          onChange={setStatus}
-          options={[
-            { value: "IMPROVED", label: "Improved" },
-            { value: "SAME", label: "Same" },
-            { value: "WORSE", label: "Worse" },
-            { value: "NONE", label: "Not set" },
-          ]}
-        />
-      </Field>
+      <PainScale label="Pain score (VAS)" value={pain} onChange={setPain} />
       {therapies.length ? (
-        <View style={{ gap: 10 }}>
-          <Text weight="semibold" style={{ color: colors.navy700 }}>Therapies in this plan</Text>
-          {therapies.map((t) => {
-            const input = itemInputs[t.id] ?? { status: "NONE" as StatusChoice, note: "" };
-            return (
-              <View key={t.id} style={{ gap: 6 }}>
-                <Text weight="semibold" style={{ fontSize: 13 }}>{t.name} <Text style={{ fontSize: 12, color: colors.muted }}>· {t.category}</Text></Text>
-                <Chips<StatusChoice>
-                  value={input.status}
-                  onChange={(s) => setItemInputs((m) => ({ ...m, [t.id]: { ...input, status: s } }))}
-                  options={[
-                    { value: "IMPROVED", label: "Improved" },
-                    { value: "SAME", label: "Same" },
-                    { value: "WORSE", label: "Worse" },
-                    { value: "NONE", label: "Not set" },
-                  ]}
-                />
-                {input.status !== "NONE" ? (
-                  <Input value={input.note} onChangeText={(n) => setItemInputs((m) => ({ ...m, [t.id]: { ...input, note: n } }))} maxLength={500} placeholder={`Note for ${t.name} (optional)`} />
-                ) : null}
-              </View>
-            );
-          })}
-        </View>
+        <Field label="Therapies given today" required error={v.err("therapies")} hint="One session a day. Tick what was done.">
+          <View style={{ gap: 6 }}>
+            {therapies.map((t) => {
+              const on = done.includes(t.id);
+              const used = counts.get(t.id) ?? 0;
+              const over = !!t.days && used >= t.days;
+              return (
+                <Pressable
+                  key={t.id}
+                  onPress={() => toggle(t.id)}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: on }}
+                  style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingVertical: 10, paddingHorizontal: space.md, borderRadius: 10, borderWidth: 1, borderColor: on ? colors.gold500 : colors.navy100, backgroundColor: on ? colors.navy50 : colors.white }}
+                >
+                  <Ionicons name={on ? "checkbox" : "square-outline"} size={22} color={on ? colors.gold700 : colors.navy500} />
+                  <Text weight="semibold" style={{ flex: 1 }} numberOfLines={1}>{t.name}</Text>
+                  <Muted style={{ fontSize: 12, color: over ? colors.warning : colors.muted }}>{t.days ? `${used}/${t.days} days` : `${used} done`}</Muted>
+                </Pressable>
+              );
+            })}
+          </View>
+        </Field>
       ) : null}
-      <Field label="Notes">
-        <Input value={notes} onChangeText={setNotes} multiline maxLength={2000} placeholder="How the patient is doing today" />
+      <Field label="Assessment for the day">
+        <Input value={notes} onChangeText={setNotes} multiline maxLength={2000} placeholder="How the patient is today and how they responded" />
       </Field>
       <ErrorBox error={save.error} />
     </Sheet>

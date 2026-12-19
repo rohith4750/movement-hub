@@ -10,7 +10,7 @@ import { fullName } from "@/lib/format";
 import { usePatient } from "@/lib/queries";
 import { qk } from "@/lib/query-keys";
 
-type PlanItems = { id: string; title: string; items: { id: string; name: string; category: string }[] };
+type PlanItems = { id: string; title: string; items: { id: string; name: string; category: string; days?: number | null }[] };
 
 /**
  * One place for a patient's progress, in the order a physio needs it:
@@ -35,7 +35,7 @@ export default function ProgressScreen() {
   const canManage = hasRole(user, "PHYSIOTHERAPIST", "ADMIN");
   const name = patient.data ? fullName(patient.data) : "";
   const loading = patient.isLoading || progress.isLoading;
-  const therapies = plan.data ? plan.data.items.map((i) => ({ id: i.id, name: i.name, category: i.category })) : [];
+  const therapies = plan.data ? plan.data.items.map((i) => ({ id: i.id, name: i.name, category: i.category, days: i.days ?? null })) : [];
 
   const back = () => (router.canGoBack() ? router.back() : router.replace({ pathname: "/patient/[id]", params: { id } }));
 

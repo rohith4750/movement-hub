@@ -306,22 +306,24 @@ treatmentPlanRouter.post(
 /* ─────────────── Daily progress ─────────────── */
 
 const progressStatus = z.enum(["IMPROVED", "SAME", "WORSE"]);
+/** A therapy on a day: DONE = given in that day's session (the clinic's way); the others are older per-therapy ratings. */
+const itemStatus = z.enum(["DONE", "IMPROVED", "SAME", "WORSE"]);
 const progressBody = z.object({
   painScore: z.number().int().min(0).max(10).nullable().optional(),
   status: progressStatus.nullable().optional(),
   notes: z.string().trim().max(2000).nullable().optional(),
   /** How each therapy of the plan went that day. Left out = keep what is saved; [] / null = clear it. */
   items: z
-    .array(z.object({ itemId: z.string().uuid(), status: progressStatus, note: z.string().trim().max(500).nullable().optional() }))
+    .array(z.object({ itemId: z.string().uuid(), status: itemStatus, note: z.string().trim().max(500).nullable().optional() }))
     .max(40)
     .nullable()
     .optional(),
 });
 
-type StoredItem = { itemId?: string | null; name: string; status: z.infer<typeof progressStatus>; note?: string | null };
+type StoredItem = { itemId?: string | null; name: string; status: z.infer<typeof itemStatus>; note?: string | null };
 /** The per-therapy list saved on a progress entry (tolerates anything unexpected in the JSON). */
 const storedItems = (v: unknown): StoredItem[] =>
-  Array.isArray(v) ? (v as StoredItem[]).filter((x) => x && typeof x.name === "string" && progressStatus.safeParse(x.status).success) : [];
+  Array.isArray(v) ? (v as StoredItem[]).filter((x) => x && typeof x.name === "string" && itemStatus.safeParse(x.status).success) : [];
 const MAX_DAYS = 120;
 
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
@@ -386,7 +388,8 @@ treatmentPlanRouter.get(
         for (const x of storedItems(e.items)) therapy.set(x.name, { ...x, on: d });
         since = d;
       }
-      const items = [...therapy.values()].map((x) => ({ itemId: x.itemId ?? null, name: x.name, status: x.status, note: x.on === d ? x.note ?? null : null, carriedForward: x.on !== d }));
+      // A therapy done in a session belongs to that day only; ratings carry forward until changed.
+      const items = [...therapy.values()].filter((x) => x.status !== "DONE" || x.on === d).map((x) => ({ itemId: x.itemId ?? null, name: x.name, status: x.status, note: x.on === d ? x.note ?? null : null, carriedForward: x.on !== d }));
       days.push({ date: d, painScore, status, notes, items, carriedForward: !e && since !== null, recordedOn: since, entryId: e?.id ?? null });
     }
     ok(res, { days: days.reverse(), entries: entries.length, editable: plan.status === "ACTIVE" });

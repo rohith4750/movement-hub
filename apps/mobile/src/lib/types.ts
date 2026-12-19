@@ -298,7 +298,8 @@ export const PROGRESS_STATUS_LABEL: Record<ProgressStatus, string> = { IMPROVED:
 export interface ProgressItem {
   itemId: string | null;
   name: string;
-  status: ProgressStatus;
+  /** DONE = given in that day's session; the others are older per-therapy ratings. */
+  status: ProgressStatus | "DONE";
   note: string | null;
   /** Shown from an earlier day because nothing was recorded for it on this one. */
   carriedForward: boolean;
