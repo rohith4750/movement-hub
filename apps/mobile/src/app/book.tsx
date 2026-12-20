@@ -1,16 +1,16 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { router, useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
-import { DobAgeFields, RegularPhysioField, useOwnTherapistId } from "@/components/form";
+import { clock12, DobAgeFields, RegularPhysioField, TimeField, useOwnTherapistId } from "@/components/form";
 import { CategoryBadge, VisitLine } from "@/components/patient-visits";
 import { MultiDateCalendar } from "@/components/multi-date-calendar";
 import { slotStyles, SlotLegend } from "@/components/slot-legend";
 import { Badge, Button, Card, Chips, Empty, ErrorBox, Field, FormProblem, H2, Input, KeyValue, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
 import { api, ApiError, fieldErrors } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth";
-import { addDays, ageFrom, clinicDay, clinicHour, date, dayParts, fullName, hhmm, label, time, today } from "@/lib/format";
+import { addDays, ageFrom, date, dayParts, fullName, hhmm, label, time, today } from "@/lib/format";
 import { useActivePlans, useAppointment, usePatient, useTherapists } from "@/lib/queries";
 import { qk } from "@/lib/query-keys";
 import { refresh, useAction } from "@/lib/refresh";
@@ -26,20 +26,17 @@ const TYPES: { value: AppointmentType; label: string; hint: string }[] = [
   { value: "FOLLOW_UP_CONSULTATION", label: "Follow up", hint: "Review progress" },
 ];
 const DAYS = 14;
-const PERIODS = [
-  { key: "Morning", test: (h: number) => h < 12 },
-  { key: "Afternoon", test: (h: number) => h >= 12 && h < 17 },
-  { key: "Evening", test: (h: number) => h >= 17 },
-];
 
 type Weekday = "MON" | "TUE" | "WED" | "THU" | "FRI" | "SAT" | "SUN";
-/** Visit lengths offered when booking (the server accepts 15 minutes to 4 hours). */
-const VISIT_LENGTHS = [
-  { value: "30", label: "30 min" },
-  { value: "60", label: "1 hr" },
-  { value: "90", label: "1.5 hr" },
-  { value: "120", label: "2 hr" },
-];
+/** "HH:mm" ↔ minutes after midnight. */
+const toMin = (hm: string) => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5));
+const fromMin = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+/** A clinic (IST) date and time as an instant. */
+const atClinic = (d: string, hm: string) => new Date(`${d}T${hm}:00+05:30`).toISOString();
+/** 90 → "1 hr 30 min". */
+const lengthText = (m: number) => [m >= 60 ? `${Math.floor(m / 60)} hr` : "", m % 60 ? `${m % 60} min` : ""].filter(Boolean).join(" ");
+const DAY_START = "06:00";
+const DAY_END = "21:00";
 
 const WEEKDAYS: { value: Weekday; label: string }[] = [
   { value: "MON", label: "Mon" },
@@ -51,8 +48,6 @@ const WEEKDAYS: { value: Weekday; label: string }[] = [
   { value: "SUN", label: "Sun" },
 ];
 const DAY_CODES: Weekday[] = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
-/** Clinic (IST) date and HH:mm for a slot start. */
-const clinicParts = (iso: string) => ({ date: clinicDay(iso), time: hhmm(iso) });
 /** Whole days from one YYYY-MM-DD to another. */
 const dayDiff = (a: string, b: string) => Math.round((new Date(`${b}T12:00:00Z`).getTime() - new Date(`${a}T12:00:00Z`).getTime()) / 86_400_000);
 const dayCode = (d: string) => DAY_CODES[new Date(`${d}T12:00:00Z`).getUTCDay()];
@@ -88,18 +83,16 @@ export default function Book() {
   const [addressChoice, setAddressChoice] = useState<string | null>(null);
   const [therapistChoice, setTherapistChoice] = useState<string | null>(typeof params.therapistId === "string" ? params.therapistId : null);
   const [dayChoice, setDayChoice] = useState<string | null>(typeof params.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(params.date) ? params.date : null);
-  const [slot, setSlot] = useState<{ id: string; startAt: string; therapist: string; therapistId: string } | null>(null);
-  // How long the visit is: physios open free time, and the visit takes this much of it from the chosen start.
-  const [lenChoice, setLenChoice] = useState<string | null>(null);
-  // A moved visit keeps its length unless changed; a new one defaults to 1 hour.
-  const originalLen = original.data ? String(Math.round((new Date(original.data.endAt).getTime() - new Date(original.data.startAt).getTime()) / 60_000)) : "";
-  const visitLen = lenChoice ?? (VISIT_LENGTHS.some((l) => l.value === originalLen) ? originalLen : "60");
-  const minutes = Number(visitLen);
+  // The visit's time, picked on a clock (From → To). The booking makes the physio's slot for exactly that time, so
+  // physios don't have to add free time first.
+  const [fromChoice, setFromChoice] = useState<string | null>(null);
+  const [toChoice, setToChoice] = useState<string | null>(null);
+  // A moved visit keeps its length when a new From is picked; a new one defaults to 1 hour.
+  const originalLen = original.data ? Math.round((new Date(original.data.endAt).getTime() - new Date(original.data.startAt).getTime()) / 60_000) : 0;
+  const defaultLen = originalLen >= 15 && originalLen <= 240 ? originalLen : 60;
   // A therapy series: "weekly" repeats chosen weekdays for N weeks; "dates" lets staff tap the exact dates on a calendar.
   const [mode, setMode] = useState<"once" | "weekly" | "dates">("once");
   const [pickedDates, setPickedDates] = useState<string[] | null>(null);
-  // The time chosen for each picked date (date -> slot id). A date without one uses the same time as the first session.
-  const [timePick, setTimePick] = useState<Record<string, string>>({});
   const [repeatDays, setRepeatDays] = useState<Weekday[] | null>(null);
   const [weeksChoice, setWeeksChoice] = useState<number | null>(null);
   const [notes, setNotes] = useState("");
@@ -156,21 +149,63 @@ export default function Book() {
   const wanted = therapistChoice ?? plan?.therapist.id ?? original.data?.therapist.id ?? patient.data?.primaryTherapist?.id ?? ownTherapistId ?? "";
   const therapistId = !wanted || (therapists.data ?? []).some((t) => t.id === wanted) ? wanted : "";
 
+  /* ─────────── The visit's time ─────────── */
+
+  const day = walkIn ? today() : dayChoice ?? today();
+  const nowHm = hhmm(new Date());
+  // A walk-in starts now (rounded down to 5 minutes).
+  const fromTime = fromChoice ?? (walkIn ? fromMin(Math.max(toMin(DAY_START), Math.floor(toMin(nowHm) / 5) * 5)) : "");
+  const toTime = toChoice ?? (fromTime ? fromMin(Math.min(toMin(fromTime) + defaultLen, toMin(DAY_END))) : "");
+  const minutes = fromTime && toTime ? toMin(toTime) - toMin(fromTime) : 0;
+  // A new From keeps the visit's length.
+  const changeFrom = (v: string) => {
+    const len = minutes >= 15 ? minutes : defaultLen;
+    setFromChoice(v);
+    setToChoice(fromMin(Math.min(toMin(v) + len, toMin(DAY_END))));
+  };
+  const physio = (therapists.data ?? []).find((t) => t.id === therapistId);
+  const isToday = day === today();
+  const timeErrors = {
+    physio: !therapistId ? "Choose the physio" : undefined,
+    from: !fromTime
+      ? "Pick the start time"
+      : fromTime < DAY_START || fromTime >= DAY_END
+        ? "Between 6:00 AM and 9:00 PM"
+        : isToday && !walkIn && fromTime <= nowHm
+          ? "This time has already passed"
+          : undefined,
+    to: !toTime
+      ? "Pick the end time"
+      : minutes < 15
+        ? "At least 15 minutes after From"
+        : minutes > 240
+          ? "A visit is at most 4 hours"
+          : toTime > DAY_END
+            ? "By 9:00 PM"
+            : isToday && toTime <= nowHm
+              ? "This time has already passed"
+              : undefined,
+  };
+  const tv = useValidation(timeErrors);
+  const slot =
+    therapistId && !timeErrors.physio && !timeErrors.from && !timeErrors.to
+      ? { therapistId, therapist: physio?.user.name ?? "", date: day, from: fromTime, to: toTime, startAt: atClinic(day, fromTime), endAt: atClinic(day, toTime) }
+      : null;
+  const at = slot ? { therapistId: slot.therapistId, date: slot.date, from: slot.from, to: slot.to } : null;
+  const whenText = slot ? `${clock12(slot.from)} – ${clock12(slot.to)}` : "";
+
   const summary = useQuery({
     queryKey: qk.availabilitySummary({ type, therapistId }),
     queryFn: () => api.get<{ date: string; free: number }[]>("/availability/summary", { from: today(), days: DAYS, type, therapistId: therapistId || undefined }),
     enabled: !walkIn,
   });
-  // Start on the first day that has free times, not on a full "today". A walk-in is always today.
-  const firstFree = summary.data?.find((d) => d.free > 0)?.date;
-  const day = walkIn ? today() : dayChoice ?? firstFree ?? today();
   const avail = useQuery({
-    queryKey: qk.availability({ day, type, therapistId, walkIn, minutes: visitLen }),
-    queryFn: () => api.get<AvailabilityRow[]>("/availability", { date: day, type, therapistId: therapistId || undefined, walkIn: walkIn ? "true" : undefined, minutes: visitLen }),
+    queryKey: qk.availability({ day, type, therapistId, walkIn }),
+    queryFn: () => api.get<AvailabilityRow[]>("/availability", { date: day, type, therapistId: therapistId || undefined, walkIn: walkIn ? "true" : undefined }),
     // Times fill up while the front desk is choosing: keep this list current.
     refetchInterval: 60_000,
   });
-  const freeCount = (avail.data ?? []).reduce((n, t) => n + t.slots.length, 0);
+  const boardRows = (avail.data ?? []).filter((t) => t.slots.length || t.taken?.length);
 
   /* ─────────── Steps ─────────── */
 
@@ -197,20 +232,24 @@ export default function Book() {
         ? "Choose a date and time"
         : null;
 
-  const resetSlot = () => setSlot(null);
+  // A different physio, day or visit type: pick the time again.
+  const resetSlot = () => {
+    setFromChoice(null);
+    setToChoice(null);
+    tv.reset();
+  };
 
   /* ─────────── Repeat weekly (therapy sessions) ─────────── */
 
   // Hub sessions and home visits book a series the same way (weekly, or picked dates).
   const canRepeat = !rescheduleId && !walkIn && (type === "THERAPY_SESSION" || type === "HOME_VISIT") && !homeConsult && !!planId;
   const repeating = canRepeat && mode !== "once" && !!slot;
-  const slotParts = slot ? clinicParts(slot.startAt) : null;
-  const days: Weekday[] = repeatDays ?? (slotParts ? [dayCode(slotParts.date)] : []);
+  const days: Weekday[] = repeatDays ?? (slot ? [dayCode(slot.date)] : []);
   const defaultWeeks = plan ? Math.min(12, Math.max(1, Math.ceil(plan.prescribedSessions / Math.max(1, plan.frequencyPerWeek)))) : 4;
   const weeks = weeksChoice ?? defaultWeeks;
 
   // Pick dates: the chosen time starts the list; staff add or remove days on the calendar (up to 12 weeks ahead).
-  const picked = (pickedDates ?? (slotParts ? [slotParts.date] : [])).slice().sort();
+  const picked = (pickedDates ?? (slot ? [slot.date] : [])).slice().sort();
   const pickMin = today();
   const pickMax = addDays(pickMin, 83);
   const togglePicked = (ymd: string) => setPickedDates(picked.includes(ymd) ? picked.filter((x) => x !== ymd) : [...picked, ymd]);
@@ -220,63 +259,46 @@ export default function Book() {
   const spanWeeks = picked.length ? Math.min(12, Math.max(1, Math.ceil((dayDiff(picked[0], picked[picked.length - 1]) + 1) / 7))) : 1;
   const query = byDates
     ? { from: picked[0], weekdays: WEEKDAYS.map((d) => d.value), weeks: spanWeeks }
-    : { from: slotParts?.date, weekdays: days, weeks };
+    : { from: slot?.date, weekdays: days, weeks };
+  // Each date of the series gets the same From → To with the same physio; the check says which dates are clear.
   const preview = useQuery({
-    queryKey: qk.recurringPreview({ patientId, therapistId: slot?.therapistId, time: slotParts?.time, from: query.from, days: query.weekdays.join(","), weeks: query.weeks, packageId, minutes: visitLen }),
+    queryKey: qk.recurringPreview({ patientId, therapistId: slot?.therapistId, time: slot?.from, end: slot?.to, from: query.from, days: query.weekdays.join(","), weeks: query.weeks, packageId }),
     queryFn: () =>
       api.post<Preview>("/appointments/recurring/preview", {
         patientId,
         therapistId: slot!.therapistId,
-        time: slotParts!.time,
+        time: slot!.from,
+        end: slot!.to,
         from: query.from,
         weekdays: query.weekdays,
         weeks: query.weeks,
         patientPackageId: packageId || undefined,
-        minutes,
       }),
     enabled: repeating && (byDates ? picked.length > 0 : days.length > 0),
   });
   const previewItems = (preview.data?.items ?? []).filter((i) => !byDates || picked.includes(i.date));
 
-  // Pick dates also shows each date's free times for the chosen physio, so a date can have its own time.
-  // They are asked for after the check above, because that check creates the physio's slots for far-away dates.
-  const timeQueries = useQueries({
-    queries: picked.map((d) => ({
-      queryKey: qk.availability({ day: d, type, therapistId: slot?.therapistId ?? "", walkIn: false, minutes: visitLen }),
-      queryFn: () => api.get<AvailabilityRow[]>("/availability", { date: d, type, therapistId: slot!.therapistId, minutes: visitLen }),
-      enabled: repeating && byDates && !!slot && preview.isSuccess,
-    })),
-  });
-  const datePlans = picked.map((d, i) => {
-    const free = timeQueries[i]?.data?.find((r) => r.therapistId === slot?.therapistId)?.slots ?? [];
-    const same = preview.data?.items.find((x) => x.date === d);
-    const want = timePick[d];
-    const slotId = want && free.some((f) => f.slotId === want) ? want : same?.ok && same.slotId ? same.slotId : null;
-    return { date: d, free, slotId, loading: (!timeQueries[i]?.data && !timeQueries[i]?.isError) || preview.isFetching };
-  });
-  const repeatSlotIds = byDates ? datePlans.map((p) => p.slotId).filter((x): x is string => !!x) : previewItems.filter((i) => i.ok && i.slotId).map((i) => i.slotId!);
-  const availableCount = byDates ? repeatSlotIds.length : previewItems.filter((i) => i.ok).length;
+  const repeatDates = previewItems.filter((i) => i.ok).map((i) => i.date);
   const toggleDay = (d: Weekday) => setRepeatDays(days.includes(d) ? days.filter((x) => x !== d) : [...days, d]);
 
   const book = useAction(
     async (): Promise<string> => {
-      if (!slot) throw new Error("Choose a time");
-      if (rescheduleId) return (await api.post<{ id: string }>(`/appointments/${rescheduleId}/reschedule`, { newSlotId: slot.id, minutes })).id;
+      if (!slot || !at) throw new Error("Choose a time");
+      if (rescheduleId) return (await api.post<{ id: string }>(`/appointments/${rescheduleId}/reschedule`, { at })).id;
       if (repeating) {
-        if (!repeatSlotIds.length) throw new Error("No free dates in this series");
+        if (!repeatDates.length) throw new Error("No free dates in this series");
         const list = await api.post<{ id: string }[]>("/appointments/recurring", {
           patientId,
           treatmentPlanId: planId,
           patientPackageId: packageId || undefined,
-          slotIds: repeatSlotIds,
+          visits: repeatDates.map((d) => ({ ...at, date: d })),
           notes: notes.trim() || undefined,
           type,
-          minutes,
           ...(type === "HOME_VISIT" ? { addressId } : {}),
         });
         return list[0].id;
       }
-      const base = { patientId, slotId: slot.id, minutes, treatmentPlanId: planId || undefined, patientPackageId: packageId || undefined, notes: notes.trim() || undefined };
+      const base = { patientId, at, treatmentPlanId: planId || undefined, patientPackageId: packageId || undefined, notes: notes.trim() || undefined };
       if (type === "HOME_VISIT") return (await api.post<{ appointmentId: string }>("/home-visits", { ...base, addressId, ...(homeConsult ? { type: "INITIAL_CONSULTATION" } : {}) })).appointmentId;
       return (await api.post<{ id: string }>("/appointments", { ...base, type, source: walkIn ? "WALK_IN" : "SCHEDULED" })).id;
     },
@@ -290,9 +312,8 @@ export default function Book() {
           : router.dismissTo({ pathname: "/patient/[id]", params: { id: patientId } }),
       // Someone else took the time while we were confirming: show fresh times and go back a step.
       onError: (e) => {
-        if (e instanceof ApiError && (e.code === "SLOT_UNAVAILABLE" || e.code === "SLOT_IN_PAST")) {
-          setSlotGone(slot ? `${time(slot.startAt)} with ${slot.therapist} was just taken. Please pick another time.` : e.message);
-          setSlot(null);
+        if (e instanceof ApiError && (e.code === "SLOT_UNAVAILABLE" || e.code === "SLOT_IN_PAST" || e.code === "THERAPIST_ON_LEAVE")) {
+          setSlotGone(`${e.message} Please pick another time.`);
           void refresh(qc, "appointments");
           setStep("time");
         }
@@ -520,34 +541,17 @@ export default function Book() {
         </Card>
       ) : null}
 
-      {/* 4. Physio, date & time — picking a time moves on */}
+      {/* 4. Physio, date & time (From → To on the clock) */}
       {step === "time" ? (
         <Card>
           <H2>{rescheduleId ? "New date & time" : "Physiotherapist & time"}</H2>
-          <View style={{ gap: 6 }}>
-            <Text weight="semibold" style={{ fontSize: 13, color: colors.navy700 }}>Visit length</Text>
-            <Chips
-              value={visitLen}
-              onChange={(v) => {
-                setLenChoice(v);
-                resetSlot();
-              }}
-              options={VISIT_LENGTHS}
-            />
-            <Muted style={{ fontSize: 12 }}>Only start times with this much free time are shown.</Muted>
-          </View>
-          {walkIn ? <Muted style={{ fontSize: 12 }}>Today only. The patient is checked in as soon as you book, and the slot that is running now can be used.</Muted> : null}
-          {slotGone ? (
-            <Muted style={{ fontSize: 12, color: colors.warning }}>{slotGone}</Muted>
-          ) : null}
+          {walkIn ? <Muted style={{ fontSize: 12 }}>Today only. The patient is checked in as soon as you book.</Muted> : null}
+          {slotGone ? <Muted style={{ fontSize: 12, color: colors.warning }}>{slotGone}</Muted> : null}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.sm }}>
-            <Pressable onPress={() => { setTherapistChoice(""); setDayChoice(null); resetSlot(); }} style={[styles.chip, !therapistId && styles.chipOn]}>
-              <Text weight="semibold" style={{ fontSize: 13, color: !therapistId ? colors.white : colors.navy700 }}>Any physio</Text>
-            </Pressable>
             {(therapists.data ?? []).map((t) => {
               const on = therapistId === t.id;
               return (
-                <Pressable key={t.id} onPress={() => { setTherapistChoice(t.id); setDayChoice(null); resetSlot(); }} style={[styles.chip, on && styles.chipOn]}>
+                <Pressable key={t.id} onPress={() => { setTherapistChoice(t.id); setSlotGone(null); }} accessibilityRole="button" accessibilityState={{ selected: on }} style={[styles.chip, on && styles.chipOn]}>
                   <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: t.colorTag ?? colors.gold500 }} />
                   <Text weight="semibold" style={{ fontSize: 13, color: on ? colors.white : colors.navy700 }}>{t.user.name}</Text>
                   {plan?.therapist.id === t.id ? <Text weight="bold" style={{ fontSize: 9, color: on ? colors.gold300 : colors.gold700 }}>PLAN</Text> : null}
@@ -555,91 +559,81 @@ export default function Book() {
               );
             })}
           </ScrollView>
+          {tv.err("physio") ? <Muted style={{ fontSize: 12, color: colors.danger }}>{tv.err("physio")}</Muted> : null}
 
           {walkIn ? null : (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.sm, paddingVertical: 2 }}>
-            {summary.isLoading ? <Loading /> : null}
-            {(summary.data ?? []).map(({ date: d, free }) => {
-              const on = d === day;
-              const p = dayParts(d);
-              return (
-                <Pressable key={d} onPress={() => { setDayChoice(d); resetSlot(); }} accessibilityRole="button" accessibilityLabel={`${p.weekday} ${p.day} ${p.month}, ${free} free`} style={[styles.day, on && styles.dayOn, !free && !on && styles.dayFull]}>
-                  <Text style={{ fontSize: 11, color: on ? colors.gold300 : colors.muted }}>{p.weekday}</Text>
-                  <Text weight="bold" style={{ fontSize: 18, color: on ? colors.white : colors.navy700 }}>{p.day}</Text>
-                  <Text style={{ fontSize: 10, color: on ? colors.navy100 : free ? colors.success : colors.muted }}>{free ? `${free} free` : "Full"}</Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.sm, paddingVertical: 2 }}>
+              {(summary.data ?? Array.from({ length: DAYS }, (_, i) => ({ date: addDays(today(), i), free: 0 }))).map(({ date: d, free }) => {
+                const on = d === day;
+                const p = dayParts(d);
+                return (
+                  <Pressable key={d} onPress={() => { setDayChoice(d); setSlotGone(null); }} accessibilityRole="button" accessibilityState={{ selected: on }} accessibilityLabel={`${p.weekday} ${p.day} ${p.month}`} style={[styles.day, on && styles.dayOn]}>
+                    <Text style={{ fontSize: 11, color: on ? colors.gold300 : colors.muted }}>{p.weekday}</Text>
+                    <Text weight="bold" style={{ fontSize: 18, color: on ? colors.white : colors.navy700 }}>{p.day}</Text>
+                    <Text style={{ fontSize: 10, color: on ? colors.navy100 : free ? colors.success : colors.muted }}>{free ? `${free} free` : p.month}</Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
           )}
 
-          <SlotLegend />
+          <Row gap={space.sm} style={{ alignItems: "flex-start" }}>
+            <TimeField label="From" value={fromTime} onChange={(v) => { changeFrom(v); tv.mark("from"); setSlotGone(null); }} required error={tv.err("from")} />
+            <TimeField label="To" value={toTime} onChange={(v) => { setToChoice(v); tv.mark("to"); setSlotGone(null); }} required error={tv.err("to")} />
+          </Row>
+          {minutes >= 15 ? <Muted style={{ fontSize: 12 }}>{lengthText(minutes)}{physio ? ` with ${physio.user.name}` : ""} · {date(`${day}T06:00:00Z`)}</Muted> : null}
+          <FormProblem show={tv.showSummary} />
+          <Button title="Next: confirm" icon="arrow-forward-outline" onPress={() => tv.attempt(() => { setRepeatDays(null); setPickedDates(null); next(); })} />
+
+          {/* The day so far: booked times, and free time a physio added (tap it to use its start). */}
           {avail.isLoading ? (
             <Loading />
           ) : avail.error && !avail.data ? (
             <ErrorBox error={avail.error} onRetry={() => avail.refetch()} />
-          ) : freeCount === 0 ? (
-            <Empty
-              icon="time-outline"
-              title={walkIn ? "No free time left today" : summary.data && !firstFree ? "No free times in the next 2 weeks" : "No free times this day"}
-              message={walkIn ? "Every physio is booked for the rest of today. Book the patient ahead instead." : therapistId ? "Pick a green day or choose “Any physio”." : summary.data && !firstFree ? "Generate more slots for the physios in Therapists." : "Pick a day marked in green."}
-            />
-          ) : (
-            (avail.data ?? [])
-              .filter((t) => t.slots.length || t.taken?.length)
-              .map((t) => {
-                // Free and taken times in one grid, so the day reads like the whiteboard.
+          ) : boardRows.length ? (
+            <View style={{ gap: space.sm, marginTop: space.sm }}>
+              <Text weight="semibold" style={{ fontSize: 13, color: colors.navy700 }}>The day so far</Text>
+              <SlotLegend />
+              {boardRows.map((t) => {
                 const cells = [
-                  ...t.slots.map((s) => ({ key: s.slotId, slotId: s.slotId as string | null, startAt: s.startAt, state: "free" as const })),
-                  ...(t.taken ?? []).map((s) => ({ key: s.startAt, slotId: null, startAt: s.startAt, state: s.status === "BOOKED" ? ("booked" as const) : ("off" as const) })),
+                  ...t.slots.map((s) => ({ key: s.slotId, startAt: s.startAt, state: "free" as const })),
+                  ...(t.taken ?? []).map((s) => ({ key: s.startAt, startAt: s.startAt, state: s.status === "BOOKED" ? ("booked" as const) : ("off" as const) })),
                 ].sort((a, b) => a.startAt.localeCompare(b.startAt));
                 return (
-                  <View key={t.therapistId} style={{ gap: space.sm, marginTop: space.xs }}>
+                  <View key={t.therapistId} style={{ gap: space.sm }}>
                     <Row gap={6}>
                       <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: t.colorTag ?? colors.gold500 }} />
                       <Text weight="semibold" style={{ flex: 1 }}>{t.therapistName}</Text>
-                      {t.onLeave ? <Badge status="CANCELLED" text="On leave" /> : !t.slots.length ? <Badge status="NO_SHOW" text="Full" /> : <Muted style={{ fontSize: 12 }}>{t.slots.length} free{t.counts ? ` · ${t.counts.booked} booked` : ""}</Muted>}
+                      {t.onLeave ? <Badge status="CANCELLED" text="On leave" /> : t.counts ? <Muted style={{ fontSize: 12 }}>{t.counts.booked} booked</Muted> : null}
                     </Row>
-                    {PERIODS.map(({ key, test }) => {
-                      const list = cells.filter((s) => test(clinicHour(s.startAt)));
-                      if (!list.length) return null;
-                      return (
-                        <View key={key} style={{ gap: 6 }}>
-                          <Muted style={{ fontSize: 11 }}>{key.toUpperCase()}</Muted>
-                          <View style={styles.slots}>
-                            {list.map((s) => {
-                              const on = !!s.slotId && slot?.id === s.slotId;
-                              const free = s.state === "free";
-                              return (
-                                <Pressable
-                                  key={s.key}
-                                  disabled={!free}
-                                  onPress={() => {
-                                    if (!s.slotId) return;
-                                    setSlot({ id: s.slotId, startAt: s.startAt, therapist: t.therapistName, therapistId: t.therapistId });
-                                    setSlotGone(null);
-                                    setRepeatDays(null);
-                                    setPickedDates(null);
-                                    setTimePick({});
-                                    setStep("confirm");
-                                  }}
-                                  accessibilityRole="button"
-                                  accessibilityState={{ selected: on, disabled: !free }}
-                                  accessibilityLabel={`${time(s.startAt)} ${free ? "available" : s.state === "booked" ? "booked" : "unavailable"}`}
-                                  style={[styles.slot, free ? slotStyles.free : s.state === "booked" ? slotStyles.booked : slotStyles.off, on && slotStyles.selected]}
-                                >
-                                  <Text weight="semibold" style={{ fontSize: 13, color: on ? colors.white : free ? colors.navy700 : colors.muted, textDecorationLine: free ? "none" : "line-through" }}>{time(s.startAt)}</Text>
-                                </Pressable>
-                              );
-                            })}
-                          </View>
-                        </View>
-                      );
-                    })}
+                    <View style={styles.slots}>
+                      {cells.map((s) => {
+                        const free = s.state === "free";
+                        const on = free && t.therapistId === therapistId && hhmm(s.startAt) === fromTime;
+                        return (
+                          <Pressable
+                            key={s.key}
+                            disabled={!free}
+                            onPress={() => {
+                              setTherapistChoice(t.therapistId);
+                              changeFrom(hhmm(s.startAt));
+                              setSlotGone(null);
+                            }}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: on, disabled: !free }}
+                            accessibilityLabel={`${time(s.startAt)} ${free ? "free" : s.state === "booked" ? "booked" : "unavailable"}`}
+                            style={[styles.slot, free ? slotStyles.free : s.state === "booked" ? slotStyles.booked : slotStyles.off, on && slotStyles.selected]}
+                          >
+                            <Text weight="semibold" style={{ fontSize: 13, color: on ? colors.white : free ? colors.navy700 : colors.muted, textDecorationLine: free ? "none" : "line-through" }}>{time(s.startAt)}</Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
                   </View>
                 );
-              })
-          )}
+              })}
+            </View>
+          ) : null}
         </Card>
       ) : null}
 
@@ -652,7 +646,7 @@ export default function Book() {
           {!rescheduleId ? <KeyValue k="Source" v={walkIn ? "Walk-in (checked in on booking)" : "Booked ahead"} /> : null}
           {!rescheduleId && !isConsult && !homeConsult ? <KeyValue k="Plan" v={plan?.title ?? (needsPlan ? "Required" : "None")} /> : null}
           {type === "HOME_VISIT" && !rescheduleId ? <KeyValue k="Address" v={addresses.find((a) => a.id === addressId)?.line1 ?? "—"} /> : null}
-          <KeyValue k="When" v={slot ? `${date(slot.startAt)}, ${time(slot.startAt)} – ${time(new Date(new Date(slot.startAt).getTime() + minutes * 60_000).toISOString())}` : "—"} />
+          <KeyValue k="When" v={slot ? `${date(slot.startAt)}, ${whenText}` : "—"} />
           <KeyValue k="Physio" v={slot?.therapist ?? "—"} />
           {canRepeat && slot ? (
             <View style={{ gap: space.sm }}>
@@ -666,61 +660,9 @@ export default function Book() {
                 ]}
               />
               {byDates ? (
-                <>
-                  <Field label={`Tap the dates you want · ${picked.length} selected`}>
-                    <MultiDateCalendar selected={picked} onToggle={togglePicked} min={pickMin} max={pickMax} />
-                  </Field>
-                  <Muted style={{ fontSize: 12 }}>Each date starts at {time(slot.startAt)} with {slot.therapist}. Tap another time to change it for that date, or tap the date on the calendar again to remove it.</Muted>
-                  {!picked.length ? (
-                    <Muted style={{ fontSize: 12, color: colors.warning }}>Pick at least one date.</Muted>
-                  ) : preview.error && !preview.data ? (
-                    <ErrorBox error={preview.error} onRetry={() => preview.refetch()} />
-                  ) : (
-                    <View style={{ gap: space.md }}>
-                      {datePlans.map((p) => (
-                        <View key={p.date} style={{ gap: 6 }}>
-                          <Row style={{ justifyContent: "space-between" }}>
-                            <Text weight="semibold" style={{ color: colors.navy700 }}>{dayParts(p.date).weekday}, {date(`${p.date}T06:00:00Z`)}</Text>
-                            {p.slotId ? (
-                              <Text weight="bold" style={{ color: colors.success }}>✓ {time(p.free.find((f) => f.slotId === p.slotId)?.startAt ?? preview.data?.items.find((x) => x.slotId === p.slotId)?.startAt)}</Text>
-                            ) : p.loading ? null : (
-                              <Muted style={{ fontSize: 12, color: colors.warning }}>Pick a time</Muted>
-                            )}
-                          </Row>
-                          {p.loading && !p.free.length ? (
-                            <Muted style={{ fontSize: 12 }}>Loading times…</Muted>
-                          ) : !p.free.length ? (
-                            <Muted style={{ fontSize: 12, color: colors.warning }}>{slot.therapist} has no free times this day.</Muted>
-                          ) : (
-                            <View style={styles.slots}>
-                              {p.free.map((f) => {
-                                const on = p.slotId === f.slotId;
-                                return (
-                                  <Pressable
-                                    key={f.slotId}
-                                    onPress={() => setTimePick((m) => ({ ...m, [p.date]: f.slotId }))}
-                                    accessibilityRole="button"
-                                    accessibilityState={{ selected: on }}
-                                    accessibilityLabel={`${time(f.startAt)} on ${p.date}`}
-                                    style={[styles.slot, slotStyles.free, on && slotStyles.selected]}
-                                  >
-                                    <Text weight="semibold" style={{ fontSize: 13, color: on ? colors.white : colors.navy700 }}>{time(f.startAt)}</Text>
-                                  </Pressable>
-                                );
-                              })}
-                            </View>
-                          )}
-                        </View>
-                      ))}
-                      <Muted style={{ fontSize: 12 }}>{availableCount} of {picked.length} dates have a time. Only those will be booked.</Muted>
-                      {preview.data && preview.data.packageRemaining !== null && availableCount > preview.data.packageRemaining ? (
-                        <Muted style={{ fontSize: 12, color: colors.warning }}>
-                          The package has only {preview.data.packageRemaining} session{preview.data.packageRemaining === 1 ? "" : "s"} left — sessions beyond that will need to be paid per visit.
-                        </Muted>
-                      ) : null}
-                    </View>
-                  )}
-                </>
+                <Field label={`Tap the dates you want · ${picked.length} selected`}>
+                  <MultiDateCalendar selected={picked} onToggle={togglePicked} min={pickMin} max={pickMax} />
+                </Field>
               ) : mode === "weekly" ? (
                 <>
                   <Field label="On these days">
@@ -740,20 +682,24 @@ export default function Book() {
                       <Button title="−" variant="ghost" small onPress={() => setWeeksChoice(Math.max(1, weeks - 1))} disabled={weeks <= 1} />
                       <Text weight="bold" style={{ minWidth: 28, textAlign: "center", color: colors.navy700 }}>{weeks}</Text>
                       <Button title="+" variant="ghost" small onPress={() => setWeeksChoice(Math.min(12, weeks + 1))} disabled={weeks >= 12} />
-                      <Muted style={{ fontSize: 12, flex: 1 }}>Same time ({time(slot.startAt)}) with {slot.therapist}</Muted>
                     </Row>
                   </Field>
-                  {!days.length ? (
-                    <Muted style={{ fontSize: 12, color: colors.warning }}>Pick at least one day.</Muted>
+                </>
+              ) : null}
+              {repeating ? (
+                <>
+                  <Muted style={{ fontSize: 12 }}>Every date is {whenText} with {slot.therapist}.</Muted>
+                  {(byDates ? !picked.length : !days.length) ? (
+                    <Muted style={{ fontSize: 12, color: colors.warning }}>{byDates ? "Pick at least one date." : "Pick at least one day."}</Muted>
                   ) : preview.isLoading ? (
                     <Loading label="Checking dates…" />
                   ) : preview.error && !preview.data ? (
                     <ErrorBox error={preview.error} onRetry={() => preview.refetch()} />
                   ) : preview.data ? (
                     <View style={{ gap: 4 }}>
-                      {preview.data.items.map((i) => (
+                      {previewItems.map((i) => (
                         <Row key={i.date} style={{ justifyContent: "space-between" }}>
-                          <Text style={{ color: i.ok ? colors.navy700 : colors.muted }}>{date(i.startAt)}, {time(i.startAt)}</Text>
+                          <Text style={{ color: i.ok ? colors.navy700 : colors.muted }}>{dayParts(i.date).weekday}, {date(i.startAt)}</Text>
                           {i.ok ? (
                             <Text weight="bold" style={{ color: colors.success }}>✓</Text>
                           ) : (
@@ -761,8 +707,8 @@ export default function Book() {
                           )}
                         </Row>
                       ))}
-                      <Muted style={{ fontSize: 12 }}>{preview.data.available} of {preview.data.items.length} dates are free. Only the free ones will be booked.</Muted>
-                      {preview.data.packageRemaining !== null && preview.data.available > preview.data.packageRemaining ? (
+                      <Muted style={{ fontSize: 12 }}>{repeatDates.length} of {previewItems.length} dates are clear. Only those will be booked.</Muted>
+                      {preview.data.packageRemaining !== null && repeatDates.length > preview.data.packageRemaining ? (
                         <Muted style={{ fontSize: 12, color: colors.warning }}>
                           The package has only {preview.data.packageRemaining} session{preview.data.packageRemaining === 1 ? "" : "s"} left — sessions beyond that will need to be paid per visit.
                         </Muted>
@@ -781,10 +727,10 @@ export default function Book() {
           <ErrorBox error={book.error} />
           {missing ? <Muted style={{ fontSize: 12, color: colors.warning }}>{missing}</Muted> : null}
           <Button
-            title={rescheduleId ? "Move appointment" : repeating ? `Book ${repeatSlotIds.length} session${repeatSlotIds.length === 1 ? "" : "s"}` : "Confirm booking"}
+            title={rescheduleId ? "Move appointment" : repeating ? `Book ${repeatDates.length} session${repeatDates.length === 1 ? "" : "s"}` : "Confirm booking"}
             icon="checkmark-circle-outline"
             onPress={() => book.mutate()}
-            disabled={!!missing || (repeating && (!repeatSlotIds.length || preview.isFetching))}
+            disabled={!!missing || (repeating && (!repeatDates.length || preview.isFetching))}
             loading={book.isPending}
           />
           <Button title="Change time" variant="ghost" small onPress={() => setStep("time")} />

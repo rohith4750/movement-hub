@@ -1,6 +1,6 @@
 import { Router, type Request } from "../../router";
 import { z } from "zod";
-import { visitMinutes } from "../../lib/validators";
+import { visitMinutes, visitTime } from "../../lib/validators";
 import { prisma, type HomeVisitStatus, type Prisma } from "@movement-hub/database";
 import { created, handler, idParam, meta, ok, paginationQuery, paging, q } from "../../lib/http";
 import { audit } from "../../lib/audit";
@@ -73,7 +73,8 @@ homeVisitRouter.post(
     body: z
       .object({
         patientId: z.string().uuid().optional(),
-        slotId: z.string().uuid(),
+        slotId: z.string().uuid().optional(),
+        at: visitTime.optional(),
         addressId: z.string().uuid(),
         // INITIAL_CONSULTATION = the patient's First Consultation, held at home (diagnosis → treatment → price, as in the hub).
         type: z.enum(["HOME_VISIT", "INITIAL_CONSULTATION"]).default("HOME_VISIT"),
@@ -84,7 +85,8 @@ homeVisitRouter.post(
         minutes: visitMinutes,
       })
       // A home treatment visit is under a plan, like a therapy session in the hub: it gets the same session steps.
-      .refine((b) => b.type === "INITIAL_CONSULTATION" || !!b.treatmentPlanId, { message: "Choose a treatment plan", path: ["treatmentPlanId"] }),
+      .refine((b) => b.type === "INITIAL_CONSULTATION" || !!b.treatmentPlanId, { message: "Choose a treatment plan", path: ["treatmentPlanId"] })
+      .refine((b) => !!b.slotId !== !!b.at, { message: "Choose a time", path: ["at"] }),
   }),
   handler(async (req, res) => {
     const patientId = scopePatient(req, req.body.patientId);
@@ -92,13 +94,14 @@ homeVisitRouter.post(
     const visit = await prisma.$transaction(async (tx) => {
       const address = await tx.patientAddress.findUniqueOrThrow({ where: { id: req.body.addressId } });
       if (address.patientId !== patientId) throw badRequest("Address belongs to another patient");
-      const slot = await tx.therapistSlot.findUniqueOrThrow({ where: { id: req.body.slotId }, include: { therapist: true } });
-      if (!slot.therapist.isAvailableForHomeVisit) throw unprocessable("NO_HOME_VISITS", "This physiotherapist does not do home visits");
+      const physioId = req.body.at ? req.body.at.therapistId : (await tx.therapistSlot.findUniqueOrThrow({ where: { id: req.body.slotId }, select: { therapistId: true } })).therapistId;
+      const physio = await tx.therapist.findUniqueOrThrow({ where: { id: physioId }, select: { isAvailableForHomeVisit: true } });
+      if (!physio.isAvailableForHomeVisit) throw unprocessable("NO_HOME_VISITS", "This physiotherapist does not do home visits");
       const appt = await bookInTx(
         tx,
         req.body.type === "INITIAL_CONSULTATION"
-          ? { patientId, slotId: req.body.slotId, type: "INITIAL_CONSULTATION", notes: req.body.notes, minutes: req.body.minutes }
-          : { patientId, slotId: req.body.slotId, type: "HOME_VISIT", treatmentPlanId: req.body.treatmentPlanId, patientPackageId: req.body.patientPackageId, notes: req.body.notes, minutes: req.body.minutes },
+          ? { patientId, slotId: req.body.slotId, at: req.body.at, type: "INITIAL_CONSULTATION", notes: req.body.notes, minutes: req.body.minutes }
+          : { patientId, slotId: req.body.slotId, at: req.body.at, type: "HOME_VISIT", treatmentPlanId: req.body.treatmentPlanId, patientPackageId: req.body.patientPackageId, notes: req.body.notes, minutes: req.body.minutes },
         req.user!.id,
       );
       const settings = await tx.hospitalSetting.findUnique({ where: { branchId: appt.branchId } });

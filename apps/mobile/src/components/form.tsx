@@ -274,6 +274,51 @@ export function DateField({
   );
 }
 
+/** "14:30" → "2:30 PM". */
+export const clock12 = (hm: string) => {
+  const h = Number(hm.slice(0, 2));
+  return `${h % 12 || 12}:${hm.slice(3, 5)} ${h < 12 ? "AM" : "PM"}`;
+};
+
+/** A time of day ("HH:mm", clinic time) picked on the phone's clock. */
+export function TimeField({ label, value, onChange, placeholder = "Pick a time", required, error }: { label: string; value: string; onChange: (v: string) => void; placeholder?: string; required?: boolean; error?: string | null }) {
+  const [iosOpen, setIosOpen] = useState(false);
+  const [iosValue, setIosValue] = useState<Date>(new Date());
+  const toHm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const current = () => {
+    const d = new Date();
+    if (value) d.setHours(Number(value.slice(0, 2)), Number(value.slice(3, 5)), 0, 0);
+    return d;
+  };
+  const open = () => {
+    if (Platform.OS === "android") {
+      DateTimePickerAndroid.open({ value: current(), mode: "time", display: "clock", is24Hour: false, onValueChange: (_e, d) => d && onChange(toHm(d)) });
+    } else {
+      setIosValue(current());
+      setIosOpen(true);
+    }
+  };
+  const shown = value ? clock12(value) : placeholder;
+  return (
+    <View style={{ gap: 6, flex: 1 }}>
+      <Caption>
+        {label}
+        {required ? <RequiredMark /> : null}
+      </Caption>
+      <Pressable onPress={open} accessibilityRole="button" accessibilityLabel={`${label}${required ? " (required)" : ""}: ${shown}`} style={[styles.field, error ? styles.fieldInvalid : null]}>
+        <Ionicons name="time-outline" size={18} color={colors.muted} />
+        <Text style={{ flex: 1, color: value ? colors.text : "#9AA0C3" }} numberOfLines={1}>{shown}</Text>
+      </Pressable>
+      {error ? <FieldError>{error}</FieldError> : null}
+      {Platform.OS !== "android" ? (
+        <Sheet open={iosOpen} onClose={() => setIosOpen(false)} title={label} footer={<Button title="Done" onPress={() => { onChange(toHm(iosValue)); setIosOpen(false); }} />}>
+          <RNDateTimePicker value={iosValue} mode="time" display="spinner" onValueChange={(_e, d) => d && setIosValue(d)} />
+        </Sheet>
+      ) : null}
+    </View>
+  );
+}
+
 /* ───────────────────────── Menu rows & sections ───────────────────────── */
 
 /** Tappable row with icon, title, subtitle and chevron — for menus and simple lists. */
