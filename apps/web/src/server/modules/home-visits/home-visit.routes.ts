@@ -1,5 +1,6 @@
 import { Router, type Request } from "../../router";
 import { z } from "zod";
+import { visitMinutes } from "../../lib/validators";
 import { prisma, type HomeVisitStatus, type Prisma } from "@movement-hub/database";
 import { created, handler, idParam, meta, ok, paginationQuery, paging, q } from "../../lib/http";
 import { audit } from "../../lib/audit";
@@ -80,6 +81,7 @@ homeVisitRouter.post(
         patientPackageId: z.string().uuid().optional(),
         distanceKm: z.number().nonnegative().optional(),
         notes: z.string().optional(),
+        minutes: visitMinutes,
       })
       // A home treatment visit is under a plan, like a therapy session in the hub: it gets the same session steps.
       .refine((b) => b.type === "INITIAL_CONSULTATION" || !!b.treatmentPlanId, { message: "Choose a treatment plan", path: ["treatmentPlanId"] }),
@@ -95,8 +97,8 @@ homeVisitRouter.post(
       const appt = await bookInTx(
         tx,
         req.body.type === "INITIAL_CONSULTATION"
-          ? { patientId, slotId: req.body.slotId, type: "INITIAL_CONSULTATION", notes: req.body.notes }
-          : { patientId, slotId: req.body.slotId, type: "HOME_VISIT", treatmentPlanId: req.body.treatmentPlanId, patientPackageId: req.body.patientPackageId, notes: req.body.notes },
+          ? { patientId, slotId: req.body.slotId, type: "INITIAL_CONSULTATION", notes: req.body.notes, minutes: req.body.minutes }
+          : { patientId, slotId: req.body.slotId, type: "HOME_VISIT", treatmentPlanId: req.body.treatmentPlanId, patientPackageId: req.body.patientPackageId, notes: req.body.notes, minutes: req.body.minutes },
         req.user!.id,
       );
       const settings = await tx.hospitalSetting.findUnique({ where: { branchId: appt.branchId } });

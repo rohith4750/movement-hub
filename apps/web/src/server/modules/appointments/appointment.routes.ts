@@ -1,5 +1,6 @@
 import { Router, type Request } from "../../router";
 import { z } from "zod";
+import { visitMinutes } from "../../lib/validators";
 import { prisma, type Prisma } from "@movement-hub/database";
 import { created, handler, idParam, meta, ok, paginationQuery, paging, q } from "../../lib/http";
 import { audit } from "../../lib/audit";
@@ -8,7 +9,7 @@ import { addDays, dateOnly, dayRange, localDateTime, localDayCode, todayLocal } 
 import { assertPatientAccess, authorize, isPatient, scopePatient, STAFF } from "../../middleware/auth";
 import { validate } from "../../middleware/validate";
 import { afterBooked, book, bookInTx, cancel, deleteAppointment, editAppointment, reschedule, transition } from "./appointment.service";
-import { generateSlots } from "../scheduling/scheduling.service";
+import { freeRunEnd, generateSlots } from "../scheduling/scheduling.service";
 import { billerOf, setVisitCharge, visitCharges } from "../billing/billing.service";
 import { notifyUser } from "../notifications/notification.service";
 import { localTimeString } from "../../lib/time";
@@ -96,6 +97,8 @@ const bookBody = z.object({
   patientPackageId: z.string().uuid().optional(),
   notes: z.string().max(1000).optional(),
   source: z.enum(["SCHEDULED", "WALK_IN"]).default("SCHEDULED"),
+  /** Visit length, chosen when booking (joins the physio's free 30-minute pieces). */
+  minutes: visitMinutes,
 });
 
 appointmentRouter.post(
@@ -132,10 +135,11 @@ appointmentRouter.post(
       weekdays: z.array(WEEKDAY).min(1),
       weeks: z.number().int().min(1).max(12),
       patientPackageId: z.string().uuid().optional(),
+      minutes: visitMinutes,
     }),
   }),
   handler(async (req, res) => {
-    const b = req.body as { patientId: string; therapistId: string; time: string; from: string; weekdays: z.infer<typeof WEEKDAY>[]; weeks: number; patientPackageId?: string };
+    const b = req.body as { patientId: string; therapistId: string; time: string; from: string; weekdays: z.infer<typeof WEEKDAY>[]; weeks: number; patientPackageId?: string; minutes?: number };
     const therapist = await prisma.therapist.findFirst({ where: { id: b.therapistId, isActive: true } });
     if (!therapist) throw badRequest("Physiotherapist not found or inactive", "THERAPIST_NOT_FOUND");
     const from = b.from < todayLocal() ? todayLocal() : b.from;
@@ -147,14 +151,16 @@ appointmentRouter.post(
     const starts = dates.map((d) => localDateTime(d, b.time));
 
     const [slots, clashes, pkg] = await Promise.all([
-      prisma.therapistSlot.findMany({ where: { therapistId: b.therapistId, startAt: { in: starts } }, select: { id: true, startAt: true, endAt: true, status: true } }),
+      // The physio's whole days, so a longer visit can be checked against the free time after its start.
+      prisma.therapistSlot.findMany({ where: { therapistId: b.therapistId, startAt: { gte: dayRange(from).gte, lt: dayRange(to).lt } }, orderBy: { startAt: "asc" }, select: { id: true, startAt: true, endAt: true, status: true } }),
       prisma.appointment.findMany({
         where: { patientId: b.patientId, status: { in: [...ACTIVE_STATUSES] }, startAt: { lt: dayRange(to).lt }, endAt: { gt: dayRange(from).gte } },
         select: { appointmentNo: true, startAt: true, endAt: true },
       }),
       b.patientPackageId ? prisma.patientPackage.findUnique({ where: { id: b.patientPackageId }, select: { expiryDate: true, remainingSessions: true } }) : null,
     ]);
-    const bySlotStart = new Map(slots.map((sl) => [sl.startAt.getTime(), sl]));
+    const bySlotStart = new Map(slots.map((sl, i) => [sl.startAt.getTime(), { ...sl, runEnd: freeRunEnd(slots, i) }]));
+    const need = (b.minutes ?? 0) * 60_000;
     const now = Date.now();
 
     const items = dates.map((d, i) => {
@@ -165,8 +171,10 @@ appointmentRouter.post(
       else if (!sl) reason = "Physio not working at this time (day off, break or leave)";
       else if (sl.status === "BOOKED") reason = "Physio already booked";
       else if (sl.status === "BLOCKED") reason = "Slot blocked";
+      else if (need && sl.runEnd - sl.startAt.getTime() < need) reason = `Not ${b.minutes} free minutes from this time`;
       else {
-        const clash = clashes.find((c) => c.startAt < sl.endAt && c.endAt > sl.startAt);
+        const visitEnd = need ? new Date(sl.startAt.getTime() + need) : sl.endAt;
+        const clash = clashes.find((c) => c.startAt < visitEnd && c.endAt > sl.startAt);
         if (clash) reason = `Patient already has ${clash.appointmentNo}`;
         else if (pkg && sl.startAt > pkg.expiryDate) reason = "After the package expires";
       }
@@ -193,11 +201,12 @@ appointmentRouter.post(
         notes: z.string().optional(),
         type: z.enum(["THERAPY_SESSION", "HOME_VISIT"]).default("THERAPY_SESSION"),
         addressId: z.string().uuid().optional(),
+        minutes: visitMinutes,
       })
       .refine((b) => b.type !== "HOME_VISIT" || !!b.addressId, { message: "Add the patient's address", path: ["addressId"] }),
   }),
   handler(async (req, res) => {
-    const { slotIds, type, addressId, ...rest } = req.body as { slotIds: string[]; type: "THERAPY_SESSION" | "HOME_VISIT"; addressId?: string; patientId: string; treatmentPlanId: string; patientPackageId?: string; notes?: string };
+    const { slotIds, type, addressId, ...rest } = req.body as { slotIds: string[]; type: "THERAPY_SESSION" | "HOME_VISIT"; addressId?: string; patientId: string; treatmentPlanId: string; patientPackageId?: string; notes?: string; minutes?: number };
     // All-or-nothing: if any slot is taken the whole series is rejected.
     const list = await prisma.$transaction(async (tx) => {
       const address = type === "HOME_VISIT" ? await tx.patientAddress.findUniqueOrThrow({ where: { id: addressId! } }) : null;
@@ -315,10 +324,10 @@ statusRoute("no-show", "NO_SHOW", ["RECEPTIONIST", "PHYSIOTHERAPIST", "ADMIN"]);
 appointmentRouter.post(
   "/:id/reschedule",
   authorize("RECEPTIONIST", "ADMIN", "PATIENT"),
-  validate({ params: idParam, body: z.object({ newSlotId: z.string().uuid(), reason: z.string().optional() }) }),
+  validate({ params: idParam, body: z.object({ newSlotId: z.string().uuid(), reason: z.string().optional(), minutes: visitMinutes }) }),
   handler(async (req, res) => {
     await loadOwned(req, req.params.id);
-    const a = await reschedule(req.params.id, req.body.newSlotId, req.user!.id, req.body.reason);
+    const a = await reschedule(req.params.id, req.body.newSlotId, req.user!.id, req.body.reason, req.body.minutes);
     await audit(req, "UPDATE", "Appointment", req.params.id, null, { rescheduledTo: a.id });
     ok(res, await prisma.appointment.findUnique({ where: { id: a.id }, include }));
   }),

@@ -26,3 +26,6 @@ export const phoneSchema = z
 
 /** True when a login identifier looks like a phone number rather than an email. */
 export const looksLikePhone = (s: string) => !s.includes("@") && /^[+\d\s\-().]{10,}$/.test(s.trim());
+
+/** A visit's length in minutes, chosen when booking: 15 minutes to 4 hours, in steps of 15. */
+export const visitMinutes = z.number().int().min(15).max(240).multipleOf(15).optional();

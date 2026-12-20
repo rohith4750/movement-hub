@@ -236,7 +236,8 @@ therapistRouter.get(
 
 /** Slots may only be from 6 AM to 9 PM, and these lengths. */
 export const SLOT_DAY = { first: "06:00", last: "21:00" } as const;
-export const SLOT_LENGTHS = [30, 45, 60, 90] as const;
+/** Free time is added as 30-minute pieces, with a 15-minute piece when a window ends on a quarter hour (10:30–10:45). */
+export const SLOT_LENGTHS = [15, 30, 45, 60, 90] as const;
 
 /** The owner/admin can manage any physio's slots; a physio only their own. */
 function assertCanManageSlots(user: { role: string; therapistId: string | null }, therapistId: string) {
@@ -246,7 +247,7 @@ function assertCanManageSlots(user: { role: string; therapistId: string | null }
 }
 
 const newSlot = z
-  .object({ date, start: time, minutes: z.number().int().refine((m) => (SLOT_LENGTHS as readonly number[]).includes(m), "Slot length must be 30, 45, 60 or 90 minutes") })
+  .object({ date, start: time, minutes: z.number().int().refine((m) => (SLOT_LENGTHS as readonly number[]).includes(m), "Slot length must be 15, 30, 45, 60 or 90 minutes") })
   .refine((x) => x.start >= SLOT_DAY.first && addMinutes(x.start, x.minutes) <= SLOT_DAY.last, "Slots must be between 6:00 AM and 9:00 PM");
 
 /**

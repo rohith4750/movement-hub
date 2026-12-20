@@ -19,6 +19,8 @@ const availabilityQuery = z.object({
   type: z.enum(["INITIAL_CONSULTATION", "FOLLOW_UP_CONSULTATION", "THERAPY_SESSION", "HOME_VISIT"]).optional(),
   /** "true": the patient is here now — the slot already running counts as free. */
   walkIn: z.enum(["true", "false"]).optional().transform((v) => v === "true"),
+  /** Visit length: only start times with this many free minutes after them. */
+  minutes: z.coerce.number().int().min(15).max(240).optional(),
 });
 
 availabilityRouter.get(

@@ -48,6 +48,19 @@ export async function blockSlotsForLeave(therapistId: string, startDate: Date, e
   });
 }
 
+/**
+ * How far free time runs from slot `i` of a physio's day (slots sorted by start): it joins the free slots that follow
+ * without a gap. A visit of N minutes fits at that start when the run is at least N minutes.
+ */
+export function freeRunEnd(slots: { startAt: Date; endAt: Date; status: string }[], i: number) {
+  let end = slots[i].endAt.getTime();
+  for (let j = i + 1; j < slots.length; j++) {
+    if (slots[j].status !== "AVAILABLE" || slots[j].startAt.getTime() !== end) break;
+    end = slots[j].endAt.getTime();
+  }
+  return end;
+}
+
 /** Free-slot count per clinic day, for the booking calendar ("Mon 3 · 12 free"). */
 export async function availabilitySummary(opts: { from: string; days: number; therapistId?: string; type?: AppointmentType }) {
   const to = addDays(opts.from, opts.days - 1);
@@ -76,7 +89,7 @@ export async function availabilitySummary(opts: { from: string; days: number; th
  * draw a clear Available / Booked / Unavailable grid. With `walkIn`, the slot that is running
  * right now is still bookable (the patient is at the clinic).
  */
-export async function availability(opts: { date: string; therapistId?: string; specializationId?: string; type?: AppointmentType; walkIn?: boolean }) {
+export async function availability(opts: { date: string; therapistId?: string; specializationId?: string; type?: AppointmentType; walkIn?: boolean; minutes?: number }) {
   const now = new Date();
   const therapists = await prisma.therapist.findMany({
     where: {
@@ -99,7 +112,9 @@ export async function availability(opts: { date: string; therapistId?: string; s
   });
   const bookable = (s: { startAt: Date; endAt: Date }) => (opts.walkIn ? s.endAt > now : s.startAt > now);
   return therapists.map((t) => {
-    const free = t.slots.filter((s) => s.status === "AVAILABLE" && bookable(s));
+    // With a visit length, only the start times that have that much free time after them (see freeRunEnd).
+    const need = (opts.minutes ?? 0) * 60_000;
+    const free = t.slots.filter((s, i) => s.status === "AVAILABLE" && bookable(s) && (!need || freeRunEnd(t.slots, i) - s.startAt.getTime() >= need));
     const taken = t.slots.filter((s) => s.status !== "AVAILABLE" && s.endAt > now);
     return {
       therapistId: t.id,
@@ -107,7 +122,7 @@ export async function availability(opts: { date: string; therapistId?: string; s
       colorTag: t.colorTag,
       onLeave: t.leaves.length > 0,
       specializations: t.specializations.map((s) => s.specialization.name),
-      slots: free.map((s) => ({ slotId: s.id, startAt: s.startAt, endAt: s.endAt })),
+      slots: free.map((s) => ({ slotId: s.id, startAt: s.startAt, endAt: need ? new Date(s.startAt.getTime() + need) : s.endAt })),
       /** Booked or blocked times still ahead today (or on that day), for the legend. */
       taken: taken.map((s) => ({ startAt: s.startAt, endAt: s.endAt, status: s.status as "BOOKED" | "BLOCKED" })),
       counts: { free: free.length, booked: t.slots.filter((s) => s.status === "BOOKED").length, blocked: t.slots.filter((s) => s.status === "BLOCKED").length },

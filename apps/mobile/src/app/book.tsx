@@ -33,6 +33,14 @@ const PERIODS = [
 ];
 
 type Weekday = "MON" | "TUE" | "WED" | "THU" | "FRI" | "SAT" | "SUN";
+/** Visit lengths offered when booking (the server accepts 15 minutes to 4 hours). */
+const VISIT_LENGTHS = [
+  { value: "30", label: "30 min" },
+  { value: "60", label: "1 hr" },
+  { value: "90", label: "1.5 hr" },
+  { value: "120", label: "2 hr" },
+];
+
 const WEEKDAYS: { value: Weekday; label: string }[] = [
   { value: "MON", label: "Mon" },
   { value: "TUE", label: "Tue" },
@@ -81,6 +89,12 @@ export default function Book() {
   const [therapistChoice, setTherapistChoice] = useState<string | null>(typeof params.therapistId === "string" ? params.therapistId : null);
   const [dayChoice, setDayChoice] = useState<string | null>(typeof params.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(params.date) ? params.date : null);
   const [slot, setSlot] = useState<{ id: string; startAt: string; therapist: string; therapistId: string } | null>(null);
+  // How long the visit is: physios open free time, and the visit takes this much of it from the chosen start.
+  const [lenChoice, setLenChoice] = useState<string | null>(null);
+  // A moved visit keeps its length unless changed; a new one defaults to 1 hour.
+  const originalLen = original.data ? String(Math.round((new Date(original.data.endAt).getTime() - new Date(original.data.startAt).getTime()) / 60_000)) : "";
+  const visitLen = lenChoice ?? (VISIT_LENGTHS.some((l) => l.value === originalLen) ? originalLen : "60");
+  const minutes = Number(visitLen);
   // A therapy series: "weekly" repeats chosen weekdays for N weeks; "dates" lets staff tap the exact dates on a calendar.
   const [mode, setMode] = useState<"once" | "weekly" | "dates">("once");
   const [pickedDates, setPickedDates] = useState<string[] | null>(null);
@@ -151,8 +165,8 @@ export default function Book() {
   const firstFree = summary.data?.find((d) => d.free > 0)?.date;
   const day = walkIn ? today() : dayChoice ?? firstFree ?? today();
   const avail = useQuery({
-    queryKey: qk.availability({ day, type, therapistId, walkIn }),
-    queryFn: () => api.get<AvailabilityRow[]>("/availability", { date: day, type, therapistId: therapistId || undefined, walkIn: walkIn ? "true" : undefined }),
+    queryKey: qk.availability({ day, type, therapistId, walkIn, minutes: visitLen }),
+    queryFn: () => api.get<AvailabilityRow[]>("/availability", { date: day, type, therapistId: therapistId || undefined, walkIn: walkIn ? "true" : undefined, minutes: visitLen }),
     // Times fill up while the front desk is choosing: keep this list current.
     refetchInterval: 60_000,
   });
@@ -208,7 +222,7 @@ export default function Book() {
     ? { from: picked[0], weekdays: WEEKDAYS.map((d) => d.value), weeks: spanWeeks }
     : { from: slotParts?.date, weekdays: days, weeks };
   const preview = useQuery({
-    queryKey: qk.recurringPreview({ patientId, therapistId: slot?.therapistId, time: slotParts?.time, from: query.from, days: query.weekdays.join(","), weeks: query.weeks, packageId }),
+    queryKey: qk.recurringPreview({ patientId, therapistId: slot?.therapistId, time: slotParts?.time, from: query.from, days: query.weekdays.join(","), weeks: query.weeks, packageId, minutes: visitLen }),
     queryFn: () =>
       api.post<Preview>("/appointments/recurring/preview", {
         patientId,
@@ -218,6 +232,7 @@ export default function Book() {
         weekdays: query.weekdays,
         weeks: query.weeks,
         patientPackageId: packageId || undefined,
+        minutes,
       }),
     enabled: repeating && (byDates ? picked.length > 0 : days.length > 0),
   });
@@ -227,8 +242,8 @@ export default function Book() {
   // They are asked for after the check above, because that check creates the physio's slots for far-away dates.
   const timeQueries = useQueries({
     queries: picked.map((d) => ({
-      queryKey: qk.availability({ day: d, type, therapistId: slot?.therapistId ?? "", walkIn: false }),
-      queryFn: () => api.get<AvailabilityRow[]>("/availability", { date: d, type, therapistId: slot!.therapistId }),
+      queryKey: qk.availability({ day: d, type, therapistId: slot?.therapistId ?? "", walkIn: false, minutes: visitLen }),
+      queryFn: () => api.get<AvailabilityRow[]>("/availability", { date: d, type, therapistId: slot!.therapistId, minutes: visitLen }),
       enabled: repeating && byDates && !!slot && preview.isSuccess,
     })),
   });
@@ -246,7 +261,7 @@ export default function Book() {
   const book = useAction(
     async (): Promise<string> => {
       if (!slot) throw new Error("Choose a time");
-      if (rescheduleId) return (await api.post<{ id: string }>(`/appointments/${rescheduleId}/reschedule`, { newSlotId: slot.id })).id;
+      if (rescheduleId) return (await api.post<{ id: string }>(`/appointments/${rescheduleId}/reschedule`, { newSlotId: slot.id, minutes })).id;
       if (repeating) {
         if (!repeatSlotIds.length) throw new Error("No free dates in this series");
         const list = await api.post<{ id: string }[]>("/appointments/recurring", {
@@ -256,11 +271,12 @@ export default function Book() {
           slotIds: repeatSlotIds,
           notes: notes.trim() || undefined,
           type,
+          minutes,
           ...(type === "HOME_VISIT" ? { addressId } : {}),
         });
         return list[0].id;
       }
-      const base = { patientId, slotId: slot.id, treatmentPlanId: planId || undefined, patientPackageId: packageId || undefined, notes: notes.trim() || undefined };
+      const base = { patientId, slotId: slot.id, minutes, treatmentPlanId: planId || undefined, patientPackageId: packageId || undefined, notes: notes.trim() || undefined };
       if (type === "HOME_VISIT") return (await api.post<{ appointmentId: string }>("/home-visits", { ...base, addressId, ...(homeConsult ? { type: "INITIAL_CONSULTATION" } : {}) })).appointmentId;
       return (await api.post<{ id: string }>("/appointments", { ...base, type, source: walkIn ? "WALK_IN" : "SCHEDULED" })).id;
     },
@@ -508,6 +524,18 @@ export default function Book() {
       {step === "time" ? (
         <Card>
           <H2>{rescheduleId ? "New date & time" : "Physiotherapist & time"}</H2>
+          <View style={{ gap: 6 }}>
+            <Text weight="semibold" style={{ fontSize: 13, color: colors.navy700 }}>Visit length</Text>
+            <Chips
+              value={visitLen}
+              onChange={(v) => {
+                setLenChoice(v);
+                resetSlot();
+              }}
+              options={VISIT_LENGTHS}
+            />
+            <Muted style={{ fontSize: 12 }}>Only start times with this much free time are shown.</Muted>
+          </View>
           {walkIn ? <Muted style={{ fontSize: 12 }}>Today only. The patient is checked in as soon as you book, and the slot that is running now can be used.</Muted> : null}
           {slotGone ? (
             <Muted style={{ fontSize: 12, color: colors.warning }}>{slotGone}</Muted>
@@ -624,7 +652,7 @@ export default function Book() {
           {!rescheduleId ? <KeyValue k="Source" v={walkIn ? "Walk-in (checked in on booking)" : "Booked ahead"} /> : null}
           {!rescheduleId && !isConsult && !homeConsult ? <KeyValue k="Plan" v={plan?.title ?? (needsPlan ? "Required" : "None")} /> : null}
           {type === "HOME_VISIT" && !rescheduleId ? <KeyValue k="Address" v={addresses.find((a) => a.id === addressId)?.line1 ?? "—"} /> : null}
-          <KeyValue k="When" v={slot ? `${date(slot.startAt)}, ${time(slot.startAt)}` : "—"} />
+          <KeyValue k="When" v={slot ? `${date(slot.startAt)}, ${time(slot.startAt)} – ${time(new Date(new Date(slot.startAt).getTime() + minutes * 60_000).toISOString())}` : "—"} />
           <KeyValue k="Physio" v={slot?.therapist ?? "—"} />
           {canRepeat && slot ? (
             <View style={{ gap: space.sm }}>

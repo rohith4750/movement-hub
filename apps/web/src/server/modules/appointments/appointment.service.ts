@@ -1,4 +1,4 @@
-import { prisma, type AppointmentStatus, type AppointmentType, type Prisma } from "@movement-hub/database";
+import { Prisma, prisma, type AppointmentStatus, type AppointmentType } from "@movement-hub/database";
 import { nextCode, type Tx } from "../../lib/codes";
 import { badRequest, conflict, notFound, unprocessable } from "../../lib/http-error";
 import { localDateString } from "../../lib/time";
@@ -15,6 +15,12 @@ export interface BookInput {
   rescheduledFromId?: string;
   /** WALK_IN: the patient is at the clinic now. They may take the slot that is already running and are checked in straight away. */
   source?: "SCHEDULED" | "WALK_IN";
+  /**
+   * How long the visit is, chosen when booking. Physios open free time as 30-minute pieces; a longer visit joins the
+   * pieces that follow (a 1-hour visit at 11:00 takes 11:00–12:00), a shorter one gives the rest back. Left out, the
+   * slot is booked as it is.
+   */
+  minutes?: number;
 }
 
 /** Allowed status transitions. */
@@ -40,6 +46,68 @@ async function lockSlot(tx: Prisma.TransactionClient, slotId: string, walkIn = f
   // A walk-in can take the slot that is running right now; anything else must start in the future.
   if (slot.endAt <= now || (!walkIn && slot.startAt <= now)) throw unprocessable("SLOT_IN_PAST", "Cannot book a slot in the past");
   return slot;
+}
+
+const MINUTE = 60_000;
+
+/** 30-minute free pieces from `from` to `to` (a last piece shorter if the time doesn't divide). */
+function pieces(therapistId: string, from: Date, to: Date) {
+  const out: { therapistId: string; startAt: Date; endAt: Date }[] = [];
+  for (let t = from.getTime(); t < to.getTime(); t += 30 * MINUTE) out.push({ therapistId, startAt: new Date(t), endAt: new Date(Math.min(t + 30 * MINUTE, to.getTime())) });
+  return out;
+}
+
+/**
+ * Make the locked slot exactly `minutes` long. Longer: it takes over the free pieces right after it (locked, so two
+ * bookings can't take the same time); if the time isn't free all the way, the booking is refused. Shorter: the rest is
+ * given back as free pieces.
+ */
+async function fitSlot(tx: Prisma.TransactionClient, slot: { id: string; status: string; therapistId: string; startAt: Date; endAt: Date }, minutes: number) {
+  const want = new Date(slot.startAt.getTime() + minutes * MINUTE);
+  if (slot.endAt.getTime() === want.getTime()) return slot;
+  if (slot.endAt > want) {
+    await tx.therapistSlot.update({ where: { id: slot.id }, data: { endAt: want } });
+    await tx.therapistSlot.createMany({ data: pieces(slot.therapistId, want, slot.endAt), skipDuplicates: true });
+    return { ...slot, endAt: want };
+  }
+  // Find the pieces with Prisma (raw SQL time comparisons depend on the database's time zone), then lock them by id
+  // and read their status again under the lock, so two bookings can't take the same time.
+  const found = await tx.therapistSlot.findMany({ where: { therapistId: slot.therapistId, startAt: { gte: slot.endAt, lt: want } }, orderBy: { startAt: "asc" }, select: { id: true, startAt: true, endAt: true } });
+  const locked = found.length
+    ? await tx.$queryRaw<{ id: string; status: string }[]>`SELECT "id", "status" FROM "TherapistSlot" WHERE "id" IN (${Prisma.join(found.map((f) => f.id))}) FOR UPDATE`
+    : [];
+  const statusOf = new Map(locked.map((r) => [r.id, r.status]));
+  const next = found.map((f) => ({ ...f, status: statusOf.get(f.id) ?? "GONE" }));
+  let cursor = slot.endAt.getTime();
+  const used: string[] = [];
+  let tail: string | null = null;
+  for (const s of next) {
+    if (cursor >= want.getTime() || s.startAt.getTime() !== cursor || s.status !== "AVAILABLE") break;
+    if (s.endAt.getTime() <= want.getTime()) {
+      used.push(s.id);
+      cursor = s.endAt.getTime();
+    } else {
+      tail = s.id; // reaches past the visit: it keeps the part after
+      cursor = want.getTime();
+    }
+  }
+  if (cursor < want.getTime()) {
+    throw conflict("NOT_ENOUGH_TIME", `There aren't ${minutes} free minutes from this time. Pick an earlier time or a shorter visit.`);
+  }
+  if (used.length) await tx.therapistSlot.deleteMany({ where: { id: { in: used } } });
+  if (tail) await tx.therapistSlot.update({ where: { id: tail }, data: { startAt: want } });
+  await tx.therapistSlot.update({ where: { id: slot.id }, data: { endAt: want } });
+  return { ...slot, endAt: want };
+}
+
+/** A cancelled, moved or deleted visit gives its time back as free 30-minute pieces, ready for any visit length. */
+export async function releaseSlot(tx: Prisma.TransactionClient, slotId: string) {
+  const s = await tx.therapistSlot.findUnique({ where: { id: slotId } });
+  if (!s) return;
+  const split = s.endAt.getTime() - s.startAt.getTime() > 30 * MINUTE;
+  const firstEnd = new Date(s.startAt.getTime() + 30 * MINUTE);
+  await tx.therapistSlot.update({ where: { id: s.id }, data: { status: "AVAILABLE", ...(split ? { endAt: firstEnd } : {}) } });
+  if (split) await tx.therapistSlot.createMany({ data: pieces(s.therapistId, firstEnd, s.endAt), skipDuplicates: true });
 }
 
 async function assertPackageUsable(tx: Tx, patientPackageId: string, patientId: string, on: Date) {
@@ -78,7 +146,8 @@ export async function treatedAtHome(db: Prisma.TransactionClient | typeof prisma
 /** Core booking. Must run inside a transaction. */
 export async function bookInTx(tx: Prisma.TransactionClient, input: BookInput, bookedById: string) {
   const walkIn = input.source === "WALK_IN";
-  const slot = await lockSlot(tx, input.slotId, walkIn);
+  const locked = await lockSlot(tx, input.slotId, walkIn);
+  const slot = input.minutes ? await fitSlot(tx, locked, input.minutes) : locked;
   if (walkIn && localDateString(slot.startAt) !== localDateString(new Date())) throw badRequest("A walk-in must be booked for today", "WALK_IN_NOT_TODAY");
   const patient = await tx.patient.findFirst({ where: { id: input.patientId, deletedAt: null } });
   if (!patient) throw notFound("Patient");
@@ -201,7 +270,7 @@ export async function cancel(appointmentId: string, userId: string, reason: stri
       }
     }
     const res = await transition(tx, a.id, "CANCELLED", userId, reason, { cancelReason: reason, cancelledAt: new Date(), slot: { disconnect: true } });
-    if (a.slotId) await tx.therapistSlot.update({ where: { id: a.slotId }, data: { status: "AVAILABLE" } });
+    if (a.slotId) await releaseSlot(tx, a.slotId);
     await tx.therapySession.updateMany({ where: { appointmentId: a.id }, data: { status: "CANCELLED" } });
     await tx.homeVisit.updateMany({ where: { appointmentId: a.id }, data: { status: "CANCELLED" } });
     await discardDraftBills(tx, a.id); // the unissued bill drafted for this visit is no longer needed
@@ -225,13 +294,15 @@ export async function cancel(appointmentId: string, userId: string, reason: stri
 }
 
 /** Book the new slot and mark the old appointment RESCHEDULED, atomically. */
-export async function reschedule(appointmentId: string, newSlotId: string, userId: string, reason?: string) {
+export async function reschedule(appointmentId: string, newSlotId: string, userId: string, reason?: string, minutes?: number) {
   const fresh = await prisma.$transaction(async (tx) => {
     const old = await tx.appointment.findUniqueOrThrow({ where: { id: appointmentId }, include: { therapySession: true } });
     if (!["SCHEDULED", "CONFIRMED"].includes(old.status)) throw unprocessable("INVALID_STATUS", `Cannot reschedule a ${old.status} appointment`);
     await transition(tx, old.id, "RESCHEDULED", userId, reason, { slot: { disconnect: true } });
-    if (old.slotId) await tx.therapistSlot.update({ where: { id: old.slotId }, data: { status: "AVAILABLE" } });
+    if (old.slotId) await releaseSlot(tx, old.slotId);
     await tx.therapySession.updateMany({ where: { appointmentId: old.id }, data: { status: "CANCELLED" } });
+    // The moved visit keeps its length unless a new one is given.
+    const length = minutes ?? Math.round((old.endAt.getTime() - old.startAt.getTime()) / MINUTE);
     const created = await bookInTx(
       tx,
       {
@@ -242,6 +313,7 @@ export async function reschedule(appointmentId: string, newSlotId: string, userI
         patientPackageId: old.therapySession?.patientPackageId ?? undefined,
         notes: old.notes ?? undefined,
         rescheduledFromId: old.id,
+        minutes: length,
       },
       userId,
     );
@@ -341,7 +413,7 @@ export async function deleteAppointment(
     if (a.homeVisit) await tx.homeVisit.delete({ where: { id: a.homeVisit.id } });
     await tx.appointment.delete({ where: { id: a.id } }); // history rows cascade
     // Free the slot only if it's still in the future
-    if (a.slotId && a.startAt > new Date()) await tx.therapistSlot.update({ where: { id: a.slotId }, data: { status: "AVAILABLE" } });
+    if (a.slotId && a.startAt > new Date()) await releaseSlot(tx, a.slotId);
     await tx.notification.updateMany({
       where: { status: "QUEUED", payload: { path: ["appointmentNo"], equals: a.appointmentNo } },
       data: { status: "FAILED", error: "Appointment deleted" },
