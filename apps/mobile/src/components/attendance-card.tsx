@@ -129,7 +129,7 @@ export function AttendanceCard() {
   );
 }
 
-export const ROLE: Record<string, string> = { PHYSIOTHERAPIST: "Physio", RECEPTIONIST: "Front desk", ADMIN: "Admin", ACCOUNTANT: "Accounts", SUPER_ADMIN: "Owner" };
+export const ROLE: Record<string, string> = { PHYSIOTHERAPIST: "Physio", RECEPTIONIST: "Front desk", ADMIN: "Admin", ACCOUNTANT: "Accounts", SUPER_ADMIN: "MH Admin" };
 
 /** Badge colour key (theme statusColors) and text for each attendance status. */
 export const BADGE: Record<AttendanceStatus, { key: string; text: string }> = {

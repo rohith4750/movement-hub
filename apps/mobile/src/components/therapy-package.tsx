@@ -60,7 +60,7 @@ export function TherapyList({ selected, onToggle }: { selected: string[]; onTogg
   const { list, isLoading, error, refetch } = usePricedTherapies();
   if (isLoading) return <Loading />;
   if (error) return <ErrorBox error={error} onRetry={() => void refetch()} />;
-  if (list.length === 0) return <Muted>No therapy prices are set up yet. A Super Admin can add them in Settings → Treatment prices.</Muted>;
+  if (list.length === 0) return <Muted>No therapy prices are set up yet. An MH Admin can add them in Settings → Treatment prices.</Muted>;
   return (
     <View style={{ gap: space.sm }}>
       {list.map((p) => {

@@ -106,14 +106,15 @@ async function createAndSendLoginOtp(user: User, ip?: string) {
 
 async function issueTokens(user: User, req: { ip?: string; get(h: string): string | undefined }) {
   const [therapist, patient] = await Promise.all([
-    prisma.therapist.findUnique({ where: { userId: user.id }, select: { id: true } }),
+    prisma.therapist.findUnique({ where: { userId: user.id }, select: { id: true, isActive: true } }),
     prisma.patient.findUnique({ where: { userId: user.id }, select: { id: true } }),
   ]);
   const payload: AccessPayload = {
     sub: user.id,
     role: user.role,
     branchId: user.branchId,
-    therapistId: therapist?.id ?? null,
+    // An MH Admin whose physio profile is turned off no longer acts as a physio.
+    therapistId: therapist && (therapist.isActive || user.role === "PHYSIOTHERAPIST") ? therapist.id : null,
     patientId: patient?.id ?? null,
   };
   const accessToken = jwt.sign(payload, env.JWT_ACCESS_SECRET, { expiresIn: env.JWT_ACCESS_EXPIRES_IN } as jwt.SignOptions);

@@ -11,7 +11,7 @@ import { space } from "@/theme";
 
 export default function NewStaffScreen() {
   return (
-    <RequireRole roles={["SUPER_ADMIN"]} title="Add Super Admin">
+    <RequireRole roles={["SUPER_ADMIN"]} title="Add MH Admin">
       <NewStaff />
     </RequireRole>
   );
@@ -24,7 +24,7 @@ function NewStaff() {
 
   const create = useAction(() => api.post("/users", { name: f.name.trim(), email: f.email.trim(), phone: f.phone.trim(), role: "SUPER_ADMIN", password: f.password, pin }), {
     refresh: ["staff"],
-    confirm: () => ({ title: "Add Super Admin?", message: `${f.name.trim()} gets full access to everything in the clinic's app.`, ok: "Add" }),
+    confirm: () => ({ title: "Add MH Admin?", message: `${f.name.trim()} gets full access to everything in the clinic's app.`, ok: "Add" }),
     onSuccess: () => router.replace("/staff"),
   });
 
@@ -43,12 +43,12 @@ function NewStaff() {
 
   return (
     <Screen edges={["top", "bottom"]}>
-      <TopBar title="Add Super Admin" onBack={() => goBack("/staff")} />
+      <TopBar title="Add MH Admin" onBack={() => goBack("/staff")} />
       <Card style={{ gap: space.md }}>
         <Field label="Name" required error={err("name")}><Input value={f.name} onChangeText={(t) => setF({ ...f, name: t })} onBlur={() => mark("name")} invalid={!!err("name")} autoCapitalize="words" /></Field>
         <Field label="Email" required error={err("email")}><Input value={f.email} onChangeText={(t) => setF({ ...f, email: t })} onBlur={() => mark("email")} invalid={!!err("email")} keyboardType="email-address" autoCapitalize="none" autoComplete="email" /></Field>
         <Field label="Mobile number" required error={err("phone")}><Input value={f.phone} onChangeText={(t) => setF({ ...f, phone: t })} onBlur={() => mark("phone")} invalid={!!err("phone")} keyboardType="phone-pad" placeholder="98765 43210" /></Field>
-        <Muted style={{ fontSize: 12 }}>Creates a Super Admin (full access). Add physiotherapists from Therapists so their schedule is set up.</Muted>
+        <Muted style={{ fontSize: 12 }}>Creates an MH Admin (full access). Add physiotherapists from Therapists so their schedule is set up.</Muted>
       </Card>
 
       <SectionTitle>Web portal sign-in</SectionTitle>
@@ -63,7 +63,7 @@ function NewStaff() {
 
       <ErrorBox error={create.error} />
       <FormProblem show={v.showSummary} />
-      <Button title={create.isPending ? "Creating…" : "Create Super Admin"} icon="checkmark-circle-outline" onPress={() => v.attempt(() => create.mutate())} loading={create.isPending} />
+      <Button title={create.isPending ? "Creating…" : "Create MH Admin"} icon="checkmark-circle-outline" onPress={() => v.attempt(() => create.mutate())} loading={create.isPending} />
     </Screen>
   );
 }

@@ -22,7 +22,7 @@ userRouter.use(authorize("ADMIN"));
  */
 const activeRole = z.enum(["SUPER_ADMIN", "PHYSIOTHERAPIST"]);
 const creatableRole = z.literal("SUPER_ADMIN", { errorMap: () => ({ message: "Only Super Admin accounts can be created here. Add physiotherapists from the Therapists page." }) });
-const select = { id: true, name: true, email: true, phone: true, role: true, branchId: true, isActive: true, lastLoginAt: true, createdAt: true, pinHash: true };
+const select = { id: true, name: true, email: true, phone: true, role: true, branchId: true, isActive: true, lastLoginAt: true, createdAt: true, pinHash: true, therapist: { select: { id: true, isActive: true } } };
 
 /** Never send the PIN hash to the client — only whether a PIN is set. */
 type WithPin = { pinHash: string | null } & Record<string, unknown>;

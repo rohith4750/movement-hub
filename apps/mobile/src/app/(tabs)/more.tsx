@@ -58,6 +58,8 @@ export default function More() {
   const user = useAuth((s) => s.user);
   const base = user?.role === "PHYSIOTHERAPIST" ? THERAPIST_SECTIONS : SECTIONS;
   const sections = base.map((s) => ({ ...s, items: s.items.filter((i) => hasRole(user, ...i.roles)) })).filter((s) => s.items.length);
+  // An MH Admin (founder) who also treats patients adds their own free time too.
+  if (user && user.role === "SUPER_ADMIN" && user.therapistId) sections.unshift({ title: "My work", items: [ITEMS.mySlots] });
 
   return (
     <Screen>

@@ -4,8 +4,9 @@ import { useState } from "react";
 import { Alert, Pressable, StyleSheet, Switch, View } from "react-native";
 import { PinFields, pinErrors } from "@/components/admin-pin";
 import { RequireRole, SectionTitle, goBack } from "@/components/form";
-import { Button, Card, ErrorBox, Field, FormProblem, Input, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
+import { Button, Card, Chips, ErrorBox, Field, FormProblem, Input, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
 import { api, fieldErrors } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { qk } from "@/lib/query-keys";
 import { useAction } from "@/lib/refresh";
 import { minLen, phoneProblem, requiredEmailProblem, useValidation } from "@/lib/validation";
@@ -27,6 +28,9 @@ function NewTherapist() {
   const [specIds, setSpecIds] = useState<string[]>([]);
   const [pin, setPin] = useState("");
   const [confirm, setConfirm] = useState("");
+  // Junior physio, or an MH Admin (founder) who also treats patients. Only an MH Admin may create another.
+  const canMakeAdmin = useAuth((s) => s.user?.role === "SUPER_ADMIN");
+  const [access, setAccess] = useState<"PHYSIOTHERAPIST" | "SUPER_ADMIN">("PHYSIOTHERAPIST");
 
   const create = useAction(
     () =>
@@ -40,10 +44,11 @@ function NewTherapist() {
         isAvailableForHomeVisit: f.isAvailableForHomeVisit,
         specializationIds: specIds,
         pin,
+        access,
       }),
     {
       refresh: ["staff", "schedule"],
-      confirm: () => ({ title: "Add physiotherapist?", message: `${f.name.trim()} · ${f.phone.trim()}. Their web password is made automatically and emailed to ${f.email.trim()}.`, ok: "Add" }),
+      confirm: () => ({ title: access === "SUPER_ADMIN" ? "Add MH Admin (founder)?" : "Add physiotherapist?", message: `${f.name.trim()} · ${f.phone.trim()}${access === "SUPER_ADMIN" ? " · full control of the clinic and treats patients" : ""}. Their web password is made automatically and emailed to ${f.email.trim()}.`, ok: "Add" }),
       onSuccess: (t) => {
         const sentTo = f.email.trim();
         if (t.tempPassword) Alert.alert("Email could not be sent", `Give this web password to ${f.name.trim()} yourself:\n\n${t.tempPassword}\n\nIt is shown only now.`);
@@ -72,6 +77,20 @@ function NewTherapist() {
   return (
     <Screen edges={["top", "bottom"]}>
       <TopBar title="Add physiotherapist" onBack={() => goBack("/therapists")} />
+      {canMakeAdmin ? (
+        <Card style={{ gap: space.sm }}>
+          <Text weight="semibold">Access</Text>
+          <Chips<"PHYSIOTHERAPIST" | "SUPER_ADMIN">
+            value={access}
+            onChange={setAccess}
+            options={[{ value: "PHYSIOTHERAPIST", label: "Physio (junior)" }, { value: "SUPER_ADMIN", label: "MH Admin (founder)" }]}
+          />
+          <Muted style={{ fontSize: 12 }}>
+            {access === "SUPER_ADMIN" ? "Treats patients like a physio and has full control: staff, juniors' slots and leave, salaries, settings, reports." : "Sees and treats their own patients, adds their own free time. No control over others."}
+          </Muted>
+        </Card>
+      ) : null}
+
       <Card style={{ gap: space.md }}>
         <Field label="Full name" required error={err("name")}><Input value={f.name} onChangeText={(t) => setF({ ...f, name: t })} onBlur={() => mark("name")} invalid={!!err("name")} autoCapitalize="words" /></Field>
         <Field label="Email" required error={err("email")}><Input value={f.email} onChangeText={(t) => setF({ ...f, email: t })} onBlur={() => mark("email")} invalid={!!err("email")} keyboardType="email-address" autoCapitalize="none" autoComplete="email" /></Field>

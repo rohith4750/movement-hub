@@ -58,7 +58,8 @@ export default function MySlots() {
 function SlotsScreen() {
   const params = useLocalSearchParams<{ therapistId?: string }>();
   const user = useAuth((s) => s.user);
-  const ownId = user?.role === "PHYSIOTHERAPIST" ? (user.therapistId ?? "") : "";
+  // A physio, or an MH Admin (founder) who also treats patients, manages their own free time here.
+  const ownId = user && (user.role === "PHYSIOTHERAPIST" || user.role === "SUPER_ADMIN") ? (user.therapistId ?? "") : "";
   const isOwnerOrAdmin = user?.role === "SUPER_ADMIN" || user?.role === "ADMIN";
   const therapistId = (isOwnerOrAdmin ? params.therapistId : undefined) || ownId;
   const isOwn = !!ownId && therapistId === ownId;

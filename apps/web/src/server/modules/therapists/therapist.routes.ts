@@ -79,15 +79,19 @@ therapistRouter.post(
       // Optional: when left out the system makes one and emails it to the physio.
       password: z.string().min(8, "Password must be at least 8 characters").optional(),
       pin: pinSchema, // mobile-app PIN
+      // PHYSIOTHERAPIST: a junior physio. SUPER_ADMIN: an MH Admin (founder) who also treats patients: full control
+      // of the clinic and the juniors, and bookable like any physio. Only an MH Admin can create another.
+      access: z.enum(["PHYSIOTHERAPIST", "SUPER_ADMIN"]).default("PHYSIOTHERAPIST"),
     }),
   }),
   handler(async (req, res) => {
-    const { name, email, phone, password: given, pin, specializationIds, ...profile } = req.body;
+    const { name, email, phone, password: given, pin, specializationIds, access, ...profile } = req.body;
+    if (access === "SUPER_ADMIN" && req.user!.role !== "SUPER_ADMIN") throw forbidden("Only an MH Admin can add another MH Admin");
     const password: string = given ?? makePassword();
     const branchId = req.user!.branchId ?? (await prisma.branch.findFirstOrThrow()).id;
     const user = await prisma.user.create({
       data: {
-        name, email, phone, role: "PHYSIOTHERAPIST", branchId, passwordHash: await bcrypt.hash(password, 10), ...(await pinFields(pin)),
+        name, email, phone, role: access, branchId, passwordHash: await bcrypt.hash(password, 10), ...(await pinFields(pin)),
         therapist: {
           create: { ...profile, branchId, specializations: { create: specializationIds.map((specializationId: string) => ({ specializationId })) } },
         },
@@ -97,8 +101,53 @@ therapistRouter.post(
     await audit(req, "CREATE", "Therapist", user.therapist!.id, null, user.therapist);
     // A made-up password is emailed to the physio. If the email can't be sent, the admin is shown it once to pass on.
     if (given) return created(res, user.therapist);
-    const mail = await sendWelcomeEmail({ to: email, name, password, roleText: "a physiotherapist" });
+    const mail = await sendWelcomeEmail({ to: email, name, password, roleText: access === "SUPER_ADMIN" ? "an MH Admin and physiotherapist" : "a physiotherapist" });
     created(res, { ...user.therapist, emailed: mail.delivered, ...(mail.delivered ? {} : { tempPassword: password }) });
+  }),
+);
+
+/**
+ * An MH Admin (founder) who also treats patients: attach a physio profile to their existing login, so they can be
+ * booked, add free time and treat like any physio, and keep full control. Turning it on again reuses their old profile
+ * (past visits stay linked). They sign out and in once for the app to pick it up.
+ */
+therapistRouter.post(
+  "/for-user/:userId",
+  authorize("ADMIN"),
+  validate({ params: z.object({ userId: z.string().uuid() }), body: therapistBody }),
+  handler(async (req, res) => {
+    if (req.user!.role !== "SUPER_ADMIN") throw forbidden("Only an MH Admin can do this");
+    const userId = req.params.userId as string;
+    const user = await prisma.user.findFirst({ where: { id: userId, deletedAt: null } });
+    if (!user) throw notFound("User");
+    if (user.role !== "SUPER_ADMIN") throw badRequest("Only an MH Admin can also treat patients this way. Add physios from Therapists.", "NOT_MH_ADMIN");
+    const { specializationIds, ...profile } = req.body as z.infer<typeof therapistBody>;
+    const existing = await prisma.therapist.findUnique({ where: { userId } });
+    const t = existing
+      ? await prisma.therapist.update({ where: { id: existing.id }, data: { ...profile, isActive: true } })
+      : await prisma.therapist.create({
+          data: { ...profile, userId, branchId: user.branchId ?? (await prisma.branch.findFirstOrThrow()).id, specializations: { create: specializationIds.map((specializationId: string) => ({ specializationId })) } },
+        });
+    await audit(req, existing ? "UPDATE" : "CREATE", "Therapist", t.id, existing, t);
+    created(res, t);
+  }),
+);
+
+/** The MH Admin stops treating patients: they leave the physio list and booking; past visits stay. */
+therapistRouter.delete(
+  "/for-user/:userId",
+  authorize("ADMIN"),
+  validate({ params: z.object({ userId: z.string().uuid() }) }),
+  handler(async (req, res) => {
+    if (req.user!.role !== "SUPER_ADMIN") throw forbidden("Only an MH Admin can do this");
+    const t = await prisma.therapist.findUnique({ where: { userId: req.params.userId as string } });
+    if (!t) throw notFound("Physio profile");
+    const upcoming = await prisma.appointment.count({ where: { therapistId: t.id, status: { in: ["SCHEDULED", "CONFIRMED", "CHECKED_IN", "IN_PROGRESS"] } } });
+    if (upcoming) throw badRequest(`They still have ${upcoming} upcoming ${upcoming === 1 ? "visit" : "visits"}. Reschedule them to another physio first.`, "HAS_UPCOMING");
+    const off = await prisma.therapist.update({ where: { id: t.id }, data: { isActive: false } });
+    await prisma.therapistSlot.deleteMany({ where: { therapistId: t.id, status: "AVAILABLE", startAt: { gt: new Date() } } });
+    await audit(req, "UPDATE", "Therapist", t.id, { isActive: true }, { isActive: false });
+    ok(res, off);
   }),
 );
 

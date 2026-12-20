@@ -43,7 +43,7 @@ function TherapistDetailScreen() {
   const qc = useQueryClient();
   const user = useAuth((s) => s.user);
   const isAdmin = hasRole(user, "ADMIN");
-  const isSelf = user?.role === "PHYSIOTHERAPIST" && user.therapistId === id;
+  const isSelf = !!user && !!user.therapistId && user.therapistId === id;
   const canLeave = isAdmin || isSelf;
   // Money figures: owner, admin and accounts see any physio; a physio only their own (the API returns a physio's own row).
   const canSeeCounts = isSelf || user?.role === "SUPER_ADMIN" || user?.role === "ADMIN" || user?.role === "ACCOUNTANT";

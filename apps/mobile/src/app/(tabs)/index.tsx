@@ -1,12 +1,12 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { router } from "expo-router";
-import type { ComponentProps } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { AppointmentCard } from "@/components/appointment-card";
 import { AttendanceCard, StaffTodayRow } from "@/components/attendance-card";
 import { LeaveRequestsRow } from "@/components/leave";
 import { TherapistHome } from "@/components/therapist-home";
-import { ActionTile, BrandHeader, Card, Empty, ErrorBox, H2, Loading, Muted, ProgressBar, Row, Screen, Text, TileGrid } from "@/components/ui";
+import { ActionTile, BrandHeader, Card, Chips, Empty, ErrorBox, H2, Loading, Muted, ProgressBar, Row, Screen, Text, TileGrid } from "@/components/ui";
 import { hasRole, useAuth } from "@/lib/auth";
 import { date, greeting, inr, label, today } from "@/lib/format";
 import { useAppointmentsOn, useDashboard, useFinanceAnalytics, usePatientAnalytics } from "@/lib/queries";
@@ -14,13 +14,21 @@ import { colors, compact, space } from "@/theme";
 
 const ACTIVE = ["SCHEDULED", "CONFIRMED", "CHECKED_IN", "IN_PROGRESS"];
 
-/** Physiotherapists get a plain "My day" (their patients, one button each); everyone else gets the clinic overview. */
+/**
+ * Physiotherapists get a plain "My day" (their patients, one button each); everyone else gets the clinic overview.
+ * An MH Admin (founder) who also treats patients switches between the two.
+ */
 export default function TodayScreen() {
   const isPhysio = useAuth((s) => s.user?.role === "PHYSIOTHERAPIST");
-  return isPhysio ? <TherapistHome /> : <ClinicToday />;
+  const founderTreats = useAuth((s) => s.user?.role === "SUPER_ADMIN" && !!s.user.therapistId);
+  const [view, setView] = useState<"clinic" | "mine">("clinic");
+  if (isPhysio) return <TherapistHome />;
+  if (!founderTreats) return <ClinicToday />;
+  const toggle = <Chips<"clinic" | "mine"> value={view} onChange={setView} options={[{ value: "clinic", label: "Clinic" }, { value: "mine", label: "My day" }]} />;
+  return view === "mine" ? <TherapistHome top={toggle} /> : <ClinicToday top={toggle} />;
 }
 
-function ClinicToday() {
+function ClinicToday({ top }: { top?: ReactNode } = {}) {
   const user = useAuth((s) => s.user);
   const canBook = hasRole(user, "ADMIN", "RECEPTIONIST");
   const canSeeMoney = hasRole(user, "ADMIN", "ACCOUNTANT");
@@ -44,6 +52,7 @@ function ClinicToday() {
       }}
     >
       <BrandHeader title={`${greeting()}, ${user?.name.split(" ")[0] ?? ""} 👋`} subtitle={`${label(user?.role)} · ${date(new Date())}`} />
+      {top}
 
       {/* The owner doesn't clock in; everyone else checks in here. Admins also get today's register in one line. */}
       {user && user.role !== "SUPER_ADMIN" ? <AttendanceCard /> : null}

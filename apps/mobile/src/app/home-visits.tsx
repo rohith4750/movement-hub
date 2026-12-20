@@ -130,7 +130,7 @@ function VisitList() {
         <Empty icon="home-outline" title="No home visits" message={`Nothing scheduled on ${date(`${day}T06:00:00Z`)}.`} />
       ) : (
         q.data.map((v) => {
-          const assigned = user?.role === "PHYSIOTHERAPIST" && user.therapistId === v.therapist.id;
+          const assigned = !!user && !!user.therapistId && user.therapistId === v.therapist.id;
           const adminOverride = user?.role === "SUPER_ADMIN"; // updates on the physio's behalf, without GPS
           const mine = assigned || adminOverride;
           const session = v.appointment.therapySession ?? null;

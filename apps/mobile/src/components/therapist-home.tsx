@@ -1,7 +1,7 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
-import { useEffect, useState, type ComponentProps } from "react";
+import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { PressScale, Reveal } from "@/components/motion";
 import { AttendanceCard } from "@/components/attendance-card";
@@ -56,7 +56,8 @@ function kindLine(a: Appointment) {
 }
 
 /** The therapist's home screen: today's patients in time order, the next one on top with one big button. */
-export function TherapistHome() {
+/** `top`: shown under the header (an MH Admin's Clinic / My day switch). */
+export function TherapistHome({ top }: { top?: ReactNode } = {}) {
   const user = useAuth((s) => s.user);
   const myTherapistId = user ? user.therapistId : null;
   const firstName = user ? user.name.split(" ")[0] : "";
@@ -100,6 +101,7 @@ export function TherapistHome() {
   return (
     <Screen refreshing={q.isRefetching} onRefresh={() => q.refetch()}>
       <BrandHeader title={`${greeting()}, ${firstName}`} subtitle={date(new Date())} />
+      {top}
 
       <AttendanceCard />
 

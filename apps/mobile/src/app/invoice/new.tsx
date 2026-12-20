@@ -357,7 +357,7 @@ function NewInvoiceForm({ initial }: { initial?: InvoiceDetail }) {
 
       <Sheet open={picking} onClose={() => setPicking(false)} title="Add a treatment">
         {priceList.length === 0 ? (
-          <Muted>No treatment prices are set up yet. A Super Admin can add them in Settings.</Muted>
+          <Muted>No treatment prices are set up yet. An MH Admin can add them in Settings.</Muted>
         ) : (
           priceList.map((p) => (
             <Pressable

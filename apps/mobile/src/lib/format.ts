@@ -82,7 +82,8 @@ export const inr = (v: unknown) => {
 
 export const fullName = (p?: { firstName?: string; lastName?: string | null } | null) => (p ? `${p.firstName ?? ""} ${p.lastName ?? ""}`.trim() : "—");
 
-export const label = (s?: string | null) => (s ? s.replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase()) : "—");
+/** "IN_PROGRESS" → "In progress". The founders' role SUPER_ADMIN is called "MH Admin" in the app. */
+export const label = (s?: string | null) => (s === "SUPER_ADMIN" ? "MH Admin" : s ? s.replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase()) : "—");
 
 export const greeting = () => {
   const h = clinic(new Date()).getUTCHours();

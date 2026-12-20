@@ -32,7 +32,8 @@ import type {
  */
 
 /** Physiotherapists see their own appointments/sessions; other roles see the whole clinic. */
-export const useMyTherapistId = () => useAuth((s) => (s.user?.role === "PHYSIOTHERAPIST" ? s.user.therapistId ?? undefined : undefined));
+/** The signed-in person's physio profile: a physio, or an MH Admin (founder) who also treats patients. */
+export const useMyTherapistId = () => useAuth((s) => (s.user && (s.user.role === "PHYSIOTHERAPIST" || s.user.role === "SUPER_ADMIN") ? s.user.therapistId ?? undefined : undefined));
 
 export function useMe() {
   return useQuery({ queryKey: qk.me(), queryFn: () => api.get<Me>("/auth/me") });

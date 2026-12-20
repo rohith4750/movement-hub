@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { StyleSheet, Switch, View } from "react-native";
 import { PinBadge, SetPinSheet } from "@/components/admin-pin";
 import { RequireRole, Sheet, goBack } from "@/components/form";
 import { Button, Card, Empty, ErrorBox, Field, FormProblem, Input, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
@@ -14,7 +14,7 @@ import { useAction } from "@/lib/refresh";
 import { minLen, phoneProblem, requiredEmailProblem, useValidation } from "@/lib/validation";
 import { colors, radius, space } from "@/theme";
 
-interface Staff { id: string; name: string; email: string | null; phone: string; role: string; isActive: boolean; lastLoginAt: string | null; hasPin: boolean }
+interface Staff { id: string; name: string; email: string | null; phone: string; role: string; isActive: boolean; lastLoginAt: string | null; hasPin: boolean; therapist?: { id: string; isActive: boolean } | null }
 
 export default function StaffScreen() {
   return (
@@ -29,6 +29,7 @@ function StaffList() {
   const isSuper = me?.role === "SUPER_ADMIN";
   const [pinFor, setPinFor] = useState<Staff | null>(null);
   const [editing, setEditing] = useState<Staff | null>(null);
+  const [treating, setTreating] = useState<Staff | null>(null);
   const q = useQuery({ queryKey: qk.users(), queryFn: () => api.page<Staff>("/users", { limit: 100 }) });
 
   const remove = useAction(
@@ -37,6 +38,14 @@ function StaffList() {
       return api.del(`/users/${u.id}`);
     },
     { refresh: ["staff"] },
+  );
+  // An MH Admin stops treating patients: off the physio list and booking; past visits stay.
+  const stopTreating = useAction(
+    async (u: Staff) => {
+      if (!(await confirm(`${u.name} stops treating patients?`, "They leave the physio list and booking, and their free times are removed. Past visits stay. Upcoming visits must be moved first.", "Stop", true))) return null;
+      return api.del(`/therapists/for-user/${u.id}`);
+    },
+    { refresh: ["staff", "schedule"] },
   );
 
   const rows = q.data?.data ?? [];
@@ -47,7 +56,7 @@ function StaffList() {
       edges={["top", "bottom"]}
       refreshing={q.isRefetching}
       onRefresh={() => q.refetch()}
-      footer={<Button title="Add Super Admin" variant="gold" icon="person-add-outline" onPress={() => router.push("/staff/new")} />}
+      footer={<Button title="Add MH Admin" variant="gold" icon="person-add-outline" onPress={() => router.push("/staff/new")} />}
     >
       <TopBar title="Staff accounts" onBack={() => goBack("/more")} />
       <Muted style={{ fontSize: 12 }}>Web: email/phone + password · App: personal 6-digit PIN. Add physiotherapists from Therapists so their schedule is created.</Muted>
@@ -56,7 +65,7 @@ function StaffList() {
           <Text style={{ color: colors.warning, fontSize: 13 }}>{withoutPin} staff member{withoutPin > 1 ? "s" : ""} can&apos;t use the mobile app yet. Tap Set PIN to give access.</Text>
         </View>
       ) : null}
-      <ErrorBox error={remove.error} />
+      <ErrorBox error={remove.error ?? stopTreating.error} />
       {q.isLoading ? (
         <Loading />
       ) : q.error && !q.data ? (
@@ -84,7 +93,17 @@ function StaffList() {
                   {canPin ? <Button title={u.hasPin ? "Reset PIN" : "Set PIN"} variant="ghost" small icon="key-outline" onPress={() => setPinFor(u)} style={{ flex: 1 }} /> : null}
                   {!self ? <Button title="Delete" variant="danger" small icon="trash-outline" onPress={() => remove.mutate(u)} disabled={remove.isPending} style={{ flex: 1 }} /> : null}
                 </Row>
-                {!canPin ? <Muted style={{ fontSize: 11 }}>Only a Super Admin can change a Super Admin&apos;s details or PIN.</Muted> : null}
+                {!canPin ? <Muted style={{ fontSize: 11 }}>Only an MH Admin can change an MH Admin&apos;s details or PIN.</Muted> : null}
+                {isSuper && u.role === "SUPER_ADMIN" ? (
+                  u.therapist && u.therapist.isActive ? (
+                    <Row style={{ justifyContent: "space-between", marginTop: 4 }}>
+                      <Text weight="semibold" style={{ fontSize: 13, color: colors.success }}>Also treats patients</Text>
+                      <Button title="Stop" variant="ghost" small icon="close-circle-outline" onPress={() => stopTreating.mutate(u)} disabled={stopTreating.isPending} />
+                    </Row>
+                  ) : (
+                    <Button title="Also treats patients" variant="ghost" small icon="medkit-outline" onPress={() => setTreating(u)} style={{ marginTop: 4 }} />
+                  )
+                ) : null}
               </Card>
             );
           })}
@@ -92,6 +111,7 @@ function StaffList() {
       )}
       <SetPinSheet user={pinFor} onClose={() => setPinFor(null)} />
       <EditStaffSheet key={editing ? editing.id : "closed"} user={editing} onClose={() => setEditing(null)} />
+      <TreatsSheet key={treating ? treating.id : "none"} user={treating} onClose={() => setTreating(null)} />
     </Screen>
   );
 }
@@ -146,3 +166,39 @@ function EditStaffSheet({ user, onClose }: { user: Staff | null; onClose: () => 
 const styles = StyleSheet.create({
   banner: { backgroundColor: colors.warningBg, borderRadius: radius.md, padding: space.md, borderWidth: 1, borderColor: "#C98A12" },
 });
+
+/**
+ * An MH Admin (founder) who also treats patients: gives their login a physio profile, so they can be booked, add free
+ * time and treat like any physio, and keep full control. They sign out and in once for the app to show My day.
+ */
+function TreatsSheet({ user, onClose }: { user: Staff | null; onClose: () => void }) {
+  const [qualification, setQualification] = useState("BPT");
+  const [homeVisits, setHomeVisits] = useState(false);
+  const userId = user ? user.id : "";
+  const name = user ? user.name : "";
+  const save = useAction(
+    () => api.post(`/therapists/for-user/${userId}`, { qualification: qualification.trim(), isAvailableForHomeVisit: homeVisits }),
+    {
+      refresh: ["staff", "schedule"],
+      confirm: () => ({ title: `${name} also treats patients?`, message: "They appear in the physio list for booking and can add their own free time. They keep full control.", ok: "Yes" }),
+      onSuccess: onClose,
+    },
+  );
+  const v = useValidation({ qualification: minLen(qualification, 2, "Qualification") }, fieldErrors(save.error));
+  return (
+    <Sheet open={!!user} onClose={onClose} title={`Also treats patients · ${name}`} footer={<Button title="Save" icon="save-outline" onPress={() => v.attempt(() => save.mutate())} loading={save.isPending} />}>
+      <View style={{ gap: space.md }}>
+        <Field label="Qualification" required error={v.err("qualification")}>
+          <Input value={qualification} onChangeText={setQualification} onBlur={() => v.mark("qualification")} invalid={!!v.err("qualification")} />
+        </Field>
+        <Row style={{ justifyContent: "space-between" }}>
+          <Text>Does home visits</Text>
+          <Switch value={homeVisits} onValueChange={setHomeVisits} trackColor={{ true: colors.gold500, false: colors.navy100 }} thumbColor={colors.white} />
+        </Row>
+        <Muted style={{ fontSize: 12 }}>After saving, {name.split(" ")[0] || "they"} signs out and in once to see My day and My slots.</Muted>
+        <FormProblem show={v.showSummary} />
+        <ErrorBox error={save.error} />
+      </View>
+    </Sheet>
+  );
+}
