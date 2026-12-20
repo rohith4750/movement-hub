@@ -25,7 +25,7 @@ interface TherapistDetail {
   isActive: boolean;
   registrationNo: string | null;
   bio: string | null;
-  user: { id: string; name: string; email: string | null; phone: string; isActive: boolean };
+  user: { id: string; name: string; email: string | null; phone: string; isActive: boolean; role?: string };
   specializations: { specialization: { id: string; name: string } }[];
 }
 interface Leave { id: string; startDate: string; endDate: string; reason: string | null; status: "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED" }
@@ -72,6 +72,20 @@ function TherapistDetailScreen() {
         if (r.conflicts?.length) setConflicts(r.conflicts);
       },
     },
+  );
+  // MH Admin only: make a physio an MH Admin (founder) who keeps treating patients, or a junior again.
+  const isMhAdmin = user?.role === "SUPER_ADMIN";
+  const setAccess = useAction(
+    async (access: "SUPER_ADMIN" | "PHYSIOTHERAPIST") => {
+      const name = q.data ? q.data.user.name : "this physio";
+      const ok =
+        access === "SUPER_ADMIN"
+          ? await confirm(`Make ${name} an MH Admin?`, "Full control of the clinic: staff, juniors' slots and leave, salaries, settings and reports. They keep treating their patients with the same login and PIN. They sign out and in once.", "Make MH Admin")
+          : await confirm(`Make ${name} a junior physio?`, "They lose control of the clinic and see only their own patients, slots and earnings.", "Make junior", true);
+      if (!ok) return null;
+      return api.patch(`/therapists/${id}/access`, { access });
+    },
+    { refresh: ["staff", "schedule"] },
   );
   const remove = useAction(
     async () => {
@@ -129,7 +143,17 @@ function TherapistDetailScreen() {
               <Button title="Delete" variant="danger" icon="trash-outline" onPress={() => remove.mutate()} loading={remove.isPending} style={{ flex: 1 }} />
             </Row>
           ) : null}
-          <ErrorBox error={remove.error} />
+          {isMhAdmin && !isSelf && t.user.role ? (
+            t.user.role === "SUPER_ADMIN" ? (
+              <Card style={{ gap: space.sm }}>
+                <Text weight="semibold" style={{ color: colors.success }}>MH Admin · also treats patients</Text>
+                <Button title="Make junior physio" variant="ghost" small icon="arrow-down-circle-outline" onPress={() => setAccess.mutate("PHYSIOTHERAPIST")} loading={setAccess.isPending} />
+              </Card>
+            ) : (
+              <Button title="Make MH Admin" variant="ghost" icon="shield-checkmark-outline" onPress={() => setAccess.mutate("SUPER_ADMIN")} loading={setAccess.isPending} />
+            )
+          ) : null}
+          <ErrorBox error={remove.error ?? setAccess.error} />
 
           {canSeeCounts && id ? (
             <>

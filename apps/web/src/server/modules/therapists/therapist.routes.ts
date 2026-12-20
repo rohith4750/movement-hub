@@ -30,7 +30,7 @@ const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const day = z.enum(["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]);
 
 const include = {
-  user: { select: { id: true, name: true, email: true, phone: true, isActive: true } },
+  user: { select: { id: true, name: true, email: true, phone: true, isActive: true, role: true } },
   specializations: { include: { specialization: true } },
 } satisfies Prisma.TherapistInclude;
 
@@ -130,6 +130,31 @@ therapistRouter.post(
         });
     await audit(req, existing ? "UPDATE" : "CREATE", "Therapist", t.id, existing, t);
     created(res, t);
+  }),
+);
+
+/**
+ * Change an existing physio's access: SUPER_ADMIN makes them an MH Admin (founder) who keeps treating their patients
+ * (same login, PIN, patients, slots and visits); PHYSIOTHERAPIST makes them a junior again. Only an MH Admin can do
+ * this, and not on themselves. They sign out and in once (or wait a few minutes) for the app to show the change.
+ */
+therapistRouter.patch(
+  "/:id/access",
+  authorize("ADMIN"),
+  validate({ params: idParam, body: z.object({ access: z.enum(["PHYSIOTHERAPIST", "SUPER_ADMIN"]) }) }),
+  handler(async (req, res) => {
+    if (req.user!.role !== "SUPER_ADMIN") throw forbidden("Only an MH Admin can change access");
+    const t = await prisma.therapist.findUnique({ where: { id: req.params.id as string }, include: { user: { select: { id: true, role: true } } } });
+    if (!t) throw notFound("Physiotherapist");
+    if (t.user.id === req.user!.id) throw badRequest("You can't change your own access", "SELF");
+    const access = req.body.access as "PHYSIOTHERAPIST" | "SUPER_ADMIN";
+    if (t.user.role === access) return ok(res, { role: access });
+    if (access === "PHYSIOTHERAPIST" && (await prisma.user.count({ where: { role: "SUPER_ADMIN", deletedAt: null, isActive: true } })) <= 1) {
+      throw badRequest("At least one MH Admin must remain", "LAST_ADMIN");
+    }
+    const u = await prisma.user.update({ where: { id: t.user.id }, data: { role: access }, select: { id: true, role: true } });
+    await audit(req, "UPDATE", "User", u.id, { role: t.user.role }, { role: u.role });
+    ok(res, u);
   }),
 );
 
