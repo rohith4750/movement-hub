@@ -141,6 +141,12 @@ export default function PatientScreen() {
             </Row>
             {p.primaryTherapist || planPhysio ? <Muted style={{ fontSize: 13 }}>Consultant physio: {p.primaryTherapist ? p.primaryTherapist.user.name : planPhysio}</Muted> : null}
             {p.visits ? <Muted style={{ fontSize: 13 }}>{visitSummary(p.visits)}</Muted> : null}
+            {p.treatedAtHome ? (
+              <Row gap={6}>
+                <Ionicons name="home-outline" size={14} color={colors.gold700} />
+                <Text weight="semibold" style={{ fontSize: 13, color: colors.gold700 }}>Treated at home</Text>
+              </Row>
+            ) : null}
           </Card>
 
           {sessionsOnly && activePlan ? (

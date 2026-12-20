@@ -10,7 +10,7 @@ import { validate } from "../../middleware/validate";
 import { phoneSchema } from "../../lib/validators";
 import { badRequest, notFound, unprocessable } from "../../lib/http-error";
 import { visitStats } from "./patient-stats";
-import { hasFirstConsultation } from "../appointments/appointment.service";
+import { hasFirstConsultation, treatedAtHome } from "../appointments/appointment.service";
 import { billingScope } from "../billing/billing.service";
 
 export const patientRouter = Router();
@@ -173,7 +173,7 @@ patientRouter.get(
     const activePlans = patient.treatmentPlans.filter((t) => t.status === "ACTIVE").length;
     const stats = await visitStats([{ id: patient.id, primaryTherapistId: patient.primaryTherapistId, activePlans }]);
     // Booking hides "First Consultation" once the patient has one.
-    ok(res, { ...patient, visits: stats.get(patient.id), hasFirstConsultation: await hasFirstConsultation(prisma, patient.id) });
+    ok(res, { ...patient, visits: stats.get(patient.id), hasFirstConsultation: await hasFirstConsultation(prisma, patient.id), treatedAtHome: await treatedAtHome(prisma, patient.id) });
   }),
 );
 

@@ -176,25 +176,42 @@ appointmentRouter.post(
   }),
 );
 
-/** Book a series of therapy sessions for a plan: one slot per chosen date with same therapist & time. */
+/**
+ * Book a series of visits for a plan: one slot per chosen date with the same therapist. Hub sessions and home visits
+ * book the same way; a home visit series also needs the patient's address and a physio who does home visits.
+ */
 appointmentRouter.post(
   "/recurring",
   authorize("RECEPTIONIST", "ADMIN"),
   validate({
-    body: z.object({
-      patientId: z.string().uuid(),
-      treatmentPlanId: z.string().uuid(),
-      patientPackageId: z.string().uuid().optional(),
-      slotIds: z.array(z.string().uuid()).min(1).max(60),
-      notes: z.string().optional(),
-    }),
+    body: z
+      .object({
+        patientId: z.string().uuid(),
+        treatmentPlanId: z.string().uuid(),
+        patientPackageId: z.string().uuid().optional(),
+        slotIds: z.array(z.string().uuid()).min(1).max(60),
+        notes: z.string().optional(),
+        type: z.enum(["THERAPY_SESSION", "HOME_VISIT"]).default("THERAPY_SESSION"),
+        addressId: z.string().uuid().optional(),
+      })
+      .refine((b) => b.type !== "HOME_VISIT" || !!b.addressId, { message: "Add the patient's address", path: ["addressId"] }),
   }),
   handler(async (req, res) => {
-    const { slotIds, ...rest } = req.body;
+    const { slotIds, type, addressId, ...rest } = req.body as { slotIds: string[]; type: "THERAPY_SESSION" | "HOME_VISIT"; addressId?: string; patientId: string; treatmentPlanId: string; patientPackageId?: string; notes?: string };
     // All-or-nothing: if any slot is taken the whole series is rejected.
     const list = await prisma.$transaction(async (tx) => {
+      const address = type === "HOME_VISIT" ? await tx.patientAddress.findUniqueOrThrow({ where: { id: addressId! } }) : null;
+      if (address && address.patientId !== rest.patientId) throw badRequest("Address belongs to another patient");
       const out = [];
-      for (const slotId of slotIds as string[]) out.push(await bookInTx(tx, { ...rest, slotId, type: "THERAPY_SESSION" }, req.user!.id));
+      for (const slotId of slotIds) {
+        if (type === "HOME_VISIT") {
+          const slot = await tx.therapistSlot.findUniqueOrThrow({ where: { id: slotId }, include: { therapist: true } });
+          if (!slot.therapist.isAvailableForHomeVisit) throw unprocessable("NO_HOME_VISITS", "This physiotherapist does not do home visits");
+        }
+        const a = await bookInTx(tx, { ...rest, slotId, type }, req.user!.id);
+        if (address) await tx.homeVisit.create({ data: { appointmentId: a.id, patientId: a.patientId, therapistId: a.therapistId, addressId: address.id, notes: rest.notes } });
+        out.push(a);
+      }
       return out;
     });
     for (const a of list) await afterBooked(a.id);

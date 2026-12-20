@@ -265,7 +265,9 @@ treatmentPlanRouter.get(
       include: { ...include, consultation: { include: { assessment: true } }, therapySessions: { orderBy: { sessionNumber: "asc" }, select: { id: true, sessionNumber: true, status: true, painBefore: true, painAfter: true, completedAt: true } } },
     });
     assertPatientAccess(req, plan.patientId);
-    ok(res, { ...plan, progress: await progressOf(plan.id, plan.prescribedSessions), visits: await planVisits(plan.id, plan.items) });
+    // A plan from a First Consultation held at the patient's home: its treatments are priced for home visits by default.
+    const atHome = plan.consultation ? !!(await prisma.homeVisit.findUnique({ where: { appointmentId: plan.consultation.appointmentId }, select: { id: true } })) : false;
+    ok(res, { ...plan, atHome, progress: await progressOf(plan.id, plan.prescribedSessions), visits: await planVisits(plan.id, plan.items) });
   }),
 );
 

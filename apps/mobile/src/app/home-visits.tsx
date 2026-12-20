@@ -27,7 +27,7 @@ interface Visit {
   patient: { id: string; patientCode: string; firstName: string; lastName: string | null; phone: string };
   therapist: { id: string; user: { name: string; phone: string } };
   address: { line1: string; line2: string | null; landmark: string | null; city: string; pincode: string; latitude: string | null; longitude: string | null };
-  appointment: { id: string; appointmentNo: string; startAt: string; endAt: string; status: string; therapySession?: { id: string; status: string } | null };
+  appointment: { id: string; appointmentNo: string; startAt: string; endAt: string; status: string; type?: string; therapySession?: { id: string; status: string } | null };
 }
 
 type Step = "en-route" | "check-in" | "check-out";
@@ -137,6 +137,8 @@ function VisitList() {
           const sessionId = session ? session.id : "";
           const sessionStatus = session ? session.status : "";
           const appointmentId = v.appointment.id;
+          // The patient's First Consultation held at home: diagnosis → treatment → price, as in the clinic.
+          const isConsultVisit = v.appointment.type === "INITIAL_CONSULTATION";
           const go = (action: Step) => step.mutate({ v, action, gps: assigned });
           const busy = step.isPending && step.variables?.v.id === v.id;
           return (
@@ -189,11 +191,11 @@ function VisitList() {
               {/* Once at the patient's home, the same treatment steps as a hub visit: start session → pain → therapies → complete. */}
               {mine && ["CHECKED_IN", "COMPLETED"].includes(v.status) ? (
                 <Button
-                  title={sessionStatus === "COMPLETED" ? "View session summary" : sessionStatus === "IN_PROGRESS" ? "Continue session" : sessionId ? "Start session" : "Open visit"}
+                  title={isConsultVisit ? "Write consultation" : sessionStatus === "COMPLETED" ? "View session summary" : sessionStatus === "IN_PROGRESS" ? "Continue session" : sessionId ? "Start session" : "Open visit"}
                   variant={sessionId && sessionStatus !== "COMPLETED" ? "gold" : "ghost"}
                   small={!sessionId || sessionStatus === "COMPLETED"}
                   icon="pulse-outline"
-                  onPress={() => (sessionId ? router.push({ pathname: "/session/[id]", params: { id: sessionId } }) : router.push({ pathname: "/appointment/[id]", params: { id: appointmentId } }))}
+                  onPress={() => (isConsultVisit ? router.push({ pathname: "/appointment/[id]", params: { id: appointmentId } }) : sessionId ? router.push({ pathname: "/session/[id]", params: { id: sessionId } }) : router.push({ pathname: "/appointment/[id]", params: { id: appointmentId } }))}
                   style={{ alignSelf: sessionId && sessionStatus !== "COMPLETED" ? "stretch" : "flex-start" }}
                 />
               ) : null}

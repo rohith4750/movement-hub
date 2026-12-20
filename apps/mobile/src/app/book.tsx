@@ -94,14 +94,29 @@ export default function Book() {
 
   const patientId = original.data?.patient.id ?? fixedPatient ?? patientChoice ?? "";
   const patient = usePatient(patientId || undefined);
-  const typeOptions = patient.data?.hasFirstConsultation ? TYPES.filter((t) => t.value !== "INITIAL_CONSULTATION") : TYPES;
-  const initialType = typeOptions.some((t) => t.value === params.type) ? (params.type as AppointmentType) : null;
+  const hadFirst = !!patient.data && !!patient.data.hasFirstConsultation;
+  // A patient who can't come to the hub (First Consultation at home) is treated by home visits: Home Visit comes first
+  // and is picked for them. The hub stays available.
+  const atHome = hadFirst && !!patient.data && !!patient.data.treatedAtHome;
+  // Before the First Consultation, a Home Visit is that consultation held at the patient's home.
+  const typeOptions = atHome
+    ? [
+        ...TYPES.filter((t) => t.value === "HOME_VISIT").map((t) => ({ ...t, hint: "This patient is treated at home" })),
+        ...TYPES.filter((t) => t.value !== "INITIAL_CONSULTATION" && t.value !== "HOME_VISIT"),
+      ]
+    : hadFirst
+      ? TYPES.filter((t) => t.value !== "INITIAL_CONSULTATION")
+      : TYPES.map((t) => (t.value === "HOME_VISIT" ? { ...t, hint: "First consultation at the patient's home" } : t));
+  const initialType = typeOptions.some((t) => t.value === params.type) ? (params.type as AppointmentType) : atHome ? "HOME_VISIT" : null;
   const typePicked = original.data?.type ?? typeChoice ?? initialType;
   const type: AppointmentType = typePicked ?? "INITIAL_CONSULTATION";
   const isConsult = type === "INITIAL_CONSULTATION";
+  // A home visit for a patient with no First Consultation yet IS their First Consultation, at home: slot → diagnosis →
+  // treatment → price, exactly as in the hub. After that, home visits are treatment under the plan.
+  const homeConsult = type === "HOME_VISIT" && !!patient.data && !hadFirst && !rescheduleId;
   // Hub and home visits are both treatment under a plan, with the same session steps.
-  const needsPlan = type === "THERAPY_SESSION" || type === "HOME_VISIT";
-  const usesPackage = type === "THERAPY_SESSION" || type === "HOME_VISIT";
+  const needsPlan = type === "THERAPY_SESSION" || (type === "HOME_VISIT" && !homeConsult);
+  const usesPackage = needsPlan;
   // Home visits are always planned ahead; a reschedule keeps the original's source.
   const walkIn = walkInChoice && !rescheduleId && type !== "HOME_VISIT";
 
@@ -123,7 +138,7 @@ export default function Book() {
   const planList = useMemo(() => plans.data ?? [], [plans.data]);
   const pkgList = useMemo(() => pkgs.data ?? [], [pkgs.data]);
   const addresses = useMemo(() => patient.data?.addresses ?? [], [patient.data]);
-  const planId = isConsult ? "" : planChoice ?? (planList.length === 1 ? planList[0].id : "");
+  const planId = isConsult || homeConsult ? "" : planChoice ?? (planList.length === 1 ? planList[0].id : "");
   const plan = planList.find((p) => p.id === planId);
   const packageId = !usesPackage ? "" : pkgChoice ?? (needsPlan && pkgList.length === 1 ? pkgList[0].id : "");
   const addressId = addressChoice ?? (addresses.find((a) => a.isDefault) ?? addresses[0])?.id ?? "";
@@ -177,7 +192,8 @@ export default function Book() {
 
   /* ─────────── Repeat weekly (therapy sessions) ─────────── */
 
-  const canRepeat = !rescheduleId && !walkIn && type === "THERAPY_SESSION" && !!planId;
+  // Hub sessions and home visits book a series the same way (weekly, or picked dates).
+  const canRepeat = !rescheduleId && !walkIn && (type === "THERAPY_SESSION" || type === "HOME_VISIT") && !homeConsult && !!planId;
   const repeating = canRepeat && mode !== "once" && !!slot;
   const slotParts = slot ? clinicParts(slot.startAt) : null;
   const days: Weekday[] = repeatDays ?? (slotParts ? [dayCode(slotParts.date)] : []);
@@ -244,11 +260,13 @@ export default function Book() {
           patientPackageId: packageId || undefined,
           slotIds: repeatSlotIds,
           notes: notes.trim() || undefined,
+          type,
+          ...(type === "HOME_VISIT" ? { addressId } : {}),
         });
         return list[0].id;
       }
       const base = { patientId, slotId: slot.id, treatmentPlanId: planId || undefined, patientPackageId: packageId || undefined, notes: notes.trim() || undefined };
-      if (type === "HOME_VISIT") return (await api.post<{ appointmentId: string }>("/home-visits", { ...base, addressId })).appointmentId;
+      if (type === "HOME_VISIT") return (await api.post<{ appointmentId: string }>("/home-visits", { ...base, addressId, ...(homeConsult ? { type: "INITIAL_CONSULTATION" } : {}) })).appointmentId;
       return (await api.post<{ id: string }>("/appointments", { ...base, type, source: walkIn ? "WALK_IN" : "SCHEDULED" })).id;
     },
     {
@@ -256,7 +274,7 @@ export default function Book() {
       // A First Consultation opens its consultation page (Diagnosis & treatment plan) and a reschedule goes back to the
       // visit; any other booking goes back to the patient's file (not to payment).
       onSuccess: (id) =>
-        rescheduleId || type === "INITIAL_CONSULTATION"
+        rescheduleId || type === "INITIAL_CONSULTATION" || homeConsult
           ? router.replace({ pathname: "/appointment/[id]", params: { id } })
           : router.dismissTo({ pathname: "/patient/[id]", params: { id: patientId } }),
       // Someone else took the time while we were confirming: show fresh times and go back a step.
@@ -425,28 +443,32 @@ export default function Book() {
         <Card>
           <H2>{label(type)} details</H2>
 
-            <Field label={`Treatment plan${needsPlan ? "" : " (optional)"}`} required={needsPlan} error={v.err("plan")}>
-              {plans.isLoading ? (
-                <Loading />
-              ) : (
-                <View style={{ gap: space.sm }}>
-                  {planList.length ? (
-                    <Chips
-                      value={planId}
-                      onChange={(v) => {
-                        setPlanChoice(v);
-                        setTherapistChoice(null);
-                        resetSlot();
-                      }}
-                      options={[...(needsPlan ? [] : [{ value: "", label: "None" }]), ...planList.map((p) => ({ value: p.id, label: `${p.title} · ${p.therapist.user.name}` }))]}
-                    />
-                  ) : (
-                    // One appointment, one plan: plans come only from the First Consultation.
-                    <Muted style={{ fontSize: 12 }}>No active treatment plan yet. It&apos;s created in the patient&apos;s First Consultation.</Muted>
-                  )}
-                </View>
-              )}
-            </Field>
+            {homeConsult ? (
+              <Muted>This is the patient&apos;s First Consultation, at home. After booking: diagnosis, treatment and price, as in the clinic.</Muted>
+            ) : (
+              <Field label={`Treatment plan${needsPlan ? "" : " (optional)"}`} required={needsPlan} error={v.err("plan")}>
+                {plans.isLoading ? (
+                  <Loading />
+                ) : (
+                  <View style={{ gap: space.sm }}>
+                    {planList.length ? (
+                      <Chips
+                        value={planId}
+                        onChange={(v) => {
+                          setPlanChoice(v);
+                          setTherapistChoice(null);
+                          resetSlot();
+                        }}
+                        options={[...(needsPlan ? [] : [{ value: "", label: "None" }]), ...planList.map((p) => ({ value: p.id, label: `${p.title} · ${p.therapist.user.name}` }))]}
+                      />
+                    ) : (
+                      // One appointment, one plan: plans come only from the First Consultation.
+                      <Muted style={{ fontSize: 12 }}>No active treatment plan yet. It&apos;s created in the patient&apos;s First Consultation.</Muted>
+                    )}
+                  </View>
+                )}
+              </Field>
+            )}
 
           {usesPackage && pkgList.length ? (
             <Field label="Payment">
@@ -616,7 +638,7 @@ export default function Book() {
           <KeyValue k="Patient" v={patient.data ? fullName(patient.data) : original.data ? fullName(original.data.patient) : "—"} />
           <KeyValue k="Visit" v={label(type)} />
           {!rescheduleId ? <KeyValue k="Source" v={walkIn ? "Walk-in (checked in on booking)" : "Booked ahead"} /> : null}
-          {!rescheduleId && !isConsult ? <KeyValue k="Plan" v={plan?.title ?? (needsPlan ? "Required" : "None")} /> : null}
+          {!rescheduleId && !isConsult && !homeConsult ? <KeyValue k="Plan" v={plan?.title ?? (needsPlan ? "Required" : "None")} /> : null}
           {type === "HOME_VISIT" && !rescheduleId ? <KeyValue k="Address" v={addresses.find((a) => a.id === addressId)?.line1 ?? "—"} /> : null}
           <KeyValue k="When" v={slot ? `${date(slot.startAt)}, ${time(slot.startAt)}` : "—"} />
           <KeyValue k="Physio" v={slot?.therapist ?? "—"} />
@@ -626,7 +648,7 @@ export default function Book() {
                 value={mode}
                 onChange={setMode}
                 options={[
-                  { value: "once", label: "One session" },
+                  { value: "once", label: "One visit" },
                   { value: "weekly", label: "Repeat weekly" },
                   { value: "dates", label: "Pick dates" },
                 ]}

@@ -15,7 +15,7 @@ const include = {
   patient: { select: { id: true, patientCode: true, firstName: true, lastName: true, phone: true } },
   therapist: { select: { id: true, user: { select: { name: true, phone: true } } } },
   address: true,
-  appointment: { select: { id: true, appointmentNo: true, startAt: true, endAt: true, status: true, therapySession: { select: { id: true, status: true } } } },
+  appointment: { select: { id: true, appointmentNo: true, startAt: true, endAt: true, status: true, type: true, therapySession: { select: { id: true, status: true } } } },
 } satisfies Prisma.HomeVisitInclude;
 
 /**
@@ -69,16 +69,20 @@ homeVisitRouter.post(
   "/",
   authorize("RECEPTIONIST", "ADMIN", "PATIENT"),
   validate({
-    body: z.object({
-      patientId: z.string().uuid().optional(),
-      slotId: z.string().uuid(),
-      addressId: z.string().uuid(),
-      // A home visit is treatment under a plan, like a therapy session in the hub: it gets the same session steps.
-      treatmentPlanId: z.string().uuid(),
-      patientPackageId: z.string().uuid().optional(),
-      distanceKm: z.number().nonnegative().optional(),
-      notes: z.string().optional(),
-    }),
+    body: z
+      .object({
+        patientId: z.string().uuid().optional(),
+        slotId: z.string().uuid(),
+        addressId: z.string().uuid(),
+        // INITIAL_CONSULTATION = the patient's First Consultation, held at home (diagnosis → treatment → price, as in the hub).
+        type: z.enum(["HOME_VISIT", "INITIAL_CONSULTATION"]).default("HOME_VISIT"),
+        treatmentPlanId: z.string().uuid().optional(),
+        patientPackageId: z.string().uuid().optional(),
+        distanceKm: z.number().nonnegative().optional(),
+        notes: z.string().optional(),
+      })
+      // A home treatment visit is under a plan, like a therapy session in the hub: it gets the same session steps.
+      .refine((b) => b.type === "INITIAL_CONSULTATION" || !!b.treatmentPlanId, { message: "Choose a treatment plan", path: ["treatmentPlanId"] }),
   }),
   handler(async (req, res) => {
     const patientId = scopePatient(req, req.body.patientId);
@@ -90,16 +94,13 @@ homeVisitRouter.post(
       if (!slot.therapist.isAvailableForHomeVisit) throw unprocessable("NO_HOME_VISITS", "This physiotherapist does not do home visits");
       const appt = await bookInTx(
         tx,
-        { patientId, slotId: req.body.slotId, type: "HOME_VISIT", treatmentPlanId: req.body.treatmentPlanId, patientPackageId: req.body.patientPackageId, notes: req.body.notes },
+        req.body.type === "INITIAL_CONSULTATION"
+          ? { patientId, slotId: req.body.slotId, type: "INITIAL_CONSULTATION", notes: req.body.notes }
+          : { patientId, slotId: req.body.slotId, type: "HOME_VISIT", treatmentPlanId: req.body.treatmentPlanId, patientPackageId: req.body.patientPackageId, notes: req.body.notes },
         req.user!.id,
       );
       const settings = await tx.hospitalSetting.findUnique({ where: { branchId: appt.branchId } });
       const travelCharge = req.body.distanceKm && settings ? settings.travelChargePerKm.mul(req.body.distanceKm).toDecimalPlaces(2) : 0;
-      if (req.body.treatmentPlanId) {
-        await tx.therapySession.create({
-          data: { appointmentId: appt.id, patientId, therapistId: appt.therapistId, treatmentPlanId: req.body.treatmentPlanId, patientPackageId: req.body.patientPackageId },
-        });
-      }
       return tx.homeVisit.create({
         data: { appointmentId: appt.id, patientId, therapistId: appt.therapistId, addressId: address.id, distanceKm: req.body.distanceKm, travelCharge, notes: req.body.notes },
         include,

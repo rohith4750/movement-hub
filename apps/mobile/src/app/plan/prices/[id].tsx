@@ -56,7 +56,8 @@ function PricesForm({ plan, listPrice, onDone }: { plan: Plan; listPrice: Map<st
     plan.items.map((i) => ({
       id: i.id,
       days: i.days ? String(i.days) : "",
-      place: i.place ?? "IN_HUB",
+      // A plan from a home First Consultation is priced for home visits unless set otherwise.
+      place: i.place ?? (plan.atHome ? "HOME" : "IN_HUB"),
       price: plain(i.price ?? listPrice.get(i.category)),
       discount: Number(i.discount ?? 0) > 0 ? plain(i.discount) : "",
       reason: i.discountReason ?? "",

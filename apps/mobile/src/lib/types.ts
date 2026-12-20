@@ -78,6 +78,8 @@ export interface PatientDetail {
   patientType?: PatientType;
   /** Already has a First Consultation (booked or held): booking no longer offers one. */
   hasFirstConsultation?: boolean;
+  /** Their First Consultation was at home: a patient who can't come to the hub, treated by home visits. */
+  treatedAtHome?: boolean;
   id: string;
   patientCode: string;
   firstName: string;
@@ -188,6 +190,8 @@ export interface PlanVisit {
 
 export interface PlanDetail extends TreatmentPlan {
   progress: PlanProgress;
+  /** The plan came from a First Consultation held at home: its treatments default to home visits. */
+  atHome?: boolean;
   /** Absent from an older API. */
   visits?: PlanVisit[];
   therapySessions: { id: string; sessionNumber: number | null; status: string; painBefore: number | null; painAfter: number | null; completedAt: string | null }[];

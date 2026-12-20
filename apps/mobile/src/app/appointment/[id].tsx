@@ -189,6 +189,7 @@ export default function AppointmentDetail() {
               <Ionicons name="medkit-outline" size={18} color={colors.gold700} />
               <Text style={{ flex: 1 }}>
                 {label(a.type)}
+                {isConsult && a.homeVisit ? " · at home" : ""}
                 {a.therapySession?.sessionNumber ? ` · Session #${a.therapySession.sessionNumber}` : ""}
               </Text>
               {a.source === "WALK_IN" ? <Badge status="WALK_IN" text="Walk-in" /> : null}
@@ -230,7 +231,7 @@ export default function AppointmentDetail() {
           ) : null}
 
           {/* A home visit with no plan keeps its own pain score and assessment for the day */}
-          {a.homeVisit && !treatsOnPlan && (canClinical || isFrontDesk) ? (
+          {a.homeVisit && !treatsOnPlan && !isConsult && (canClinical || isFrontDesk) ? (
             <VisitAssessmentCard
               homeVisitId={a.homeVisit.id}
               painScore={a.homeVisit.painScore ?? null}

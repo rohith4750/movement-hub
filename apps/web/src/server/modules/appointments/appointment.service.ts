@@ -64,6 +64,15 @@ export async function hasFirstConsultation(db: Prisma.TransactionClient | typeof
   return !!found;
 }
 
+/**
+ * A patient treated at home: their First Consultation was held at their home (it has a home-visit record). Some
+ * patients can't come to the hub, so their whole course is home visits.
+ */
+export async function treatedAtHome(db: Prisma.TransactionClient | typeof prisma, patientId: string) {
+  const found = await db.appointment.findFirst({ where: { patientId, type: "INITIAL_CONSULTATION", status: { notIn: NOT_HELD }, homeVisit: { isNot: null } }, select: { id: true } });
+  return !!found;
+}
+
 /** Core booking. Must run inside a transaction. */
 export async function bookInTx(tx: Prisma.TransactionClient, input: BookInput, bookedById: string) {
   const walkIn = input.source === "WALK_IN";
@@ -121,7 +130,8 @@ export async function bookInTx(tx: Prisma.TransactionClient, input: BookInput, b
   });
   await tx.therapistSlot.update({ where: { id: slot.id }, data: { status: "BOOKED" } });
 
-  if (input.type === "THERAPY_SESSION") {
+  // Hub sessions and home visits are both treatment under a plan: each gets a numbered therapy session.
+  if (input.type === "THERAPY_SESSION" || (input.type === "HOME_VISIT" && input.treatmentPlanId)) {
     const done = await tx.therapySession.count({ where: { treatmentPlanId: input.treatmentPlanId, status: { not: "CANCELLED" } } });
     await tx.therapySession.create({
       data: {
