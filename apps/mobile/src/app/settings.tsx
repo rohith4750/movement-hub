@@ -125,7 +125,7 @@ function SettingsForm() {
       <TopBar title="Hospital settings" onBack={() => goBack("/more")} />
       {q.isLoading ? (
         <Loading />
-      ) : q.error ? (
+      ) : q.error && !q.data ? (
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       ) : f && q.data ? (
         <>
@@ -230,7 +230,7 @@ function TreatmentPrices() {
         <Muted style={{ fontSize: 12 }}>The price of one session of each therapy. Package prices are worked out from these: the therapies chosen × the number of sessions.</Muted>
         {q.isLoading ? (
           <Loading />
-        ) : q.error ? (
+        ) : q.error && !q.data ? (
           <ErrorBox error={q.error} onRetry={() => q.refetch()} />
         ) : (
           rows.map((r) => {

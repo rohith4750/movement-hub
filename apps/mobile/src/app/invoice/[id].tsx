@@ -126,7 +126,7 @@ function InvoiceDetailScreen() {
       <TopBar title="Invoice" onBack={() => goBack("/billing")} />
       {q.isLoading ? (
         <Loading />
-      ) : q.error ? (
+      ) : q.error && !q.data ? (
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       ) : inv ? (
         <>

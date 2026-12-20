@@ -125,7 +125,7 @@ Book an appointment in this slot?${canBlock ? " (Cancel to block it instead)" : 
 
       {cal.isLoading ? (
         <Loading />
-      ) : cal.error ? (
+      ) : cal.error && !cal.data ? (
         <ErrorBox error={cal.error} onRetry={() => cal.refetch()} />
       ) : therapists.every((t) => t.slots.length === 0) ? (
         <Empty icon="grid-outline" title="No slots this day" message="The clinic may be closed, or no physio has added slots for this day yet (they add them under My slots)." />

@@ -6,12 +6,13 @@ import { Pressable, StyleSheet, View } from "react-native";
 import { PressScale, Reveal } from "@/components/motion";
 import { AttendanceCard } from "@/components/attendance-card";
 import { chargeText } from "@/components/visit-charge";
+import { PLACE_TEXT, PlaceTag, visitPlace } from "@/components/visit-place";
 import { Badge, BrandHeader, Button, Caption, Card, Chips, Empty, ErrorBox, Muted, Row, Screen, SkeletonCards, Text } from "@/components/ui";
 import { useAuth } from "@/lib/auth";
 import { addDays, date, fullName, greeting, label, time, today } from "@/lib/format";
 import { appointmentsOnOptions, patientListOptions, patientOptions, sessionOptions, useAppointmentsOn } from "@/lib/queries";
 import type { Appointment } from "@/lib/types";
-import { colors, compact, radius, shadow, space } from "@/theme";
+import { colors, compact, placeColors, radius, shadow, space } from "@/theme";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 type Step = { label: string; icon: IconName; go: () => void };
@@ -25,7 +26,7 @@ const REFRESH_MS = 60_000; // the front desk checks patients in: the list follow
  */
 function nextStep(a: Appointment, myTherapistId: string | null): Step {
   const openVisit: Step = {
-    label: a.type === "HOME_VISIT" ? "Open home visit" : "Open visit",
+    label: "Open visit",
     icon: "open-outline",
     go: () => router.push({ pathname: "/appointment/[id]", params: { id: a.id } }),
   };
@@ -43,11 +44,14 @@ function nextStep(a: Appointment, myTherapistId: string | null): Step {
   return openVisit;
 }
 
-/** "Session 3 · ₹600" / "Home visit · Session 2" / "First consultation": one line on a 360 dp phone. */
+/**
+ * "Session 3 · ₹600" / "Initial consultation": one line on a 360 dp phone. A treatment visit reads the same in the
+ * hub and at home: where it is shows in its Hub / Home tag.
+ */
 function kindLine(a: Appointment) {
   const n = a.therapySession ? a.therapySession.sessionNumber : null;
   const amount = chargeText(a.charge);
-  const kind = n ? (a.type === "THERAPY_SESSION" ? `Session ${n}` : `${label(a.type)} · Session ${n}`) : label(a.type);
+  const kind = n ? `Session ${n}` : label(a.type);
   return `${kind}${amount ? ` · ${amount}` : ""}`;
 }
 
@@ -127,7 +131,7 @@ export function TherapistHome() {
 
       {q.isLoading ? (
         <SkeletonCards />
-      ) : q.error ? (
+      ) : q.error && !q.data ? (
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       ) : all.length === 0 ? (
         <Card>
@@ -183,7 +187,10 @@ function HeroCard({ a, step, heading, showPhysio }: { a: Appointment; step: Step
   return (
     <View style={styles.hero}>
       <Row style={{ justifyContent: "space-between" }}>
-        <Caption style={{ color: colors.gold300 }}>{heading}</Caption>
+        <Row gap={space.sm}>
+          <Caption style={{ color: colors.gold300 }}>{heading}</Caption>
+          <PlaceTag place={visitPlace(a)} />
+        </Row>
         {arrived ? <Badge status="CHECKED_IN" text="Arrived" /> : a.source === "WALK_IN" ? <Badge status="WALK_IN" text="Walk-in" /> : null}
       </Row>
       <Text weight="bold" style={{ color: colors.white, fontSize: 21, letterSpacing: -0.3 }} numberOfLines={2}>{fullName(a.patient)}</Text>
@@ -221,16 +228,20 @@ function HeroCard({ a, step, heading, showPhysio }: { a: Appointment; step: Step
 function UpcomingCard({ a, step, showPhysio }: { a: Appointment; step: Step; showPhysio: boolean }) {
   const arrived = a.status === "CHECKED_IN";
   const busy = a.status === "IN_PROGRESS";
+  const place = visitPlace(a);
   return (
     <PressScale
       onPress={step.go}
       scaleTo={0.97}
       accessibilityRole="button"
-      accessibilityLabel={`${time(a.startAt)}, ${fullName(a.patient)}. ${step.label}`}
-      style={styles.card}
+      accessibilityLabel={`${time(a.startAt)}, ${place === "home" ? "home visit" : "at the hub"}, ${fullName(a.patient)}. ${step.label}`}
+      style={[styles.card, { borderLeftWidth: 4, borderLeftColor: placeColors[place].stripe }]}
     >
       <Row style={{ justifyContent: "space-between" }}>
-        <Text weight="bold" style={{ color: colors.navy700, fontSize: 15 }}>{time(a.startAt)}</Text>
+        <Row gap={space.sm}>
+          <Text weight="bold" style={{ color: colors.navy700, fontSize: 15 }}>{time(a.startAt)}</Text>
+          <PlaceTag place={place} />
+        </Row>
         {arrived ? <Badge status="CHECKED_IN" text="Arrived" /> : busy ? <Badge status="IN_PROGRESS" text="In progress" /> : a.source === "WALK_IN" ? <Badge status="WALK_IN" text="Walk-in" /> : null}
       </Row>
       <Text weight="bold" style={{ fontSize: 16 }} numberOfLines={2}>{fullName(a.patient)}</Text>
@@ -255,13 +266,13 @@ function FinishedRow({ a, first, step }: { a: Appointment; first: boolean; step:
       scaleTo={0.98}
       dim
       accessibilityRole="button"
-      accessibilityLabel={`${time(a.startAt)}, ${fullName(a.patient)}, ${label(a.status)}`}
+      accessibilityLabel={`${time(a.startAt)}, ${PLACE_TEXT[visitPlace(a)]}, ${fullName(a.patient)}, ${label(a.status)}`}
       style={[styles.finishedRow, !first && styles.rowDivider]}
     >
       <Ionicons name={done ? "checkmark-circle" : "close-circle"} size={22} color={done ? colors.success : colors.muted} />
       <View style={{ flex: 1, gap: 1 }}>
         <Text weight="semibold" style={{ fontSize: 14 }} numberOfLines={2}>{fullName(a.patient)}</Text>
-        <Muted style={{ fontSize: 12 }}>{time(a.startAt)} · {label(a.status)}</Muted>
+        <Muted style={{ fontSize: 12 }}>{time(a.startAt)} · {PLACE_TEXT[visitPlace(a)]} · {label(a.status)}</Muted>
       </View>
       <Ionicons name="chevron-forward" size={16} color={colors.muted} />
     </PressScale>

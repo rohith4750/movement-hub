@@ -1,6 +1,6 @@
 import { Router, type Request } from "../../router";
 import { z } from "zod";
-import { prisma, type Prisma } from "@movement-hub/database";
+import { prisma, type HomeVisitStatus, type Prisma } from "@movement-hub/database";
 import { created, handler, idParam, meta, ok, paginationQuery, paging, q } from "../../lib/http";
 import { audit } from "../../lib/audit";
 import { conflict, forbidden, unprocessable } from "../../lib/http-error";
@@ -103,6 +103,26 @@ therapySessionRouter.get(
   }),
 );
 
+/**
+ * A home visit follows its therapy session, so the physio runs it exactly like a hub visit (Start session → Complete)
+ * and the Home visits list stays right: starting the session checks the visit in, completing it finishes the visit.
+ * No GPS position is added here (the session screen doesn't ask for one); a GPS check-in made earlier on the Home
+ * visits screen is kept. Does nothing for a hub visit.
+ */
+async function followSession(req: Request, tx: Prisma.TransactionClient, appointmentId: string, to: "CHECKED_IN" | "COMPLETED") {
+  const hv = await tx.homeVisit.findUnique({ where: { appointmentId }, select: { id: true, status: true, checkInAt: true } });
+  if (!hv) return;
+  const from: HomeVisitStatus[] = to === "CHECKED_IN" ? ["SCHEDULED", "EN_ROUTE"] : ["SCHEDULED", "EN_ROUTE", "CHECKED_IN"];
+  if (!from.includes(hv.status)) return;
+  const now = new Date();
+  // The status is checked again as the row is written, so a GPS check-out saved at the same moment is never overwritten.
+  const { count } = await tx.homeVisit.updateMany({
+    where: { id: hv.id, status: { in: from } },
+    data: { status: to, checkInAt: hv.checkInAt ?? now, ...(to === "COMPLETED" ? { checkOutAt: now } : {}) },
+  });
+  if (count) await audit(req, "UPDATE", "HomeVisit", hv.id, { status: hv.status }, { status: to, by: "therapy session", gpsRecorded: false }, tx);
+}
+
 therapySessionRouter.post(
   "/:id/start",
   authorize("PHYSIOTHERAPIST"),
@@ -118,6 +138,7 @@ therapySessionRouter.post(
       const appt = await tx.appointment.findUniqueOrThrow({ where: { id: s.appointmentId } });
       if (appt.status === "SCHEDULED" || appt.status === "CONFIRMED") await transition(tx, appt.id, "CHECKED_IN", req.user!.id, "Auto check-in at session start", { checkedInAt: new Date() });
       await transition(tx, appt.id, "IN_PROGRESS", req.user!.id);
+      await followSession(req, tx, appt.id, "CHECKED_IN");
       return tx.therapySession.update({ where: { id: s.id }, data: { status: "IN_PROGRESS", painBefore: req.body.painBefore, startedAt: new Date(), ...cover }, include });
     });
     ok(res, updated);
@@ -188,6 +209,7 @@ therapySessionRouter.post(
       const appt = await tx.appointment.findUniqueOrThrow({ where: { id: s.appointmentId } });
       if (appt.status === "SCHEDULED" || appt.status === "CONFIRMED") await transition(tx, appt.id, "CHECKED_IN", req.user!.id, "Auto check-in");
       await transition(tx, appt.id, "COMPLETED", req.user!.id, undefined, { completedAt: new Date() });
+      await followSession(req, tx, appt.id, "COMPLETED");
       if (exercises.length) await tx.sessionExercise.createMany({ data: exercises.map((e: z.infer<typeof exercise>) => ({ ...e, therapySessionId: s.id })) });
       const session = await tx.therapySession.update({
         where: { id: s.id },

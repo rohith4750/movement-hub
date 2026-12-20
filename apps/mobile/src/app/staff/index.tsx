@@ -59,7 +59,7 @@ function StaffList() {
       <ErrorBox error={remove.error} />
       {q.isLoading ? (
         <Loading />
-      ) : q.error ? (
+      ) : q.error && !q.data ? (
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       ) : rows.length === 0 ? (
         <Empty icon="people-outline" title="No staff" />

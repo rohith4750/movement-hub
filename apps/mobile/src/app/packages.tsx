@@ -92,7 +92,7 @@ function PackagesScreen() {
       <SectionTitle>Catalogue</SectionTitle>
       {catalogue.isLoading ? (
         <Loading />
-      ) : catalogue.error ? (
+      ) : catalogue.error && !catalogue.data ? (
         <ErrorBox error={catalogue.error} onRetry={() => catalogue.refetch()} />
       ) : !catalogue.data?.length ? (
         <Empty icon="pricetags-outline" title="No packages yet" message={isAdmin ? "Tap “New package” to create one." : undefined} />
@@ -134,7 +134,7 @@ function PackagesScreen() {
       />
       {sold.isLoading ? (
         <Loading />
-      ) : sold.error ? (
+      ) : sold.error && !sold.data ? (
         <ErrorBox error={sold.error} onRetry={() => sold.refetch()} />
       ) : !sold.items.length ? (
         <Empty icon="pricetags-outline" title="No packages in this list" />

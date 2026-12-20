@@ -82,7 +82,7 @@ export function DailyProgressCard({ planId, canRecord, therapies = [], title = "
 
       {q.isLoading ? (
         <Loading />
-      ) : q.error ? (
+      ) : q.error && !q.data ? (
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       ) : days.length === 0 ? (
         <Muted>No progress yet.</Muted>

@@ -95,7 +95,7 @@ function TherapistDetailScreen() {
       <TopBar title="Physiotherapist" onBack={() => goBack("/therapists")} />
       {q.isLoading ? (
         <Loading />
-      ) : q.error ? (
+      ) : q.error && !q.data ? (
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       ) : t ? (
         <>
@@ -155,7 +155,7 @@ function TherapistDetailScreen() {
               <Card>
                 {leaves.isLoading ? (
                   <Loading />
-                ) : leaves.error ? (
+                ) : leaves.error && !leaves.data ? (
                   <ErrorBox error={leaves.error} onRetry={() => leaves.refetch()} />
                 ) : !leaves.data?.length ? (
                   <Muted>No leave recorded.</Muted>

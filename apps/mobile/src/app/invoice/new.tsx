@@ -271,7 +271,7 @@ function NewInvoiceForm({ initial }: { initial?: InvoiceDetail }) {
             {patientError ? <FieldError>{patientError}</FieldError> : null}
             {patients.isLoading ? (
               <Loading />
-            ) : patients.error ? (
+            ) : patients.error && !patients.data ? (
               <ErrorBox error={patients.error} onRetry={() => patients.refetch()} />
             ) : (
               (patients.data?.data ?? []).map((p) => (
@@ -403,7 +403,7 @@ function NewInvoiceForm({ initial }: { initial?: InvoiceDetail }) {
           <Muted>The GST total appears once the patient and items are filled in.</Muted>
         ) : preview.isLoading ? (
           <Loading />
-        ) : preview.error ? (
+        ) : preview.error && !preview.data ? (
           <ErrorBox error={preview.error} onRetry={() => preview.refetch()} />
         ) : preview.data ? (
           <>

@@ -136,6 +136,9 @@ function VisitList() {
           const session = v.appointment.therapySession ?? null;
           const sessionId = session ? session.id : "";
           const sessionStatus = session ? session.status : "";
+          // As in the hub, completing the visit's session finishes the visit (the server marks it done), so there is no
+          // separate check-out while the session is open: checking out first would leave the session stuck half done.
+          const sessionOpen = !!sessionId && sessionStatus !== "COMPLETED";
           const appointmentId = v.appointment.id;
           // The patient's First Consultation held at home: diagnosis → treatment → price, as in the clinic.
           const isConsultVisit = v.appointment.type === "INITIAL_CONSULTATION";
@@ -183,9 +186,10 @@ function VisitList() {
                   {["SCHEDULED", "EN_ROUTE"].includes(v.status) ? (
                     <Button title={assigned ? "Check in (with GPS)" : "Mark checked in"} variant="gold" icon="navigate-outline" onPress={() => go("check-in")} loading={busy && step.variables?.action === "check-in"} disabled={step.isPending} />
                   ) : null}
-                  {v.status === "CHECKED_IN" ? (
+                  {v.status === "CHECKED_IN" && !sessionOpen ? (
                     <Button title={assigned ? "Check out & complete (with GPS)" : "Mark completed"} icon="checkmark-done-outline" onPress={() => go("check-out")} loading={busy} disabled={step.isPending} />
                   ) : null}
+                  {v.status === "CHECKED_IN" && sessionOpen ? <Muted style={{ fontSize: 12 }}>Complete the session to finish this visit.</Muted> : null}
                 </View>
               ) : null}
               {/* Once at the patient's home, the same treatment steps as a hub visit: start session → pain → therapies → complete. */}

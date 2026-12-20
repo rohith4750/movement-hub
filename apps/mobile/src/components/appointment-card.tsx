@@ -5,27 +5,34 @@ import { fullName, label, time } from "@/lib/format";
 import type { Appointment } from "@/lib/types";
 import { colors, compact, radius, shadow, space } from "@/theme";
 import { Avatar, Badge, Muted, Row, Text } from "./ui";
+import { PLACE_TEXT, PlaceTag, visitPlace } from "./visit-place";
 
-/** One appointment in a staff list: patient, time and visit type, physio, status. */
+/** One appointment in a staff list: patient, where (Hub / Home), time and visit type, physio, status. */
 export function AppointmentCard({ a, showTherapist = true }: { a: Appointment; showTherapist?: boolean }) {
+  const place = visitPlace(a);
+  const sessionNo = a.therapySession ? a.therapySession.sessionNumber : null;
   return (
     <Pressable
       onPress={() => router.push({ pathname: "/appointment/[id]", params: { id: a.id } })}
       accessibilityRole="button"
-      accessibilityLabel={`${time(a.startAt)}, ${fullName(a.patient)}, ${label(a.type)}, ${label(a.status)}`}
+      accessibilityLabel={`${time(a.startAt)}, ${PLACE_TEXT[place]}, ${fullName(a.patient)}, ${label(a.type)}, ${label(a.status)}`}
       style={({ pressed }) => [styles.card, pressed && { opacity: 0.9 }]}
     >
       <Avatar name={fullName(a.patient)} size={compact ? 40 : 46} />
       <View style={{ flex: 1, gap: 2 }}>
+        {/* Where the visit is (Hub / Home) leads the first line, which has room for it on a 360 dp phone. */}
         <Row style={{ justifyContent: "space-between" }}>
-          <Text weight="bold" style={{ fontSize: 12, color: colors.navy700 }}>{a.patient.patientCode}</Text>
+          <Row gap={6}>
+            <PlaceTag place={place} />
+            <Text weight="bold" style={{ fontSize: 12, color: colors.navy700 }}>{a.patient.patientCode}</Text>
+          </Row>
           <Badge status={a.status} />
         </Row>
         <Text weight="semibold" style={{ fontSize: 15 }} numberOfLines={2}>{fullName(a.patient)}</Text>
         <Row gap={6}>
+          {/* A treatment visit reads the same in the hub and at home ("Session #3"): the tag says where. */}
           <Muted numberOfLines={1} style={{ flex: 1, fontSize: 12 }}>
-            {time(a.startAt)} · {label(a.type)}
-            {a.therapySession?.sessionNumber ? ` · #${a.therapySession.sessionNumber}` : ""}
+            {time(a.startAt)} · {sessionNo ? `Session #${sessionNo}` : label(a.type)}
           </Muted>
           {a.source === "WALK_IN" ? <Badge status="WALK_IN" text="Walk-in" /> : null}
         </Row>

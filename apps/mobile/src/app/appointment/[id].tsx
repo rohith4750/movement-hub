@@ -291,7 +291,7 @@ export default function AppointmentDetail() {
               ) : null}
               {consult.isLoading ? (
                 <Loading />
-              ) : consult.error ? (
+              ) : consult.error && !consult.data ? (
                 <ErrorBox error={consult.error} onRetry={() => consult.refetch()} />
               ) : consult.data ? (
                 <>
@@ -376,7 +376,7 @@ export default function AppointmentDetail() {
           <Sheet open={historyOpen} onClose={() => setHistoryOpen(false)} title="Consultation history">
             {history.isLoading ? (
               <Loading />
-            ) : history.error ? (
+            ) : history.error && !history.data ? (
               <ErrorBox error={history.error} onRetry={() => history.refetch()} />
             ) : !history.data?.length ? (
               <Muted>No changes recorded yet.</Muted>

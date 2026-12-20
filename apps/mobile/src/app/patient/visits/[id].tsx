@@ -36,7 +36,7 @@ export default function PatientVisits() {
       {patient.data ? <Text weight="bold" style={{ fontSize: 18 }} numberOfLines={2}>{fullName(patient.data)}</Text> : null}
       {q.isLoading ? (
         <Loading />
-      ) : q.error ? (
+      ) : q.error && !q.data ? (
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       ) : !all.length ? (
         <Empty icon="calendar-outline" title="No visits yet" message="Book an appointment from the patient file." />

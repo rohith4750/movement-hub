@@ -126,7 +126,7 @@ export default function SessionScreen() {
       <TopBar title="Therapy session" onBack={back} />
       {q.isLoading ? (
         <Loading />
-      ) : q.error ? (
+      ) : q.error && !q.data ? (
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       ) : s ? (
         <>

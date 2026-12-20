@@ -124,7 +124,7 @@ export default function Profile() {
 
       {me.isLoading ? (
         <Loading />
-      ) : me.error ? (
+      ) : me.error && !me.data ? (
         <ErrorBox error={me.error} onRetry={() => me.refetch()} />
       ) : me.data ? (
         <Card>

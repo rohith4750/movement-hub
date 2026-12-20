@@ -65,7 +65,7 @@ function ClinicToday() {
       {/* Day stats */}
       {dash.isLoading ? (
         <Loading />
-      ) : dash.error ? (
+      ) : dash.error && !dash.data ? (
         <ErrorBox error={dash.error} onRetry={() => dash.refetch()} />
       ) : dash.data ? (
         <View style={styles.grid}>
@@ -125,7 +125,7 @@ function ClinicToday() {
         </Row>
         {todays.isLoading ? (
           <Loading />
-        ) : todays.error ? (
+        ) : todays.error && !todays.data ? (
           <ErrorBox error={todays.error} onRetry={() => todays.refetch()} />
         ) : upcoming.length === 0 ? (
           <Card>

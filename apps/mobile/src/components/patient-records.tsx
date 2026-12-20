@@ -65,7 +65,7 @@ export function RecordsCard({ patientId, canWrite }: { patientId: string; canWri
       ) : null}
       {q.isLoading ? (
         <Loading />
-      ) : q.error ? (
+      ) : q.error && !q.data ? (
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       ) : !notes.length ? (
         <Muted>No notes yet.</Muted>
@@ -101,7 +101,7 @@ export function DiagnosisCard({ patientId }: { patientId: string }) {
       <H2>Diagnosis</H2>
       {q.isLoading ? (
         <Loading />
-      ) : q.error ? (
+      ) : q.error && !q.data ? (
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       ) : !rows.length ? (
         <Muted>No diagnosis yet. It is written in the patient&apos;s First Consultation.</Muted>

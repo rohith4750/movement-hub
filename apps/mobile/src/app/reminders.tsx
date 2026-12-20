@@ -91,7 +91,7 @@ function Reminders() {
       {send.error || undo.error ? <ErrorBox error={send.error ?? undo.error} /> : null}
       {q.isLoading ? (
         <SkeletonCards count={4} />
-      ) : q.error ? (
+      ) : q.error && !q.data ? (
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       ) : items.length === 0 ? (
         <Empty icon="calendar-outline" title={`No visits ${day}`} message="Nothing to remind." />

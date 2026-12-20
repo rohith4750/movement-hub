@@ -93,7 +93,7 @@ export default function PlanScreen() {
       <TopBar title="Treatment plan" onBack={() => goBack("/treatment-plans")} />
       {q.isLoading ? (
         <Loading />
-      ) : q.error ? (
+      ) : q.error && !q.data ? (
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       ) : p ? (
         <>

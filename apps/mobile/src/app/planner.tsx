@@ -131,7 +131,7 @@ function PlannerScreen() {
 
       {q.isLoading ? (
         <Loading label="Building the plan…" />
-      ) : q.error ? (
+      ) : q.error && !q.data ? (
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       ) : data ? (
         <>

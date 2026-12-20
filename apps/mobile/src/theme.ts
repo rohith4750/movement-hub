@@ -81,6 +81,15 @@ export const shadowStrong = {
   elevation: 6,
 };
 
+/**
+ * Where a visit happens, so a physio sees at a glance whether they go to the hub or to the patient's home
+ * (the Hub / Home tags and the card's left edge, see components/visit-place.tsx). Both pass 4.5:1 on their tint.
+ */
+export const placeColors = {
+  hub: { fg: "#1D4B93", bg: "#E6EEF9", stripe: colors.navy500 },
+  home: { fg: "#0F766E", bg: "#CCFBF1", stripe: "#0D9488" },
+};
+
 /** Status → badge colours (mirrors the web StatusBadge). */
 export const statusColors: Record<string, { bg: string; fg: string }> = {
   SCHEDULED: { bg: colors.navy50, fg: colors.navy600 },

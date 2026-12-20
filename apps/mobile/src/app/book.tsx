@@ -548,7 +548,7 @@ export default function Book() {
           <SlotLegend />
           {avail.isLoading ? (
             <Loading />
-          ) : avail.error ? (
+          ) : avail.error && !avail.data ? (
             <ErrorBox error={avail.error} onRetry={() => avail.refetch()} />
           ) : freeCount === 0 ? (
             <Empty
@@ -645,7 +645,7 @@ export default function Book() {
                   <Muted style={{ fontSize: 12 }}>Each date starts at {time(slot.startAt)} with {slot.therapist}. Tap another time to change it for that date, or tap the date on the calendar again to remove it.</Muted>
                   {!picked.length ? (
                     <Muted style={{ fontSize: 12, color: colors.warning }}>Pick at least one date.</Muted>
-                  ) : preview.error ? (
+                  ) : preview.error && !preview.data ? (
                     <ErrorBox error={preview.error} onRetry={() => preview.refetch()} />
                   ) : (
                     <View style={{ gap: space.md }}>
@@ -719,7 +719,7 @@ export default function Book() {
                     <Muted style={{ fontSize: 12, color: colors.warning }}>Pick at least one day.</Muted>
                   ) : preview.isLoading ? (
                     <Loading label="Checking dates…" />
-                  ) : preview.error ? (
+                  ) : preview.error && !preview.data ? (
                     <ErrorBox error={preview.error} onRetry={() => preview.refetch()} />
                   ) : preview.data ? (
                     <View style={{ gap: 4 }}>

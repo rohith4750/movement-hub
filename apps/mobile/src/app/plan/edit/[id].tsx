@@ -29,7 +29,7 @@ function EditPlan() {
       <TopBar title="Edit treatment plan" onBack={() => goBack({ pathname: "/plan/[id]", params: { id } })} />
       {q.isLoading ? (
         <Loading />
-      ) : q.error ? (
+      ) : q.error && !q.data ? (
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       ) : p ? (
         closed ? (

@@ -46,7 +46,7 @@ export default function ProgressScreen() {
       <TopBar title="Patient Records" onBack={back} />
       {loading ? (
         <Loading />
-      ) : patient.error ? (
+      ) : patient.error && !patient.data ? (
         <ErrorBox error={patient.error} onRetry={() => patient.refetch()} />
       ) : (
         <>

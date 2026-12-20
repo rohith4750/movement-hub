@@ -212,7 +212,7 @@ function SellPackageForm({ patientId, patientName, open, onClose }: SellPackageS
         <Field label="Package" required error={v.err("packageId")}>
           {pkgs.isLoading ? (
             <Loading />
-          ) : pkgs.error ? (
+          ) : pkgs.error && !pkgs.data ? (
             <ErrorBox error={pkgs.error} onRetry={() => pkgs.refetch()} />
           ) : !pkgs.data?.length ? (
             <Muted>No packages are on sale. An admin can add them on the Packages screen.</Muted>
@@ -295,7 +295,7 @@ export function TrendCard({ patientId }: { patientId: string }) {
     <Card>
       {q.isLoading ? (
         <Loading />
-      ) : q.error ? (
+      ) : q.error && !q.data ? (
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       ) : (
         <Row gap={space.md}>
@@ -324,7 +324,7 @@ export function PainProgressCard({ patientId }: { patientId: string }) {
       <H2>Pain charts</H2>
       {q.isLoading ? (
         <Loading />
-      ) : q.error ? (
+      ) : q.error && !q.data ? (
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       ) : p ? (
         <>

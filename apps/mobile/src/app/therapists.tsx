@@ -52,7 +52,7 @@ function Therapists() {
       ) : null}
       {q.isLoading ? (
         <Loading />
-      ) : q.error ? (
+      ) : q.error && !q.data ? (
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       ) : !q.data?.length ? (
         <Empty icon="medkit-outline" title="No physiotherapists yet" />

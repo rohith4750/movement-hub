@@ -144,7 +144,7 @@ function SlotsScreen() {
       <SectionTitle>{date(`${day}T06:00:00Z`)}</SectionTitle>
       {q.isLoading ? (
         <Loading />
-      ) : q.error ? (
+      ) : q.error && !q.data ? (
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       ) : !slots.length ? (
         <Empty icon="time-outline" title="No slots" message={canEdit && !past ? "Tap Add slot to open times for this day." : undefined} />

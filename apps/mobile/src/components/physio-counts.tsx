@@ -72,7 +72,7 @@ export function PhysioCountsCard({ therapistId }: { therapistId: string }) {
       <Chips value={which} onChange={setWhich} options={[{ value: "this", label: "This month" }, { value: "last", label: "Last month" }]} />
       {q.isLoading ? (
         <Loading />
-      ) : q.error ? (
+      ) : q.error && !q.data ? (
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       ) : (
         <>
