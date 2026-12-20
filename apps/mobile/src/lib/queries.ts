@@ -259,24 +259,6 @@ export function useFinanceAnalytics(range: DateRange, therapistId?: string, enab
   });
 }
 
-/* ─────────────── Patient attendance (regular sessions) ─────────────── */
-
-export type SessionMark = "PRESENT" | "ABSENT" | "CANCELLED" | "NOT_MARKED" | "UPCOMING";
-export type AttendanceTotals = { present: number; absent: number; cancelled: number; notMarked: number; upcoming: number; rate: number | null };
-export type PatientAttendanceVisit = { id: string; date: string; startAt: string; type: string; status: string; mark: SessionMark; sessionNumber: number | null; therapist: string; inActivePlan: boolean };
-export type PatientAttendance = {
-  overall: AttendanceTotals;
-  plan: (AttendanceTotals & { id: string; title: string; prescribedSessions: number }) | null;
-  absentInARow: number;
-  lastPresent: string | null;
-  visits: PatientAttendanceVisit[];
-};
-
-/** Did the patient come to their therapy sessions and home visits? Newest first. */
-export function usePatientAttendance(patientId: string | undefined) {
-  return useQuery({ queryKey: qk.patientAttendance(patientId ?? ""), queryFn: () => api.get<PatientAttendance>(`/patients/${patientId}/attendance`), enabled: !!patientId });
-}
-
 /* ─────────────── What a visit costs ─────────────── */
 
 /** The amount charged for one visit (staff only). */

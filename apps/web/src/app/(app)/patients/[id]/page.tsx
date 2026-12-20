@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { use, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarCheck2, CalendarPlus, PackagePlus, Trash2 } from "lucide-react";
+import { CalendarPlus, PackagePlus, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { ConfirmDelete, Empty, ErrorText, Field, Modal, PageHeader, Spinner, Stat, StatusBadge } from "@/components/ui";
 import { MuiRadio, MuiSelect } from "@/components/mui-controls";
@@ -86,7 +86,6 @@ export default function PatientDetailPage({ params }: { params: Promise<{ id: st
         subtitle={`${d.patientCode} · ${d.patientType === "WALK_IN" ? "Walk-in" : "Regular"} · ${label(d.gender)}${age !== null ? ` · ${age} yrs` : ""} · ${d.phone}`}
         actions={
           <>
-            <Link href={`/patients/${id}/attendance`} className="btn-ghost"><CalendarCheck2 size={16} /> Attendance</Link>
             {hasRole(user, "ADMIN") && <button className="btn-ghost text-rose-600" onClick={() => { remove.reset(); setDeleting(true); }}><Trash2 size={16} /> Delete</button>}
             {hasRole(user, "RECEPTIONIST", "ADMIN") && <button className="btn-ghost" onClick={() => setBuying(true)}><PackagePlus size={16} /> Sell package</button>}
             {hasRole(user, "RECEPTIONIST", "ADMIN") && <Link href={`/appointments/book?patientId=${id}`} className="btn-primary"><CalendarPlus size={16} /> Book appointment</Link>}

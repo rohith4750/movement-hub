@@ -7,11 +7,7 @@ import { PressScale, Reveal } from "@/components/motion";
 import { AttendanceCard } from "@/components/attendance-card";
 import { chargeText } from "@/components/visit-charge";
 import { Badge, BrandHeader, Button, Caption, Card, Chips, Empty, ErrorBox, Muted, Row, Screen, SkeletonCards, Text } from "@/components/ui";
-import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { confirm } from "@/lib/confirm";
-import { qk } from "@/lib/query-keys";
-import { useAction } from "@/lib/refresh";
 import { addDays, date, fullName, greeting, label, time, today } from "@/lib/format";
 import { appointmentsOnOptions, patientListOptions, patientOptions, sessionOptions, useAppointmentsOn } from "@/lib/queries";
 import type { Appointment } from "@/lib/types";
@@ -21,7 +17,6 @@ type IconName = ComponentProps<typeof Ionicons>["name"];
 type Step = { label: string; icon: IconName; go: () => void };
 
 const ACTIVE = ["SCHEDULED", "CONFIRMED", "CHECKED_IN", "IN_PROGRESS"];
-const REGULAR = ["THERAPY_SESSION", "HOME_VISIT"]; // the sessions whose attendance is marked from the card
 const REFRESH_MS = 60_000; // the front desk checks patients in: the list follows without a pull-to-refresh
 
 /**
@@ -121,7 +116,7 @@ export function TherapistHome() {
         </Card>
       ) : (
         <>
-          {hero ? <HeroCard a={hero} step={nextStep(hero, myTherapistId)} heading={hero.status === "IN_PROGRESS" ? "With you now" : day === "today" ? "Next patient" : "First patient"} showPhysio={everyone} canMark={day === "today"} /> : null}
+          {hero ? <HeroCard a={hero} step={nextStep(hero, myTherapistId)} heading={hero.status === "IN_PROGRESS" ? "With you now" : day === "today" ? "Next patient" : "First patient"} showPhysio={everyone} /> : null}
 
           {todo.length === 0 ? (
             <Card>
@@ -134,7 +129,7 @@ export function TherapistHome() {
               <Text weight="bold" style={styles.heading}>Coming up ({later.length})</Text>
               {later.map((a, i) => (
                 <Reveal key={a.id} index={i + 1}>
-                  <UpcomingCard a={a} step={nextStep(a, myTherapistId)} showPhysio={everyone} canMark={day === "today"} />
+                  <UpcomingCard a={a} step={nextStep(a, myTherapistId)} showPhysio={everyone} />
                 </Reveal>
               ))}
             </View>
@@ -164,7 +159,7 @@ export function TherapistHome() {
 }
 
 /** The next patient: big name, time, one gold button. */
-function HeroCard({ a, step, heading, showPhysio, canMark }: { a: Appointment; step: Step; heading: string; showPhysio: boolean; canMark: boolean }) {
+function HeroCard({ a, step, heading, showPhysio }: { a: Appointment; step: Step; heading: string; showPhysio: boolean }) {
   const arrived = a.status === "CHECKED_IN";
   return (
     <View style={styles.hero}>
@@ -177,7 +172,6 @@ function HeroCard({ a, step, heading, showPhysio, canMark }: { a: Appointment; s
       {a.treatmentPlan ? <Text style={{ color: colors.navy100, fontSize: 13 }} numberOfLines={2}>{a.treatmentPlan.title}</Text> : null}
       {showPhysio ? <Text style={{ color: colors.navy100, fontSize: 12 }} numberOfLines={1}>Physio: {a.therapist.user.name}</Text> : null}
       <Button title={step.label} variant="gold" icon={step.icon} onPress={step.go} style={{ marginTop: space.xs }} />
-      {canMark ? <MarkAttendance a={a} dark /> : null}
       <View style={{ flexDirection: "row", justifyContent: "center", gap: space.xl }}>
         <Pressable
           onPress={() => router.push({ pathname: "/patient/[id]", params: { id: a.patient.id } })}
@@ -205,7 +199,7 @@ function HeroCard({ a, step, heading, showPhysio, canMark }: { a: Appointment; s
 }
 
 /** A patient still to see: the whole card does what its bottom bar says. */
-function UpcomingCard({ a, step, showPhysio, canMark }: { a: Appointment; step: Step; showPhysio: boolean; canMark: boolean }) {
+function UpcomingCard({ a, step, showPhysio }: { a: Appointment; step: Step; showPhysio: boolean }) {
   const arrived = a.status === "CHECKED_IN";
   const busy = a.status === "IN_PROGRESS";
   return (
@@ -223,53 +217,12 @@ function UpcomingCard({ a, step, showPhysio, canMark }: { a: Appointment; step: 
       <Text weight="bold" style={{ fontSize: 16 }} numberOfLines={2}>{fullName(a.patient)}</Text>
       <Muted numberOfLines={2}>{kindLine(a)}</Muted>
       {showPhysio ? <Muted style={{ fontSize: 12 }} numberOfLines={1}>Physio: {a.therapist.user.name}</Muted> : null}
-      {canMark ? <MarkAttendance a={a} /> : null}
       <View style={styles.actionBar}>
         <Ionicons name={step.icon} size={20} color={colors.gold700} />
         <Text weight="semibold" style={{ flex: 1, fontSize: 14, color: colors.navy800 }} numberOfLines={1}>{step.label}</Text>
         <Ionicons name="chevron-forward" size={18} color={colors.gold700} />
       </View>
     </PressScale>
-  );
-}
-
-/**
- * "Did the patient come?" for a regular session that is still waiting: Present checks them in, Absent marks a no-show
- * (both also on the visit screen, where a wrong "absent" can be undone). Starting the session checks them in too.
- */
-function MarkAttendance({ a, dark }: { a: Appointment; dark?: boolean }) {
-  const mark = useAction(
-    (to: "check-in" | "no-show") => api.patch(`/appointments/${a.id}/${to}`),
-    {
-      refresh: ["appointments"],
-      // The card moves on at once (Arrived / into Finished); put back if the server says no.
-      optimistic: (edit, to) =>
-        edit({ queryKey: qk.appointments.all() }, (page: { data?: Appointment[] } | undefined) =>
-          page && Array.isArray(page.data) ? { ...page, data: page.data.map((x) => (x.id === a.id ? { ...x, status: to === "check-in" ? "CHECKED_IN" : "NO_SHOW" } : x)) } : page,
-        ),
-    },
-  );
-  // Ask before the card changes, so "Cancel" leaves it untouched.
-  const markAbsent = async () => {
-    if (await confirm(`${fullName(a.patient)} did not come?`, "This session is marked absent.", "Absent", true)) mark.mutate("no-show");
-  };
-  if (!REGULAR.includes(a.type) || (a.status !== "SCHEDULED" && a.status !== "CONFIRMED")) return null;
-  const busy = mark.isPending;
-  return (
-    <View style={{ gap: 4 }}>
-      <View style={styles.markRow}>
-        <Text weight="semibold" style={{ flex: 1, fontSize: 13, color: dark ? colors.navy100 : colors.muted }}>Came today?</Text>
-        <Pressable onPress={() => mark.mutate("check-in")} disabled={busy} accessibilityRole="button" accessibilityLabel={`Mark ${fullName(a.patient)} present`} style={[styles.markBtn, { backgroundColor: colors.successBg, borderColor: "#A7F3D0" }, busy && { opacity: 0.5 }]}>
-          <Ionicons name="checkmark" size={16} color={colors.success} />
-          <Text weight="bold" style={{ fontSize: 13, color: colors.success }}>Present</Text>
-        </Pressable>
-        <Pressable onPress={() => void markAbsent()} disabled={busy} accessibilityRole="button" accessibilityLabel={`Mark ${fullName(a.patient)} absent`} style={[styles.markBtn, { backgroundColor: colors.dangerBg, borderColor: "#FECDD3" }, busy && { opacity: 0.5 }]}>
-          <Ionicons name="close" size={16} color={colors.danger} />
-          <Text weight="bold" style={{ fontSize: 13, color: colors.danger }}>Absent</Text>
-        </Pressable>
-      </View>
-      {mark.error ? <ErrorBox error={mark.error} /> : null}
-    </View>
   );
 }
 
@@ -304,8 +257,6 @@ const styles = StyleSheet.create({
   fileLink: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, paddingTop: space.xs },
   card: { backgroundColor: colors.white, borderRadius: radius.lg, padding: compact ? 12 : 14, gap: 4, borderWidth: 1, borderColor: colors.border, ...shadow },
   actionBar: { flexDirection: "row", alignItems: "center", gap: space.sm, marginTop: space.sm, backgroundColor: colors.cream, borderRadius: radius.md, borderWidth: 1, borderColor: colors.creamBorder, paddingHorizontal: space.md, minHeight: compact ? 44 : 48 },
-  markRow: { flexDirection: "row", alignItems: "center", gap: space.sm, marginTop: space.xs },
-  markBtn: { flexDirection: "row", alignItems: "center", gap: 4, borderRadius: radius.md, borderWidth: 1, paddingHorizontal: compact ? 10 : 12, minHeight: compact ? 36 : 40 },
   finishedRow: { flexDirection: "row", alignItems: "center", gap: space.md, paddingVertical: space.md },
   rowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.divider },
 });

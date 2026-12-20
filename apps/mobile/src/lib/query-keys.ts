@@ -36,7 +36,6 @@ export const qk = {
   patient: (id: string) => ["patient", id] as const,
   patientProgress: (id: string) => ["progress", id] as const,
   // Root "patient", so marking a visit present/absent (the appointments group) refreshes it.
-  patientAttendance: (id: string) => ["patient", id, "attendance"] as const,
 
   /* Clinical */
   plans: {

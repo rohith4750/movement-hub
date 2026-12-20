@@ -2,7 +2,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DailyProgressCard } from "@/components/daily-progress";
 import { CategoryBadge, visitSummary } from "@/components/patient-visits";
-import { usePatient, usePatientAttendance } from "@/lib/queries";
+import { usePatient } from "@/lib/queries";
 import { qk } from "@/lib/query-keys";
 import { forget, refresh, useAction } from "@/lib/refresh";
 import { router, useLocalSearchParams } from "expo-router";
@@ -55,17 +55,6 @@ export default function PatientScreen() {
   const planToShow = progress.data && progress.data.activePlan
     ? progress.data.activePlan.id
     : allPlans.reduce<string | null>((best, t) => (best === null ? t.id : best), null);
-  // Attendance of regular sessions: the current plan's if there is one, else all of them.
-  const attendance = usePatientAttendance(canSeeProgress ? id : undefined);
-  const att = attendance.data;
-  const attTotals = att ? (att.plan ?? att.overall) : null;
-  const attendanceHint = !att || !attTotals
-    ? "Present / absent for each session"
-    : att.absentInARow >= 2
-      ? `Missed the last ${att.absentInARow} sessions`
-      : attTotals.present + attTotals.absent
-        ? `Came ${attTotals.present} of ${attTotals.present + attTotals.absent} · ${attTotals.rate}%`
-        : "No sessions marked yet";
   // A new patient (nothing held yet: no completed visit, plan or package) gets a simple file: their details and
   // Book appointment, plus any visit already booked. Everything else appears once their care has started.
   // Once the patient has an active plan, their page shows only the sessions (record today's, and the day-by-day list).
@@ -174,12 +163,6 @@ export default function PatientScreen() {
                   title="Progress"
                   subtitle={trend.pain ? `${trend.word} · ${trend.pain}` : "Record today, see the trend"}
                   onPress={() => router.push({ pathname: "/progress/[id]", params: { id: p.id } })}
-                />
-                <ListRow
-                  icon="checkmark-done-outline"
-                  title="Attendance"
-                  subtitle={attendanceHint}
-                  onPress={() => router.push({ pathname: "/patient-attendance/[id]", params: { id: p.id } })}
                 />
                 <ListRow
                   icon="clipboard-outline"

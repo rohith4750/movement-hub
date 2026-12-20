@@ -250,6 +250,8 @@ model HospitalSetting {
   therapySessionFee     Decimal  @db.Decimal(10, 2)
   homeVisitFee          Decimal  @db.Decimal(10, 2)
   travelChargePerKm     Decimal  @default(0) @db.Decimal(10, 2)
+  /// Share of a home visit's amount paid to the physio who made it (the hub keeps the rest), on top of salary.
+  homeVisitTherapistPct Int      @default(60)
   cancellationHours     Int      @default(4)
   reminderHoursBefore   Int      @default(24)
   invoicePrefix         String   @default("MH")
@@ -449,6 +451,17 @@ model Therapist {
   invoices         Invoice[]
   waitlist         Waitlist[]
   regularPatients Patient[] @relation("PrimaryTherapist")
+  pay             TherapistPay?
+}
+
+/// A physio's pay, kept apart from Therapist so the salary never goes out with the physio list (all staff see that).
+/// Read and changed only by the owner/admin (and the earnings report for accounts).
+model TherapistPay {
+  therapistId   String    @id
+  monthlySalary Decimal   @default(0) @db.Decimal(10, 2)
+  updatedAt     DateTime  @updatedAt
+
+  therapist Therapist @relation(fields: [therapistId], references: [id], onDelete: Cascade)
 }
 
 model Specialization {

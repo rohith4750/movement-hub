@@ -4,6 +4,8 @@ import { Prisma, prisma } from "@movement-hub/database";
 import { handler, ok, q } from "../../lib/http";
 import { addDays, dayRange, todayLocal } from "../../lib/time";
 import { authorize } from "../../middleware/auth";
+import { audit } from "../../lib/audit";
+import { forbidden } from "../../lib/http-error";
 import { validate } from "../../middleware/validate";
 import { patientProgress } from "../patients/patient.routes";
 import { billingScope } from "../billing/billing.service";
@@ -291,5 +293,122 @@ reportRouter.get(
     const csv = [headers.join(","), ...rows.map((row) => headers.map((h) => cell(row[h])).join(","))].join("\n");
     res.setHeader("Content-Disposition", `attachment; filename="${r.type}-${r.from}-to-${r.to}.csv"`);
     res.type("text/csv").send(csv);
+  }),
+);
+
+/* ─────────────── Physio earnings: hub and home visits, home-visit share, salary ─────────────── */
+
+const month = z.string().regex(/^\d{4}-\d{2}$/);
+/** Invoices that no longer count as money billed. */
+const VOID_INVOICE = ["CANCELLED", "REFUNDED"] as const;
+
+/**
+ * One month per physio: completed visits in the hub and at home, what they were billed (each visit's bill lines, after
+ * discount, before GST), the physio's share of their home visits (HospitalSetting.homeVisitTherapistPct, 60 % by
+ * default; the hub keeps the rest), their monthly salary, what the physio gets (salary + home share) and what the hub
+ * is left with (hub visits + its share of home visits − salary).
+ *
+ * Salaries are private: the owner, admins and accounts see everyone; a physio sees only their own row. (The real role
+ * is checked here: a physio also counts as accounts elsewhere, which must not open everyone's salary.)
+ */
+reportRouter.get(
+  "/therapist-earnings",
+  authorize("ADMIN", "ACCOUNTANT", "PHYSIOTHERAPIST"),
+  validate({ query: z.object({ month: month.default(() => todayLocal().slice(0, 7)) }) }),
+  handler(async (req, res) => {
+    const { month: m } = q<{ month: string }>(req);
+    const role = req.user!.role;
+    const seesAll = role === "SUPER_ADMIN" || role === "ADMIN" || role === "ACCOUNTANT";
+    const ownId = req.user!.therapistId ?? null;
+    if (!seesAll && !ownId) throw forbidden();
+
+    const [y, mo] = m.split("-").map(Number);
+    const last = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+    const range = { gte: dayRange(`${m}-01`).gte, lt: dayRange(`${m}-${String(last).padStart(2, "0")}`).lt };
+    const only = seesAll ? {} : { id: ownId! };
+
+    const [setting, therapists, visits] = await Promise.all([
+      prisma.hospitalSetting.findFirst({ select: { homeVisitTherapistPct: true } }),
+      prisma.therapist.findMany({ where: { ...only, OR: [{ isActive: true }, { appointments: { some: { status: "COMPLETED", startAt: range } } }] }, select: { id: true, isAvailableForHomeVisit: true, user: { select: { name: true } }, pay: { select: { monthlySalary: true } } }, orderBy: { user: { name: "asc" } } }),
+      prisma.appointment.findMany({
+        where: { status: "COMPLETED", startAt: range, ...(seesAll ? {} : { therapistId: ownId! }) },
+        select: { id: true, therapistId: true, homeVisit: { select: { id: true } } },
+      }),
+    ]);
+    const pct = setting?.homeVisitTherapistPct ?? 60;
+    const billed = visits.length
+      ? await prisma.invoiceItem.groupBy({
+          by: ["appointmentId"],
+          where: { appointmentId: { in: visits.map((v) => v.id) }, invoice: { deletedAt: null, status: { notIn: [...VOID_INVOICE] } } },
+          _sum: { amount: true },
+        })
+      : [];
+    const amountOf = new Map(billed.map((b) => [b.appointmentId, num(b._sum.amount)]));
+    const round = (n: number) => Math.round(n * 100) / 100;
+
+    const rows = therapists.map((t) => {
+      const mine = visits.filter((v) => v.therapistId === t.id);
+      const home = mine.filter((v) => v.homeVisit);
+      const hub = mine.filter((v) => !v.homeVisit);
+      const sum = (list: typeof mine) => round(list.reduce((s, v) => s + (amountOf.get(v.id) ?? 0), 0));
+      const hubAmount = sum(hub);
+      const homeAmount = sum(home);
+      const homeShare = round((homeAmount * pct) / 100);
+      const salary = num(t.pay?.monthlySalary);
+      return {
+        therapistId: t.id,
+        name: t.user.name,
+        homeVisits: t.isAvailableForHomeVisit,
+        hub: { visits: hub.length, amount: hubAmount },
+        home: { visits: home.length, amount: homeAmount, therapistShare: homeShare, hubShare: round(homeAmount - homeShare) },
+        salary,
+        therapistTotal: round(salary + homeShare),
+        hubNet: round(hubAmount + (homeAmount - homeShare) - salary),
+      };
+    });
+    const total = (f: (r: (typeof rows)[number]) => number) => round(rows.reduce((s, r) => s + f(r), 0));
+    ok(res, {
+      month: m,
+      homeVisitTherapistPct: pct,
+      canEdit: role === "SUPER_ADMIN" || role === "ADMIN",
+      therapists: rows,
+      totals: {
+        hubVisits: total((r) => r.hub.visits),
+        hubAmount: total((r) => r.hub.amount),
+        homeVisits: total((r) => r.home.visits),
+        homeAmount: total((r) => r.home.amount),
+        therapistShare: total((r) => r.home.therapistShare),
+        salary: total((r) => r.salary),
+        therapistTotal: total((r) => r.therapistTotal),
+        hubNet: total((r) => r.hubNet),
+      },
+    });
+  }),
+);
+
+/** Set a physio's monthly salary (owner/admin only). */
+reportRouter.put(
+  "/therapist-earnings/salary/:therapistId",
+  authorize("ADMIN"),
+  validate({ params: z.object({ therapistId: z.string().uuid() }), body: z.object({ monthlySalary: z.number().nonnegative().max(10_000_000) }) }),
+  handler(async (req, res) => {
+    const therapistId = req.params.therapistId as string;
+    const before = await prisma.therapistPay.findUnique({ where: { therapistId } });
+    const pay = await prisma.therapistPay.upsert({ where: { therapistId }, create: { therapistId, monthlySalary: req.body.monthlySalary }, update: { monthlySalary: req.body.monthlySalary } });
+    await audit(req, "UPDATE", "TherapistPay", therapistId, before, pay);
+    ok(res, pay);
+  }),
+);
+
+/** Set the physio's share of home visits, in percent (owner/admin only). */
+reportRouter.put(
+  "/therapist-earnings/home-share",
+  authorize("ADMIN"),
+  validate({ body: z.object({ homeVisitTherapistPct: z.number().int().min(0).max(100) }) }),
+  handler(async (req, res) => {
+    const before = await prisma.hospitalSetting.findFirstOrThrow();
+    const s = await prisma.hospitalSetting.update({ where: { id: before.id }, data: { homeVisitTherapistPct: req.body.homeVisitTherapistPct } });
+    await audit(req, "UPDATE", "HospitalSetting", s.id, { homeVisitTherapistPct: before.homeVisitTherapistPct }, { homeVisitTherapistPct: s.homeVisitTherapistPct });
+    ok(res, { homeVisitTherapistPct: s.homeVisitTherapistPct });
   }),
 );

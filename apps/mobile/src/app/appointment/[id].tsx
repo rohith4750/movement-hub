@@ -80,8 +80,7 @@ export default function AppointmentDetail() {
 
   /* ── status actions ── */
   const act = useAction(
-    async (action: "confirm" | "check-in" | "no-show" | "complete") => {
-      if (action === "no-show" && !(await confirm("Mark absent?", "The patient did not come for this visit.", "Absent", true))) return null;
+    async (action: "confirm" | "check-in" | "complete") => {
       return api.patch(`/appointments/${id}/${action}`);
     },
     { refresh: ["appointments"] },
@@ -338,19 +337,12 @@ export default function AppointmentDetail() {
           {isFrontDesk && open ? (
             !cancelling ? (
               <TileGrid>
-                <ActionTile icon="person-add-outline" title="Present" disabled={act.isPending} onPress={() => act.mutate("check-in")} />
-                <ActionTile icon="person-remove-outline" title="Absent" disabled={act.isPending} onPress={() => act.mutate("no-show")} />
                 <ActionTile icon="calendar-outline" title="Reschedule" onPress={() => router.push({ pathname: "/book", params: { reschedule: a.id } })} />
                 <ActionTile icon="close-circle-outline" title="Cancel" danger onPress={() => setCancelling(true)} />
               </TileGrid>
             ) : (
               <CancelVisitCard id={a.id} onClose={() => setCancelling(false)} />
             )
-          ) : null}
-
-          {/* Marked absent by mistake, or the patient turned up late */}
-          {isFrontDesk && a.status === "NO_SHOW" ? (
-            <Button title="Came after all? Mark present" variant="ghost" icon="person-add-outline" loading={act.isPending} onPress={() => act.mutate("check-in")} />
           ) : null}
 
           {/* Delete */}

@@ -59,7 +59,7 @@ export function SessionsTable({ visits }: { visits: PlanVisit[] }) {
             >
               {COLS.map((c) => (
                 <Text key={c.key} numberOfLines={2} style={[styles.cell, { width: c.width }, missed && { color: colors.muted }]}>
-                  {c.key === "day" && missed ? "Absent" : cell(v, c.key)}
+                  {c.key === "day" && missed ? "—" : cell(v, c.key)}
                 </Text>
               ))}
             </Pressable>

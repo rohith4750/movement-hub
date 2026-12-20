@@ -49,7 +49,6 @@ export const qk = {
     byId: (id: string) => ["patient-lite", id] as const,
     search: (search: string) => ["patient-lite", "search", search] as const,
   },
-  patientAttendance: (id: string) => ["patient-attendance", id] as const,
   progress: (patientId: string) => ["progress", patientId] as const,
   addresses: (patientId: string) => ["addresses", patientId] as const,
 
