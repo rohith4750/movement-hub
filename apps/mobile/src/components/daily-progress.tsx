@@ -1,6 +1,7 @@
 /**
- * Daily progress for a treatment plan: one row per day, newest first. A day without an entry
- * shows the last recorded values, muted and marked "carried forward", until a new entry changes them.
+ * Daily progress for a treatment plan: the plan's ledger, newest first, one row per treatment day. A recorded day is
+ * "Day 1", "Day 2", …; a day with a visit booked but no session recorded shows Missed (or Not recorded when the patient
+ * came, Due today for today) and can be tapped to record it later. Days with no visit and nothing recorded aren't listed.
  */
 import { useQuery } from "@tanstack/react-query";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -29,6 +30,16 @@ const shortDay = (d: string) => {
   return `${x.day} ${x.month}`;
 };
 const STATUS_BADGE: Record<ProgressStatus, string> = { IMPROVED: "COMPLETED", SAME: "SCHEDULED", WORSE: "CANCELLED" };
+
+type DayState = NonNullable<ProgressDay["state"]>;
+/** A day's place in the ledger. An older server sends no state: a day with its own entry is done, the rest aren't listed. */
+const stateOf = (d: ProgressDay): DayState => d.state ?? (d.entryId ? "DONE" : "NONE");
+/** A treatment day with no session recorded: its badge and the reason under the date. */
+const OPEN_DAY: Partial<Record<DayState, { badge: string; text: string; reason: string }>> = {
+  MISSED: { badge: "MISSED", text: "Missed", reason: "No session recorded" },
+  NOT_RECORDED: { badge: "PENDING", text: "Not recorded", reason: "Visit done, session not recorded" },
+  DUE: { badge: "SCHEDULED", text: "Due today", reason: "Not recorded yet" },
+};
 
 /** A therapy of the plan, and how many days it was prescribed for (null = every day). */
 export interface PlanTherapy {
@@ -66,30 +77,38 @@ export function DailyProgressCard({ planId, canRecord, therapies = [], title = "
   };
 
   const days = log?.days ?? [];
-  const shown = showAll ? days : days.slice(0, VISIBLE);
+  // The ledger lists treatment days only: recorded, missed, not recorded, or due today.
+  const ledger = days.filter((d) => stateOf(d) !== "NONE");
+  const shown = showAll ? ledger : ledger.slice(0, VISIBLE);
   const todayRow = days.find((d) => d.date === todayYmd);
+  const doneToday = !!todayRow && stateOf(todayRow) === "DONE";
+  const missed = ledger.filter((d) => stateOf(d) === "MISSED").length;
 
   return (
     <Card>
       <Row style={{ justifyContent: "space-between" }}>
         <H2>{title}</H2>
-        {log ? <Muted style={{ fontSize: 12 }}>{log.entries} entr{log.entries === 1 ? "y" : "ies"}</Muted> : null}
+        {log ? <Muted style={{ fontSize: 12 }}>{log.entries} done{missed ? ` · ${missed} missed` : ""}</Muted> : null}
       </Row>
 
       {recordable ? (
-        <Button title={todayRow && !todayRow.carriedForward ? "Update today's session" : "Record today's session"} icon="create-outline" variant="ghost" onPress={() => openSheet(todayRow, todayYmd)} />
+        <Button title={doneToday ? "Update today's session" : "Record today's session"} icon="create-outline" variant="ghost" onPress={() => openSheet(todayRow, todayYmd)} />
       ) : null}
 
       {q.isLoading ? (
         <Loading />
       ) : q.error && !q.data ? (
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
-      ) : days.length === 0 ? (
-        <Muted>No progress yet.</Muted>
+      ) : ledger.length === 0 ? (
+        <Muted>No sessions yet.</Muted>
       ) : (
         <>
           {shown.map((d, i) => {
-            const nothing = d.painScore == null && !d.status && !d.notes && !(d.items && d.items.length);
+            const openDay = OPEN_DAY[stateOf(d)]; // set when no session is recorded for this treatment day
+            const when = d.date === todayYmd ? `Today · ${shortDay(d.date)}` : dayLabel(d.date);
+            // Recorded after the day itself (a missed day filled in later): the ledger says so.
+            const late = !openDay && !!d.recordedAt && d.recordedAt > d.date ? shortDay(d.recordedAt) : "";
+            const reason = openDay ? (d.visitStatus === "NO_SHOW" ? "Didn't come" : openDay.reason) : "";
             return (
               <Reveal key={d.date} index={Math.min(i, 6)}>
               <PressScale
@@ -98,39 +117,53 @@ export function DailyProgressCard({ planId, canRecord, therapies = [], title = "
                 disabled={!recordable}
                 onPress={() => openSheet(d, d.date)}
                 accessibilityRole={recordable ? "button" : undefined}
-                accessibilityLabel={`Progress ${dayLabel(d.date)}`}
-                style={{ paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.navy50, opacity: d.carriedForward || nothing ? 0.55 : 1 }}
+                accessibilityLabel={`${dayLabel(d.date)}, ${openDay ? `${openDay.text}${recordable ? ", tap to record it" : ""}` : `Day ${d.dayNo ?? ""}`}`}
+                style={{ paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.navy50 }}
               >
                 <Row style={{ justifyContent: "space-between" }}>
-                  <Text weight="semibold">{d.date === todayYmd ? `Today · ${shortDay(d.date)}` : dayLabel(d.date)}</Text>
-                  <Row gap={6}>
-                    {d.painScore != null ? <Text weight="semibold" style={{ color: colors.navy700 }}>Pain {d.painScore}/10</Text> : null}
-                    {d.status ? <Badge status={STATUS_BADGE[d.status]} text={PROGRESS_STATUS_LABEL[d.status]} /> : null}
-                  </Row>
+                  <Text weight="semibold">{d.dayNo ? `Day ${d.dayNo} · ${when}` : when}</Text>
+                  {openDay ? (
+                    <Badge status={openDay.badge} text={openDay.text} />
+                  ) : (
+                    <Row gap={6}>
+                      {d.painScore != null ? <Text weight="semibold" style={{ color: colors.navy700 }}>Pain {d.painScore}/10</Text> : null}
+                      {d.status ? <Badge status={STATUS_BADGE[d.status]} text={PROGRESS_STATUS_LABEL[d.status]} /> : null}
+                    </Row>
+                  )}
                 </Row>
-                {d.notes ? <Muted numberOfLines={2}>{d.notes}</Muted> : null}
-                {d.items && d.items.length ? (
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
-                    {d.items.map((i) => (
-                      <View key={i.name} style={{ opacity: i.carriedForward ? 0.6 : 1 }}>
-                        <Badge status={i.status === "DONE" ? "COMPLETED" : STATUS_BADGE[i.status]} text={i.status === "DONE" ? `✓ ${i.name}` : `${i.name}: ${PROGRESS_STATUS_LABEL[i.status]}`} />
+                {openDay ? (
+                  <Muted style={{ fontSize: 12 }}>
+                    {reason}
+                    {recordable ? <Text weight="semibold" style={{ fontSize: 12, color: colors.gold700 }}> · Tap to record it</Text> : null}
+                  </Muted>
+                ) : (
+                  <>
+                    {d.notes ? <Muted numberOfLines={2}>{d.notes}</Muted> : null}
+                    {d.items && d.items.length ? (
+                      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
+                        {d.items.map((it) => (
+                          <View key={it.name} style={{ opacity: it.carriedForward ? 0.6 : 1 }}>
+                            <Badge status={it.status === "DONE" ? "COMPLETED" : STATUS_BADGE[it.status]} text={it.status === "DONE" ? `✓ ${it.name}` : `${it.name}: ${PROGRESS_STATUS_LABEL[it.status]}`} />
+                          </View>
+                        ))}
                       </View>
-                    ))}
-                  </View>
-                ) : null}
-                {d.items && d.items.some((i) => i.note) ? <Muted style={{ fontSize: 12 }} numberOfLines={2}>{d.items.filter((i) => i.note).map((i) => `${i.name}: ${i.note}`).join(" · ")}</Muted> : null}
-                {d.recordedBy && !d.carriedForward ? <Muted style={{ fontSize: 12 }}>By {d.recordedBy}</Muted> : null}
-                {nothing ? (
-                  <Muted style={{ fontSize: 12 }}>No entry</Muted>
-                ) : d.carriedForward && d.recordedOn ? (
-                  <Muted style={{ fontSize: 12, fontStyle: "italic" }}>No entry — carried from {shortDay(d.recordedOn)}</Muted>
-                ) : null}
+                    ) : null}
+                    {d.items && d.items.some((it) => it.note) ? <Muted style={{ fontSize: 12 }} numberOfLines={2}>{d.items.filter((it) => it.note).map((it) => `${it.name}: ${it.note}`).join(" · ")}</Muted> : null}
+                    {d.recordedBy || late ? (
+                      <Muted style={{ fontSize: 12 }}>
+                        {d.recordedBy ? `By ${d.recordedBy}` : ""}
+                        {d.recordedBy && late ? " · " : ""}
+                        {late ? `added later, on ${late}` : ""}
+                      </Muted>
+                    ) : null}
+                  </>
+                )}
               </PressScale>
               </Reveal>
             );
           })}
-          {days.length > VISIBLE ? (
-            <Button title={showAll ? "Show less" : `Show all ${days.length} days`} variant="ghost" small onPress={() => setShowAll((v) => !v)} style={{ alignSelf: "flex-start" }} />
+          {ledger.length > VISIBLE ? (
+            <Button title={showAll ? "Show less" : `Show all ${ledger.length} days`} variant="ghost" small onPress={() => setShowAll((v) => !v)} style={{ alignSelf: "flex-start" }} />
           ) : null}
         </>
       )}
@@ -189,7 +222,7 @@ function ProgressSheet({ open, onClose, planId, date, day, therapies, counts }: 
     >
       <PainScale label="Pain score (VAS)" value={pain} onChange={setPain} />
       {therapies.length ? (
-        <Field label="Therapies given today" required error={v.err("therapies")} hint="One session a day. Tick what was done.">
+        <Field label={date === today() ? "Therapies given today" : "Therapies given that day"} required error={v.err("therapies")} hint="One session a day. Tick what was done.">
           <View style={{ gap: 6 }}>
             {therapies.map((t) => {
               const on = done.includes(t.id);

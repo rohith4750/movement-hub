@@ -5,7 +5,7 @@ import { created, handler, idParam, meta, ok, paginationQuery, paging, q } from 
 import { audit } from "../../lib/audit";
 import { nextCode } from "../../lib/codes";
 import { HttpError, badRequest, forbidden, unprocessable } from "../../lib/http-error";
-import { dateOnly, todayLocal } from "../../lib/time";
+import { dateOnly, localDateString, todayLocal } from "../../lib/time";
 import { assertPatientAccess, authorize, scopePatient } from "../../middleware/auth";
 import { validate } from "../../middleware/validate";
 import { cancel as cancelAppointment } from "../appointments/appointment.service";
@@ -341,9 +341,19 @@ const MAX_DAYS = 120;
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
 const addDaysYmd = (day: string, n: number) => ymd(new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000));
 
+/** Visit statuses that mean the patient came (the session was started or done). */
+const ATTENDED = ["CHECKED_IN", "IN_PROGRESS", "COMPLETED"];
+
 /**
- * Day-by-day progress for a plan, newest first. A day without an entry carries forward the last
- * recorded value of each field until a new entry changes it (`carriedForward: true`).
+ * Day-by-day progress for a plan, newest first: the plan's ledger. Each day has a `state`:
+ * - DONE: the day's session is recorded (`dayNo` counts the recorded days: Day 1, Day 2, …);
+ * - MISSED: a visit was booked under the plan that day and the patient didn't come (no-show, or the visit was never
+ *   started), and no session was recorded;
+ * - NOT_RECORDED: the patient came but the day's session wasn't recorded;
+ * - DUE: today's visit, not recorded yet;
+ * - NONE: no visit booked and nothing recorded (not a treatment day).
+ * A missed day can be recorded later (PUT below); `recordedAt` then shows it was added after the day.
+ * For older screens, a day without an entry still carries forward the last recorded values (`carriedForward: true`).
  */
 treatmentPlanRouter.get(
   "/:id/progress-log",
@@ -354,10 +364,20 @@ treatmentPlanRouter.get(
       select: { id: true, patientId: true, status: true, startDate: true, activatedAt: true, createdAt: true, completedAt: true, endDate: true },
     });
     assertPatientAccess(req, plan.patientId);
-    const entries = await prisma.treatmentProgress.findMany({ where: { treatmentPlanId: plan.id }, orderBy: { date: "asc" } });
+    const [entries, visits] = await Promise.all([
+      prisma.treatmentProgress.findMany({ where: { treatmentPlanId: plan.id }, orderBy: { date: "asc" } }),
+      // The plan's visits (cancelled and moved ones left out), to tell a missed treatment day from a day off.
+      prisma.appointment.findMany({ where: { treatmentPlanId: plan.id, status: { notIn: ["CANCELLED", "RESCHEDULED"] } }, select: { startAt: true, status: true } }),
+    ]);
+    const visitsByDay = new Map<string, string[]>();
+    for (const v of visits) {
+      const d = localDateString(v.startAt);
+      visitsByDay.set(d, [...(visitsByDay.get(d) ?? []), v.status]);
+    }
+    const dayNo = new Map(entries.map((e, i) => [ymd(e.date), i + 1]));
 
     const today = todayLocal();
-    const first = entries[0] ? ymd(entries[0].date) : undefined;
+    const first = [entries[0] ? ymd(entries[0].date) : undefined, ...visitsByDay.keys()].filter((d): d is string => !!d).sort()[0];
     let start = plan.startDate ? ymd(plan.startDate) : ymd(plan.activatedAt ?? plan.createdAt);
     if (first && first < start) start = first;
     let end = plan.status === "COMPLETED" || plan.status === "CANCELLED" ? (plan.endDate ? ymd(plan.endDate) : plan.completedAt ? ymd(plan.completedAt) : today) : today;
@@ -394,6 +414,12 @@ treatmentPlanRouter.get(
       recordedOn: string | null;
       entryId: string | null;
       recordedBy: string | null;
+      state: "DONE" | "MISSED" | "NOT_RECORDED" | "DUE" | "NONE";
+      dayNo: number | null;
+      /** The day's visit: NO_SHOW when the patient didn't come; null when no visit was booked. */
+      visitStatus: string | null;
+      /** The day the entry was first saved (later than `date` when it was recorded afterwards). */
+      recordedAt: string | null;
     }[] = [];
     for (let d = start; d <= end; d = addDaysYmd(d, 1)) {
       const e = byDay.get(d);
@@ -406,7 +432,25 @@ treatmentPlanRouter.get(
       }
       // A therapy done in a session belongs to that day only; ratings carry forward until changed.
       const items = [...therapy.values()].filter((x) => x.status !== "DONE" || x.on === d).map((x) => ({ itemId: x.itemId ?? null, name: x.name, status: x.status, note: x.on === d ? x.note ?? null : null, carriedForward: x.on !== d }));
-      days.push({ date: d, painScore, status, notes, items, carriedForward: !e && since !== null, recordedOn: since, entryId: e?.id ?? null, recordedBy: e && e.recordedById ? recorders.get(e.recordedById) ?? null : null });
+      const booked = visitsByDay.get(d) ?? [];
+      const attended = booked.some((x) => ATTENDED.includes(x));
+      const noShow = !attended && booked.length > 0 && booked.every((x) => x === "NO_SHOW");
+      const state = e ? "DONE" : !booked.length ? "NONE" : noShow ? "MISSED" : d === today ? "DUE" : attended ? "NOT_RECORDED" : "MISSED";
+      days.push({
+        date: d,
+        painScore,
+        status,
+        notes,
+        items,
+        carriedForward: !e && since !== null,
+        recordedOn: since,
+        entryId: e?.id ?? null,
+        recordedBy: e && e.recordedById ? recorders.get(e.recordedById) ?? null : null,
+        state,
+        dayNo: e ? dayNo.get(d) ?? null : null,
+        visitStatus: noShow ? "NO_SHOW" : booked[0] ?? null,
+        recordedAt: e ? localDateString(e.createdAt) : null,
+      });
     }
     ok(res, { days: days.reverse(), entries: entries.length, editable: plan.status === "ACTIVE" });
   }),

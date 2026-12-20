@@ -328,6 +328,18 @@ export interface ProgressDay {
   entryId: string | null;
   /** The physio who recorded that day's session (absent when the server is older than the app). */
   recordedBy?: string | null;
+  /**
+   * The day in the plan's ledger (absent from an older server): DONE = session recorded; MISSED = visit booked but the
+   * patient didn't come / it never started; NOT_RECORDED = the patient came but no session was recorded; DUE = today's
+   * visit, not recorded yet; NONE = no visit and nothing recorded (not a treatment day, not listed).
+   */
+  state?: "DONE" | "MISSED" | "NOT_RECORDED" | "DUE" | "NONE";
+  /** Day 1, Day 2, … for recorded days. */
+  dayNo?: number | null;
+  /** The day's visit status (NO_SHOW = didn't come), null when no visit was booked. */
+  visitStatus?: string | null;
+  /** The day the entry was first saved: later than `date` when it was recorded afterwards. */
+  recordedAt?: string | null;
 }
 
 export interface ProgressLog {
