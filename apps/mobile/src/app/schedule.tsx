@@ -128,7 +128,7 @@ Book an appointment in this slot?${canBlock ? " (Cancel to block it instead)" : 
       ) : cal.error ? (
         <ErrorBox error={cal.error} onRetry={() => cal.refetch()} />
       ) : therapists.every((t) => t.slots.length === 0) ? (
-        <Empty icon="grid-outline" title="No slots this day" message="The clinic may be closed, or slots haven't been generated yet (Therapists → Schedule)." />
+        <Empty icon="grid-outline" title="No slots this day" message="The clinic may be closed, or no physio has added slots for this day yet (they add them under My slots)." />
       ) : (
         therapists.map((t) => {
           const booked = t.slots.filter((s) => s.status === "BOOKED").length;

@@ -4,12 +4,11 @@ import { z } from "zod";
 import { prisma, type Prisma } from "@movement-hub/database";
 import { created, handler, idParam, ok, q } from "../../lib/http";
 import { audit } from "../../lib/audit";
-import { forbidden } from "../../lib/http-error";
-import { addDays, dayRange, localDateTime, todayLocal } from "../../lib/time";
+import { badRequest, forbidden, HttpError, notFound } from "../../lib/http-error";
+import { addMinutes, dayRange, localDateTime, todayLocal } from "../../lib/time";
 import { authorize, STAFF } from "../../middleware/auth";
 import { validate } from "../../middleware/validate";
 import { phoneSchema } from "../../lib/validators";
-import { generateSlots } from "../scheduling/scheduling.service";
 import { createLeave, decideLeave, shapeLeave } from "../leave/leave.service";
 import { deleteStaffUser } from "../users/user.service";
 import { pinFields, pinSchema } from "../../lib/pin";
@@ -152,26 +151,15 @@ therapistRouter.get("/:id/schedule", authorize(...STAFF), validate({ params: idP
   ok(res, await prisma.therapistSchedule.findMany({ where: { therapistId: req.params.id }, orderBy: { dayOfWeek: "asc" } }));
 }));
 
+/**
+ * Weekly schedules are gone: physios create their own slots day by day (POST /:id/slots). Saving a weekly pattern
+ * used to delete every future free slot and rebuild it, which would now wipe the slots physios made, so it is refused.
+ */
 therapistRouter.put(
   "/:id/schedule",
   authorize("ADMIN"),
-  validate({ params: idParam, body: z.object({ days: z.array(scheduleDay).max(7), regenerateDays: z.number().int().min(0).max(90).default(0) }) }),
-  handler(async (req, res) => {
-    const days = req.body.days as z.infer<typeof scheduleDay>[];
-    if (new Set(days.map((d) => d.dayOfWeek)).size !== days.length) throw forbidden("Each day can appear only once");
-    await prisma.$transaction([
-      prisma.therapistSchedule.deleteMany({ where: { therapistId: req.params.id } }),
-      prisma.therapistSchedule.createMany({ data: days.map((d) => ({ ...d, therapistId: req.params.id })) }),
-    ]);
-    let generated = null;
-    if (req.body.regenerateDays > 0) {
-      // Drop future unbooked slots so they match the new template, then regenerate.
-      await prisma.therapistSlot.deleteMany({ where: { therapistId: req.params.id, status: "AVAILABLE", startAt: { gt: new Date() }, appointment: null } });
-      const from = todayLocal();
-      generated = await generateSlots(req.params.id, from, addDays(from, req.body.regenerateDays));
-    }
-    await audit(req, "UPDATE", "TherapistSchedule", req.params.id, null, days);
-    ok(res, { schedule: await prisma.therapistSchedule.findMany({ where: { therapistId: req.params.id } }), generated });
+  handler(async () => {
+    throw new HttpError(410, "WEEKLY_SCHEDULE_REMOVED", "Weekly schedules are no longer used. Update the app, then add slots under My slots.");
   }),
 );
 
@@ -233,11 +221,87 @@ therapistRouter.get(
   }),
 );
 
+/** Slots may only be from 6 AM to 9 PM, and these lengths. */
+export const SLOT_DAY = { first: "06:00", last: "21:00" } as const;
+export const SLOT_LENGTHS = [30, 45, 60, 90] as const;
+
+/** The owner/admin can manage any physio's slots; a physio only their own. */
+function assertCanManageSlots(user: { role: string; therapistId: string | null }, therapistId: string) {
+  if (user.role === "SUPER_ADMIN" || user.role === "ADMIN") return;
+  if (user.role === "PHYSIOTHERAPIST" && user.therapistId === therapistId) return;
+  throw forbidden("You can only change your own slots");
+}
+
+const newSlot = z
+  .object({ date, start: time, minutes: z.number().int().refine((m) => (SLOT_LENGTHS as readonly number[]).includes(m), "Slot length must be 30, 45, 60 or 90 minutes") })
+  .refine((x) => x.start >= SLOT_DAY.first && addMinutes(x.start, x.minutes) <= SLOT_DAY.last, "Slots must be between 6:00 AM and 9:00 PM");
+
+/**
+ * Create slots for a physio (one, or a whole day copied to other dates). A slot can't overlap another of their slots,
+ * fall in approved leave, or start in the past. With skipClashes those are left out and listed; without it, nothing
+ * is created if any clash.
+ */
 therapistRouter.post(
-  "/:id/slots/generate",
-  authorize("ADMIN"),
-  validate({ params: idParam, body: z.object({ from: date, to: date }) }),
-  handler(async (req, res) => ok(res, await generateSlots(req.params.id, req.body.from, req.body.to))),
+  "/:id/slots",
+  authorize("ADMIN", "PHYSIOTHERAPIST"),
+  validate({ params: idParam, body: z.object({ slots: z.array(newSlot).min(1).max(300), skipClashes: z.boolean().default(false) }) }),
+  handler(async (req, res) => {
+    const therapistId = req.params.id as string;
+    assertCanManageSlots(req.user!, therapistId);
+    const body = req.body as { slots: z.infer<typeof newSlot>[]; skipClashes: boolean };
+    const therapist = await prisma.therapist.findUnique({ where: { id: therapistId }, select: { isActive: true } });
+    if (!therapist?.isActive) throw notFound("Physiotherapist");
+
+    const wanted = body.slots
+      .map((x) => ({ ...x, startAt: localDateTime(x.date, x.start), endAt: localDateTime(x.date, addMinutes(x.start, x.minutes)) }))
+      .sort((a, b) => a.startAt.getTime() - b.startAt.getTime());
+    const lo = wanted[0].startAt;
+    const hi = wanted[wanted.length - 1].endAt;
+    const [existing, leaves] = await Promise.all([
+      prisma.therapistSlot.findMany({ where: { therapistId, startAt: { lt: hi }, endAt: { gt: lo } }, select: { startAt: true, endAt: true } }),
+      prisma.therapistLeave.findMany({ where: { therapistId, status: "APPROVED", startDate: { lt: hi }, endDate: { gt: lo } }, select: { startDate: true, endDate: true } }),
+    ]);
+
+    const now = new Date();
+    const taken = existing.map((e) => ({ startAt: e.startAt, endAt: e.endAt }));
+    const ok_: typeof wanted = [];
+    const skipped: { date: string; start: string; reason: string }[] = [];
+    for (const w of wanted) {
+      const reason =
+        w.startAt <= now ? "already passed"
+        : leaves.some((l) => w.startAt < l.endDate && w.endAt > l.startDate) ? "on leave"
+        : taken.some((t) => w.startAt < t.endAt && w.endAt > t.startAt) ? "overlaps another slot"
+        : null;
+      if (reason) skipped.push({ date: w.date, start: w.start, reason });
+      else {
+        ok_.push(w);
+        taken.push({ startAt: w.startAt, endAt: w.endAt });
+      }
+    }
+    if (skipped.length && !body.skipClashes) {
+      const first = skipped[0];
+      throw badRequest(`${first.date} ${first.start}: ${first.reason}.`, "SLOT_CLASH", { skipped });
+    }
+    const made = await prisma.therapistSlot.createMany({ data: ok_.map((w) => ({ therapistId, startAt: w.startAt, endAt: w.endAt })), skipDuplicates: true });
+    await audit(req, "CREATE", "TherapistSlot", therapistId, null, { slots: ok_.map((w) => `${w.date} ${w.start} ${w.minutes}m`) });
+    ok(res, { created: made.count, skipped });
+  }),
+);
+
+/** Remove a free slot (a physio their own, or the owner/admin). A booked slot must be cancelled or moved first. */
+slotRouter.delete(
+  "/:id",
+  authorize("ADMIN", "PHYSIOTHERAPIST"),
+  validate({ params: idParam }),
+  handler(async (req, res) => {
+    const slot = await prisma.therapistSlot.findUnique({ where: { id: req.params.id as string }, include: { appointment: { select: { id: true } } } });
+    if (!slot) throw notFound("Slot");
+    assertCanManageSlots(req.user!, slot.therapistId);
+    if (slot.appointment) throw badRequest("This slot has a visit booked. Cancel or move the visit first.", "SLOT_BOOKED");
+    await prisma.therapistSlot.delete({ where: { id: slot.id } });
+    await audit(req, "DELETE", "TherapistSlot", slot.id, slot, null);
+    ok(res, { deleted: true });
+  }),
 );
 
 slotRouter.patch(

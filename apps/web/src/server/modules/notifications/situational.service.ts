@@ -1,5 +1,5 @@
 import { prisma } from "@movement-hub/database";
-import { addDays, dateOnly, dayRange, localDayCode, localTimeString, todayLocal } from "../../lib/time";
+import { addDays, dateOnly, dayRange, localTimeString, todayLocal } from "../../lib/time";
 import { notifyUser } from "./notification.service";
 
 function firstName(full: string): string {
@@ -56,7 +56,6 @@ async function pushDeduped(
 export async function sendMorningBriefings() {
   const today = todayLocal();
   const range = dayRange(today);
-  const dayCode = localDayCode(today);
 
   const [users, appointments, pendingLeaves, activeTherapists] = await Promise.all([
     prisma.user.findMany({
@@ -68,7 +67,8 @@ export async function sendMorningBriefings() {
               where: { status: "APPROVED", startDate: { lte: range.lt }, endDate: { gte: range.gte } },
               select: { id: true },
             },
-            schedules: { where: { dayOfWeek: dayCode, isActive: true }, select: { startTime: true } },
+            // Physios create their own slots day by day: their first slot today is when they start (none = day off).
+            slots: { where: { startAt: range }, orderBy: { startAt: "asc" }, take: 1, select: { startAt: true } },
           },
         },
       },
@@ -158,7 +158,6 @@ export async function sendMorningBriefings() {
 export async function sendLateCheckInReminders() {
   const today = todayLocal();
   const range = dayRange(today);
-  const dayCode = localDayCode(today);
   const todayDate = dateOnly(today);
 
   const [staff, attendanceRows] = await Promise.all([
@@ -171,7 +170,8 @@ export async function sendLateCheckInReminders() {
               where: { status: "APPROVED", startDate: { lte: range.lt }, endDate: { gte: range.gte } },
               select: { id: true },
             },
-            schedules: { where: { dayOfWeek: dayCode, isActive: true }, select: { startTime: true } },
+            // Physios create their own slots day by day: their first slot today is when they start (none = day off).
+            slots: { where: { startAt: range }, orderBy: { startAt: "asc" }, take: 1, select: { startAt: true } },
           },
         },
       },
@@ -187,11 +187,11 @@ export async function sendLateCheckInReminders() {
   for (const u of staff) {
     if (checkedInSet.has(u.id)) continue;
     if (u.therapist?.leaves.length) continue;
-    const sched = u.therapist?.schedules[0];
-    if (u.role === "PHYSIOTHERAPIST" && !sched) continue; // day off
+    const sched = u.therapist?.slots[0];
+    if (u.role === "PHYSIOTHERAPIST" && !sched) continue; // no slots today = day off
     if (await alreadySentToday(u.id, "checkin_reminder", today)) continue;
 
-    const startLabel = sched ? formatTime12(sched.startTime) : "9:00 AM";
+    const startLabel = sched ? formatTime12(localTimeString(sched.startAt)) : "9:00 AM";
     await pushDeduped(u.id, "FOLLOW_UP_REMINDER", "checkin_reminder", {
       title: `Ready to start, ${firstName(u.name)}?`,
       body: `Your shift started at ${startLabel} — tap to mark your check-in.`,

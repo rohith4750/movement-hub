@@ -26,11 +26,15 @@ export function leaveWindow(startDate: string, endDate: string, halfDay?: HalfDa
   return { start: localDateTime(startDate, "00:00"), end: localDateTime(endDate, "23:59") };
 }
 
-/** Working days between two dates (inclusive) for this physio; 0.5 for a half day. */
-export async function countLeaveDays(therapistId: string, startDate: string, endDate: string, halfDay?: HalfDay | null) {
-  const schedules = await prisma.therapistSchedule.findMany({ where: { therapistId, isActive: true }, select: { dayOfWeek: true } });
-  const working = new Set(schedules.map((s) => s.dayOfWeek as string));
-  const isWorking = (d: string) => !working.size || working.has(localDayCode(d));
+/** The clinic is closed on Sunday; every other day counts as a working day for leave. */
+export const CLINIC_WORKING_DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT"];
+
+/**
+ * Working days between two dates (inclusive); 0.5 for a half day. Physios create their slots day by day (no weekly
+ * pattern), so every day but Sunday counts. `therapistId` is kept for callers.
+ */
+export async function countLeaveDays(_therapistId: string, startDate: string, endDate: string, halfDay?: HalfDay | null) {
+  const isWorking = (d: string) => CLINIC_WORKING_DAYS.includes(localDayCode(d));
   if (halfDay) return isWorking(startDate) ? 0.5 : 0;
   let n = 0;
   for (let d = startDate; d <= endDate; d = addDays(d, 1)) if (isWorking(d)) n++;

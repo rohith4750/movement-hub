@@ -71,6 +71,8 @@ export const qk = {
     list: (opts: { homeVisit?: boolean; admin?: boolean } = {}) => ["therapists", "list", { homeVisit: !!opts.homeVisit, admin: !!opts.admin }] as const,
   },
   therapist: (id: string) => ["therapist", id] as const,
+  /** One physio's slots on one day (My slots). Under "calendar" so the schedule refresh group covers it. */
+  therapistSlots: (therapistId: string, day: string) => ["calendar", "slots", therapistId, day] as const,
   leaves: (therapistId: string) => ["leaves", therapistId] as const,
   leave: {
     mine: (year: number) => ["leave", "me", year] as const,

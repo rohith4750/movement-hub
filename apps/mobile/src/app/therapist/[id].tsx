@@ -1,11 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
-import { Linking, StyleSheet, Switch, View } from "react-native";
+import { Linking, StyleSheet, View } from "react-native";
 import { PinBadge, SetPinSheet } from "@/components/admin-pin";
 import { PhysioCountsCard } from "@/components/physio-counts";
-import { DateField, RequireRole, SectionTitle, SelectField, Sheet, goBack, type Option } from "@/components/form";
-import { Badge, Button, Card, ErrorBox, Field, FieldError, FormProblem, Input, KeyValue, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
+import { DateField, ListRow, RequireRole, SectionTitle, Sheet, goBack } from "@/components/form";
+import { Badge, Button, Card, ErrorBox, Field, FormProblem, Input, KeyValue, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
 import { api, fieldErrors } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth";
 import { confirm } from "@/lib/confirm";
@@ -27,25 +27,9 @@ interface TherapistDetail {
   bio: string | null;
   user: { id: string; name: string; email: string | null; phone: string; isActive: boolean };
   specializations: { specialization: { id: string; name: string } }[];
-  schedules: ScheduleRow[];
 }
-interface ScheduleRow { dayOfWeek: string; startTime: string; endTime: string; breakStart: string | null; breakEnd: string | null; slotMinutes: number }
 interface Leave { id: string; startDate: string; endDate: string; reason: string | null; status: "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED" }
 interface Conflict { id: string; appointmentNo: string; startAt: string; patient: { firstName: string; lastName: string | null; phone: string } }
-type Day = { dayOfWeek: string; on: boolean; startTime: string; endTime: string; breakStart: string; breakEnd: string; slotMinutes: number };
-
-const DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"] as const;
-const DAY_NAMES: Record<string, string> = { MON: "Monday", TUE: "Tuesday", WED: "Wednesday", THU: "Thursday", FRI: "Friday", SAT: "Saturday", SUN: "Sunday" };
-const TIME_OPTIONS: Option[] = Array.from({ length: (22 - 6) * 4 + 1 }, (_, i) => {
-  const m = 6 * 60 + i * 15;
-  const v = `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-  const h = Math.floor(m / 60);
-  return { value: v, label: `${h % 12 === 0 ? 12 : h % 12}:${String(m % 60).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}` };
-});
-const SLOT_OPTIONS: Option[] = [15, 20, 30, 45, 60].map((n) => ({ value: String(n), label: `${n} min` }));
-const BREAK_OPTIONS: Option[] = [{ value: "", label: "No break" }, ...TIME_OPTIONS];
-const timeLabel = (v: string | null) => TIME_OPTIONS.find((o) => o.value === v)?.label ?? v ?? "—";
-
 export default function TherapistScreen() {
   return (
     <RequireRole roles={["ADMIN", "RECEPTIONIST", "PHYSIOTHERAPIST"]} title="Physiotherapist">
@@ -75,17 +59,11 @@ function TherapistDetailScreen() {
   const leaves = useQuery({ queryKey: qk.leaves(id), queryFn: () => api.get<Leave[]>(`/therapists/${id}/leaves`), enabled: !!id && canLeave });
 
   const [pinFor, setPinFor] = useState<{ id: string; name: string; hasPin?: boolean } | null>(null);
-  const [editing, setEditing] = useState<Day[] | null>(null);
   const [leaveOpen, setLeaveOpen] = useState(false);
   // The leave sheet gets a new key every time it opens, so its dates and messages start fresh.
   const [leaveKey, setLeaveKey] = useState(0);
   const [conflicts, setConflicts] = useState<Conflict[] | null>(null);
-  const [generated, setGenerated] = useState<number | null>(null);
 
-  const generate = useAction(() => api.post<{ created: number }>(`/therapists/${id}/slots/generate`, { from: today(), to: addDaysYmd(today(), 30) }), {
-    refresh: ["schedule"],
-    onSuccess: (r) => setGenerated(r.created),
-  });
   const decide = useAction(
     ({ leaveId, status }: { leaveId: string; status: "APPROVED" | "REJECTED" }) => api.patch<{ conflicts: Conflict[] }>(`/therapists/${id}/leaves/${leaveId}`, { status }),
     {
@@ -112,16 +90,6 @@ function TherapistDetailScreen() {
   );
 
   const t = q.data;
-  const startEditing = () => {
-    const rows = t?.schedules ?? [];
-    setEditing(
-      DAYS.map((d) => {
-        const s = rows.find((x) => x.dayOfWeek === d);
-        return { dayOfWeek: d, on: !!s, startTime: s?.startTime ?? "09:00", endTime: s?.endTime ?? "18:00", breakStart: s?.breakStart ?? "13:00", breakEnd: s?.breakEnd ?? "14:00", slotMinutes: s?.slotMinutes ?? 30 };
-      }),
-    );
-  };
-
   return (
     <Screen edges={["top", "bottom"]} refreshing={q.isRefetching} onRefresh={() => { q.refetch(); leaves.refetch(); list.refetch(); }}>
       <TopBar title="Physiotherapist" onBack={() => goBack("/therapists")} />
@@ -170,39 +138,14 @@ function TherapistDetailScreen() {
             </>
           ) : null}
 
-          {/* ── Weekly schedule ── */}
-          <SectionTitle action={isAdmin && !editing ? <Button title="Edit" variant="ghost" small icon="create-outline" onPress={startEditing} /> : undefined}>Weekly schedule</SectionTitle>
-          {editing ? (
-            <ScheduleEditor
-              therapistId={id}
-              initial={editing}
-              onDone={() => setEditing(null)}
+          {/* ── Slots: physios create their own, day by day ── */}
+          {isAdmin || isSelf ? (
+            <ListRow
+              icon="time-outline"
+              title={isSelf ? "My slots" : "Slots"}
+              subtitle="Times open for booking, day by day"
+              onPress={() => router.push({ pathname: "/my-slots", params: isSelf ? {} : { therapistId: id } })}
             />
-          ) : (
-            <Card>
-              {t.schedules.length === 0 ? (
-                <Muted>No working hours set yet{isAdmin ? ". Tap Edit to add them." : "."}</Muted>
-              ) : (
-                DAYS.map((d) => {
-                  const s = t.schedules.find((x) => x.dayOfWeek === d);
-                  return (
-                    <Row key={d} style={{ justifyContent: "space-between", paddingVertical: 3 }}>
-                      <Text weight="semibold" style={{ width: 92 }}>{DAY_NAMES[d]}</Text>
-                      <Muted style={{ flex: 1, textAlign: "right", fontSize: 12 }}>
-                        {s ? `${timeLabel(s.startTime)} – ${timeLabel(s.endTime)}${s.breakStart ? ` · break ${timeLabel(s.breakStart)}–${timeLabel(s.breakEnd)}` : ""} · ${s.slotMinutes} min` : "Off"}
-                      </Muted>
-                    </Row>
-                  );
-                })
-              )}
-            </Card>
-          )}
-          {isAdmin && !editing ? (
-            <>
-              <Button title="Generate slots for next 30 days" variant="ghost" icon="refresh" onPress={() => generate.mutate()} loading={generate.isPending} />
-              {generated !== null ? <Muted style={{ fontSize: 12, color: colors.success }}>{generated} new slot{generated === 1 ? "" : "s"} created.</Muted> : null}
-              <ErrorBox error={generate.error} />
-            </>
           ) : null}
 
           {/* ── Leave ── */}
@@ -266,118 +209,6 @@ function TherapistDetailScreen() {
     </Screen>
   );
 }
-
-function addDaysYmd(d: string, n: number) {
-  const x = new Date(`${d}T12:00:00Z`);
-  x.setUTCDate(x.getUTCDate() + n);
-  return x.toISOString().slice(0, 10);
-}
-
-/* ───────────────────────── Schedule editor ───────────────────────── */
-
-/**
- * The problems of one working day, keyed for useValidation: `day-<n>-hours` (start / end / break against the working
- * hours, shown as one line under the day), and `day-<n>-breakStart` / `day-<n>-breakEnd` (a break needs both times or
- * none, so the missing one is asked for under its own box). An off day has no problems.
- */
-function dayProblems(d: Day, i: number): Record<string, string | undefined> {
-  const hours = `day-${i}-hours`;
-  const from = `day-${i}-breakStart`;
-  const to = `day-${i}-breakEnd`;
-  if (!d.on) return { [hours]: undefined, [from]: undefined, [to]: undefined };
-  const both = !!d.breakStart && !!d.breakEnd;
-  const hoursProblem =
-    d.startTime >= d.endTime
-      ? "Start must be before end"
-      : both && (d.breakStart < d.startTime || d.breakEnd > d.endTime)
-        ? "Break must be inside working hours"
-        : both && d.breakStart >= d.breakEnd
-          ? "Break end must be after break start"
-          : undefined;
-  return {
-    [hours]: hoursProblem,
-    [from]: d.breakEnd && !d.breakStart ? "Choose break start" : undefined,
-    [to]: d.breakStart && !d.breakEnd ? "Choose break end" : undefined,
-  };
-}
-
-function ScheduleEditor({ therapistId, initial, onDone }: { therapistId: string; initial: Day[]; onDone: () => void }) {
-  const [rows, setRows] = useState<Day[]>(initial);
-  const errors: Record<string, string | undefined> = {};
-  rows.forEach((r, i) => Object.assign(errors, dayProblems(r, i)));
-
-  const save = useAction(
-    () =>
-      api.put(`/therapists/${therapistId}/schedule`, {
-        regenerateDays: 30,
-        days: rows
-          .filter((r) => r.on)
-          .map((r) => ({
-            dayOfWeek: r.dayOfWeek,
-            startTime: r.startTime,
-            endTime: r.endTime,
-            slotMinutes: r.slotMinutes,
-            ...(r.breakStart && r.breakEnd ? { breakStart: r.breakStart, breakEnd: r.breakEnd } : {}),
-          })),
-      }),
-    { refresh: ["schedule"], onSuccess: onDone },
-  );
-  // Mounted fresh each time "Edit" is pressed, so nothing carries over from an earlier edit.
-  const v = useValidation(errors, fieldErrors(save.error));
-  // A change to a day shows that day's problems straight away (a picked time can make it invalid), not only on Save.
-  const upd = (i: number, patch: Partial<Day>) => {
-    setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
-    v.mark(`day-${i}-hours`);
-    v.mark(`day-${i}-breakStart`);
-    v.mark(`day-${i}-breakEnd`);
-  };
-
-  return (
-    <View style={{ gap: space.sm }}>
-      {rows.map((r, i) => {
-        const hoursError = v.err(`day-${i}-hours`);
-        return (
-          <Card key={r.dayOfWeek} style={!r.on ? { opacity: 0.7 } : undefined}>
-            <Row style={{ justifyContent: "space-between" }}>
-              <Text weight="semibold">{DAY_NAMES[r.dayOfWeek]}</Text>
-              <Row gap={6}>
-                <Muted style={{ fontSize: 12 }}>{r.on ? "Working" : "Off"}</Muted>
-                <Switch value={r.on} onValueChange={(on) => upd(i, { on })} trackColor={{ true: colors.gold500, false: colors.navy100 }} thumbColor={colors.white} accessibilityLabel={`${DAY_NAMES[r.dayOfWeek]} working`} />
-              </Row>
-            </Row>
-            {r.on ? (
-              <>
-                <Row gap={space.sm} style={{ alignItems: "flex-start" }}>
-                  <View style={{ flex: 1 }}><SelectField label="Start" required value={r.startTime} options={TIME_OPTIONS} onChange={(t) => upd(i, { startTime: t })} /></View>
-                  <View style={{ flex: 1 }}><SelectField label="End" required value={r.endTime} options={TIME_OPTIONS} onChange={(t) => upd(i, { endTime: t })} /></View>
-                </Row>
-                <Row gap={space.sm} style={{ alignItems: "flex-start" }}>
-                  <View style={{ flex: 1 }}>
-                    <SelectField label="Break from" required={!!r.breakEnd} error={v.err(`day-${i}-breakStart`)} value={r.breakStart} options={BREAK_OPTIONS} onChange={(t) => upd(i, { breakStart: t, ...(t ? {} : { breakEnd: "" }) })} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <SelectField label="Break to" required={!!r.breakStart} error={v.err(`day-${i}-breakEnd`)} value={r.breakEnd} options={BREAK_OPTIONS} onChange={(t) => upd(i, { breakEnd: t, ...(t ? {} : { breakStart: "" }) })} />
-                  </View>
-                </Row>
-                <SelectField label="Slot length" value={String(r.slotMinutes)} options={SLOT_OPTIONS} onChange={(m) => upd(i, { slotMinutes: Number(m) })} />
-                {hoursError ? <FieldError>{hoursError}</FieldError> : null}
-              </>
-            ) : null}
-          </Card>
-        );
-      })}
-      <Muted style={{ fontSize: 12 }}>Saving rebuilds free slots for the next 30 days. Booked appointments are never touched.</Muted>
-      <ErrorBox error={save.error} />
-      <FormProblem show={v.showSummary} />
-      <Row>
-        <Button title="Cancel" variant="ghost" onPress={onDone} style={{ flex: 1 }} />
-        <Button title="Save schedule" onPress={() => v.attempt(() => save.mutate())} loading={save.isPending} style={{ flex: 1 }} />
-      </Row>
-    </View>
-  );
-}
-
-/* ───────────────────────── Leave sheet ───────────────────────── */
 
 /** Add or apply for leave. From and To are both required, and To cannot be before From. The screen gives it a new key each time it opens. */
 function LeaveSheet({ open, therapistId, isAdmin, onClose, onSaved }: { open: boolean; therapistId: string; isAdmin: boolean; onClose: () => void; onSaved: (conflicts: Conflict[]) => void }) {

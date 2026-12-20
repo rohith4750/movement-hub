@@ -112,7 +112,7 @@ function NewTherapist() {
       <ErrorBox error={create.error} />
       <FormProblem show={v.showSummary} />
       <Button title={create.isPending ? "Creating…" : "Create physiotherapist"} icon="checkmark-circle-outline" onPress={() => v.attempt(() => create.mutate())} loading={create.isPending} />
-      <Muted style={{ fontSize: 12 }}>After creating, set their weekly schedule so patients can be booked with them.</Muted>
+      <Muted style={{ fontSize: 12 }}>After creating, they add their own slots (More → My slots) so patients can be booked with them.</Muted>
     </Screen>
   );
 }

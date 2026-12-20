@@ -12,7 +12,7 @@ import { addDays, dateOnly, dayRange, localDateString, localDateTime, localDayCo
 /**
  * Staff attendance: each staff member checks in when they arrive and out when they leave.
  * "Late" and "absent" are not stored; they are worked out when read:
- * - a physio is expected at the start of their weekly schedule for that day (no schedule = day off);
+ * - a physio is expected at their first slot of that day (no slots = day off); physios create their own slots;
  * - everyone else is expected at the clinic opening time;
  * - an approved leave covering the day means "on leave", never "absent".
  */
@@ -33,20 +33,21 @@ async function branchOf(req: Request) {
 }
 
 type Expect = { start: string | null; onLeave: boolean; off: boolean };
-type TherapistDays = { schedules: { dayOfWeek: string; startTime: string }[]; leaves: { startDate: Date; endDate: Date }[] };
+type TherapistDays = { slots: { startAt: Date }[]; leaves: { startDate: Date; endDate: Date }[] };
 
 /** What a person was expected to do on `date`. `t` is their physio schedule and leave, or null for other staff. */
 function expectFor(t: TherapistDays | null | undefined, date: string, opening: string): Expect {
   if (!t) return { start: opening, onLeave: false, off: false };
   const day = dayRange(date);
-  const sched = t.schedules.find((x) => x.dayOfWeek === localDayCode(date));
+  // Slots come sorted by time, so the first one on this date is when the physio starts.
+  const first = t.slots.find((x) => x.startAt >= day.gte && x.startAt < day.lt);
   const onLeave = t.leaves.some((l) => l.startDate < day.lt && l.endDate >= day.gte);
-  return { start: sched ? sched.startTime : null, onLeave, off: !sched };
+  return { start: first ? localTimeString(first.startAt) : null, onLeave, off: !first };
 }
 
 const therapistDays = (from: string, toExclusive: string) => ({
   userId: true,
-  schedules: { where: { isActive: true }, select: { dayOfWeek: true, startTime: true } },
+  slots: { where: { startAt: { gte: dayRange(from).gte, lt: dayRange(toExclusive).gte } }, orderBy: { startAt: "asc" as const }, select: { startAt: true } },
   leaves: { where: { status: "APPROVED" as const, startDate: { lt: dayRange(toExclusive).gte }, endDate: { gte: dayRange(from).gte } }, select: { startDate: true, endDate: true } },
 });
 

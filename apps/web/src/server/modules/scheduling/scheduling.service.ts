@@ -3,11 +3,17 @@ import { addDays, addMinutes, dayRange, localDateString, localDateTime, localDay
 import { badRequest } from "../../lib/http-error";
 
 /**
- * Create AVAILABLE slots for a therapist between two local dates (inclusive),
- * from their weekly template, skipping breaks and approved leave.
- * Existing slots are left untouched (unique therapistId+startAt).
+ * Slots used to be generated from each physio's weekly template. Since 2026-12-20 physios create their own slots
+ * day by day (POST /therapists/:id/slots), so this creates nothing. It stays so the old callers (nightly top-up,
+ * planner, booking, TV board) keep compiling; `generateFromTemplate` is the old behaviour, unused.
  */
-export async function generateSlots(therapistId: string, from: string, to: string) {
+export async function generateSlots(_therapistId: string, from: string, to: string) {
+  if (to < from) throw badRequest("'to' must be on or after 'from'");
+  return { created: 0, considered: 0 };
+}
+
+/** The old weekly-template generator. Not called anywhere; kept in case the clinic goes back to weekly patterns. */
+export async function generateFromTemplate(therapistId: string, from: string, to: string) {
   if (to < from) throw badRequest("'to' must be on or after 'from'");
   const [schedules, leaves] = await Promise.all([
     prisma.therapistSchedule.findMany({ where: { therapistId, isActive: true } }),

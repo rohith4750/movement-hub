@@ -17,6 +17,7 @@ const ITEMS = {
   planner: { href: "/planner", title: "Day planner", subtitle: "Plan tomorrow's visits", icon: "clipboard-outline", roles: ["ADMIN", "RECEPTIONIST"] },
   reminders: { href: "/reminders", title: "Visit reminders", subtitle: "WhatsApp patients about their visits", icon: "logo-whatsapp", roles: ["ADMIN", "RECEPTIONIST"] },
   book: { href: "/book", title: "Book appointment", subtitle: "New visit or walk-in", icon: "add-circle-outline", roles: ["ADMIN", "RECEPTIONIST"] },
+  mySlots: { href: "/my-slots", title: "My slots", subtitle: "Add the times you're free, day by day", icon: "time-outline", roles: ["PHYSIOTHERAPIST"] },
   schedule: { href: "/schedule", title: "Schedule", subtitle: "Day grid and blocked slots", icon: "grid-outline", roles: ["ADMIN", "RECEPTIONIST", "PHYSIOTHERAPIST"] },
   homeVisits: { href: "/home-visits", title: "Home visits", subtitle: "Visits at home, GPS check-in", icon: "home-outline", roles: ["ADMIN", "RECEPTIONIST", "PHYSIOTHERAPIST"] },
   plans: { href: "/treatment-plans", title: "Treatment plans", subtitle: "Plans, progress and status", icon: "clipboard-outline", roles: ["ADMIN", "RECEPTIONIST", "PHYSIOTHERAPIST"] },
@@ -47,7 +48,7 @@ const SECTIONS: Section[] = [
  * My day tab and patient search is the Patients tab, so this menu is only for the less frequent jobs.
  */
 const THERAPIST_SECTIONS: Section[] = [
-  { title: "My work", items: [ITEMS.plans, ITEMS.myEarnings, ITEMS.myLeave, ITEMS.homeVisits, ITEMS.schedule, ITEMS.allVisits] },
+  { title: "My work", items: [ITEMS.mySlots, ITEMS.plans, ITEMS.myEarnings, ITEMS.myLeave, ITEMS.homeVisits, ITEMS.schedule, ITEMS.allVisits] },
   { title: "Front desk", items: [ITEMS.book, ITEMS.addPatient, ITEMS.planner, ITEMS.reminders] },
   { title: "Billing", items: [ITEMS.billing, ITEMS.packages] },
   { title: "Clinic", items: [ITEMS.reports, ITEMS.therapists] },

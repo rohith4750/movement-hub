@@ -7,7 +7,7 @@ import { forbidden, notFound } from "../../lib/http-error";
 import { localDateTime, todayLocal } from "../../lib/time";
 import { authorize, roleAllows } from "../../middleware/auth";
 import { validate } from "../../middleware/validate";
-import { balanceFor, cancelLeave, recalcUnpaid, createLeave, decideLeave, leaveConflicts, shapeLeave } from "./leave.service";
+import { CLINIC_WORKING_DAYS, balanceFor, cancelLeave, recalcUnpaid, createLeave, decideLeave, leaveConflicts, shapeLeave } from "./leave.service";
 
 /**
  * Leave with a yearly allowance (see leave.service.ts for the rules).
@@ -34,13 +34,12 @@ leaveRouter.get(
     const therapistId = req.user!.therapistId;
     if (!therapistId) throw forbidden("Only physiotherapists have a leave balance");
     const year = yearOf(req);
-    const [balance, leaves, schedules] = await Promise.all([
+    const [balance, leaves] = await Promise.all([
       balanceFor(therapistId, year),
       prisma.therapistLeave.findMany({ where: { therapistId, startDate: yearRange(year) }, orderBy: { startDate: "desc" } }),
-      prisma.therapistSchedule.findMany({ where: { therapistId, isActive: true }, select: { dayOfWeek: true } }),
     ]);
-    // Working days let the app show "uses 3 days" before sending (empty = every day counts).
-    ok(res, { balance, workingDays: schedules.map((x) => x.dayOfWeek), leaves: leaves.map((l) => shapeLeave(l)) });
+    // Working days let the app show "uses 3 days" before sending: every day but Sunday.
+    ok(res, { balance, workingDays: CLINIC_WORKING_DAYS, leaves: leaves.map((l) => shapeLeave(l)) });
   }),
 );
 
