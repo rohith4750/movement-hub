@@ -1,6 +1,5 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { DailyProgressCard } from "@/components/daily-progress";
 import { CategoryBadge, visitSummary } from "@/components/patient-visits";
 import { usePatient } from "@/lib/queries";
 import { qk } from "@/lib/query-keys";
@@ -8,10 +7,10 @@ import { forget, refresh, useAction } from "@/lib/refresh";
 import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Linking, Pressable, View } from "react-native";
-import { ListRow, SectionTitle } from "@/components/form";
+import { ListRow } from "@/components/form";
 import { MedicalHistorySheet, SellPackageSheet, trendOf, usePainProgress } from "@/components/patient-sheets";
 import type { MedicalHistoryEntry, PlanDetail } from "@/lib/types";
-import { ActionTile, Avatar, Badge, Button, Card, ErrorBox, H2, KeyValue, Loading, Muted, Row, Screen, Text, TileGrid, TopBar } from "@/components/ui";
+import { Avatar, Badge, Button, Card, ErrorBox, H2, KeyValue, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
 import { api } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth";
 import { confirm } from "@/lib/confirm";
@@ -36,7 +35,6 @@ export default function PatientScreen() {
   const canDelete = hasRole(user, "ADMIN");
   const canAddHistory = hasRole(user, "PHYSIOTHERAPIST", "RECEPTIONIST");
   const canSell = hasRole(user, "ADMIN", "RECEPTIONIST");
-  const canPlan = hasRole(user, "PHYSIOTHERAPIST", "ADMIN");
   const canSeeProgress = hasRole(user, "PHYSIOTHERAPIST", "ADMIN");
 
   // The three things a physio does from here: the next visit, progress, the plan.
@@ -57,13 +55,10 @@ export default function PatientScreen() {
     : allPlans.reduce<string | null>((best, t) => (best === null ? t.id : best), null);
   // A new patient (nothing held yet: no completed visit, plan or package) gets a simple file: their details and
   // Book appointment, plus any visit already booked. Everything else appears once their care has started.
-  // Once the patient has an active plan, their page shows only the sessions (record today's, and the day-by-day list).
   const activePlan = p ? p.treatmentPlans.find((t) => t.status === "ACTIVE") ?? null : null;
   const activePlanId = activePlan ? activePlan.id : "";
   const planQ = useQuery({ queryKey: qk.plan(activePlanId), queryFn: () => api.get<PlanDetail>(`/treatment-plans/${activePlanId}`), enabled: !!activePlanId });
   const planPhysio = planQ.data ? planQ.data.therapist.user.name : "";
-  const therapies = planQ.data ? planQ.data.items.map((i) => ({ id: i.id, name: i.name, category: i.category, days: i.days ?? null })) : [];
-  const sessionsOnly = !!activePlan;
   const simple = !!p && p.treatmentPlans.length === 0 && p.packages.length === 0 && !p.appointments.some((a) => a.status === "COMPLETED");
   const planHint = progress.data && progress.data.activePlan ? `${progress.data.activePlan.completedSessions} of ${progress.data.activePlan.prescribedSessions} days done` : "Sessions, therapies, discharge";
 
@@ -166,7 +161,8 @@ export default function PatientScreen() {
               </View>
             </Row>
             {p.primaryTherapist || planPhysio ? <Muted style={{ fontSize: 13 }}>Consultant physio: {p.primaryTherapist ? p.primaryTherapist.user.name : planPhysio}</Muted> : null}
-            {p.visits ? <Muted style={{ fontSize: 13 }}>{visitSummary(p.visits)}</Muted> : null}
+            {/* The next visit has its own row below, so it isn't repeated here. */}
+            {p.visits ? <Muted style={{ fontSize: 13 }}>{visitSummary({ ...p.visits, nextVisitAt: null })}</Muted> : null}
             {p.treatedAtHome ? (
               <Row gap={6}>
                 <Ionicons name="home-outline" size={14} color={colors.gold700} />
@@ -175,37 +171,12 @@ export default function PatientScreen() {
             ) : null}
           </Card>
 
-          {sessionsOnly && activePlan ? (
-            <>
-              {mainRows}
-              <DailyProgressCard title="Sessions" planId={activePlan.id} canRecord={canSeeProgress} therapies={therapies} />
-            </>
-          ) : (
-            <>
+          {/* One layout for every patient. Today's session and the day-by-day list are in Patient Records. */}
+          <>
             {mainRows}
 
             {canBook ? (
               <Button title="Book appointment" variant="gold" icon="add-circle-outline" onPress={() => router.push({ pathname: "/book", params: { patientId: p.id } })} />
-            ) : null}
-
-            {!simple && (canSell || canPlan || canAddHistory) ? (
-              <View style={{ gap: space.sm }}>
-                <SectionTitle>Actions</SectionTitle>
-                <TileGrid>
-                  {canSell ? <ActionTile icon="pricetags-outline" title="Sell package" onPress={() => setPanel("package")} /> : null}
-                  {canAddHistory ? (
-                    <ActionTile
-                      icon="medkit-outline"
-                      title="Add medical history"
-                      onPress={() => {
-                        setEditingHistory(null);
-                        setPanel("history");
-                      }}
-                    />
-                  ) : null}
-                  {canEdit ? <ActionTile icon="create-outline" title="Edit patient" onPress={() => router.push({ pathname: "/patient/edit/[id]", params: { id: p.id } })} /> : null}
-                </TileGrid>
-              </View>
             ) : null}
 
 
@@ -261,26 +232,23 @@ export default function PatientScreen() {
                 )}
               </Card>
 
+              {/* The current plan has its own row above; the full list only when there are earlier plans too. */}
+              {p.treatmentPlans.length > 1 ? (
               <Card>
-                <Row style={{ justifyContent: "space-between" }}>
-                  <H2>Treatment plans</H2>
-                </Row>
-                {p.treatmentPlans.length === 0 ? (
-                  <Muted>No plans yet.</Muted>
-                ) : (
-                  p.treatmentPlans.map((t) => (
+                <H2>All treatment plans</H2>
+                {p.treatmentPlans.map((t) => (
                     <Pressable key={t.id} onPress={() => router.push({ pathname: "/plan/[id]", params: { id: t.id } })} accessibilityRole="button">
                       <Row style={{ justifyContent: "space-between", paddingVertical: 6 }}>
                         <View style={{ flex: 1 }}>
                           <Text weight="semibold">{t.title}</Text>
-                          <Muted style={{ fontSize: 12 }}>{t.prescribedSessions} sessions · {date(t.createdAt)}</Muted>
+                          <Muted style={{ fontSize: 12 }}>{t.prescribedSessions} days · {date(t.createdAt)}</Muted>
                         </View>
                         <Badge status={t.status} />
                       </Row>
                     </Pressable>
-                  ))
-                )}
+                ))}
               </Card>
+              ) : null}
 
               <Card>
                 <Row style={{ justifyContent: "space-between" }}>
@@ -311,8 +279,7 @@ export default function PatientScreen() {
                 <Muted style={{ fontSize: 12, textAlign: "center" }}>Patients with upcoming appointments or unpaid invoices can&apos;t be deleted until those are cleared.</Muted>
               </>
             ) : null}
-            </>
-          )}
+          </>
 
           <MedicalHistorySheet
             key={editingHistory ? editingHistory.id : "new"}

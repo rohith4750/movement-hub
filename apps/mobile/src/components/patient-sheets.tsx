@@ -305,7 +305,7 @@ export function TrendCard({ patientId }: { patientId: string }) {
           <Animated.View entering={enter(2)} style={{ flex: 1 }}>
             <Text weight="bold" style={{ fontSize: 22, color: tone }}>{t.word}</Text>
             {t.pain ? <Text weight="semibold" style={{ color: colors.navy700 }}>{t.pain} (start → now)</Text> : <Muted>Shows after the first session.</Muted>}
-            {p && p.activePlan ? <Muted style={{ fontSize: 12 }}>{p.activePlan.completedSessions} of {p.activePlan.prescribedSessions} sessions done</Muted> : null}
+            {p && p.activePlan ? <Muted style={{ fontSize: 12 }}>{p.activePlan.completedSessions} of {p.activePlan.prescribedSessions} days done</Muted> : null}
           </Animated.View>
         </Row>
       )}

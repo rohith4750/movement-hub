@@ -237,7 +237,8 @@ export default function PlanScreen() {
             <View style={{ gap: space.sm }}>
               <ErrorBox error={remove.error} />
               {canEdit ? <Button title="Edit plan" variant="ghost" icon="create-outline" onPress={() => router.push({ pathname: "/plan/edit/[id]", params: { id: p.id } })} /> : null}
-              {canComplete ? <Button title="Complete treatment" variant="gold" icon="checkmark-done-outline" onPress={openDischarge} /> : null}
+              {/* When every day is done the gold card above already offers it. */}
+              {canComplete && !p.progress.readyToComplete ? <Button title="Complete treatment" variant="gold" icon="checkmark-done-outline" onPress={openDischarge} /> : null}
               {canCancel ? <Button title="Cancel plan" variant="danger" icon="close-circle-outline" onPress={() => { setCancelKey((k) => k + 1); setCancelOpen(true); }} /> : null}
               {canDelete ? <Button title="Delete plan" variant="danger" icon="trash-outline" onPress={() => remove.mutate()} loading={remove.isPending} /> : null}
             </View>
