@@ -3,6 +3,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Linking, StyleSheet, Switch, View } from "react-native";
 import { PinBadge, SetPinSheet } from "@/components/admin-pin";
+import { PhysioCountsCard } from "@/components/physio-counts";
 import { DateField, RequireRole, SectionTitle, SelectField, Sheet, goBack, type Option } from "@/components/form";
 import { Badge, Button, Card, ErrorBox, Field, FieldError, FormProblem, Input, KeyValue, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
 import { api, fieldErrors } from "@/lib/api";
@@ -60,6 +61,8 @@ function TherapistDetailScreen() {
   const isAdmin = hasRole(user, "ADMIN");
   const isSelf = user?.role === "PHYSIOTHERAPIST" && user.therapistId === id;
   const canLeave = isAdmin || isSelf;
+  // Money figures: owner, admin and accounts see any physio; a physio only their own (the API returns a physio's own row).
+  const canSeeCounts = isSelf || user?.role === "SUPER_ADMIN" || user?.role === "ADMIN" || user?.role === "ACCOUNTANT";
 
   const q = useQuery({ queryKey: qk.therapist(id), queryFn: () => api.get<TherapistDetail>(`/therapists/${id}`), enabled: !!id });
   // PIN status comes from the list endpoint (detail never exposes PIN data).
@@ -159,6 +162,13 @@ function TherapistDetailScreen() {
             </Row>
           ) : null}
           <ErrorBox error={remove.error} />
+
+          {canSeeCounts && id ? (
+            <>
+              <SectionTitle>Patients, visits and revenue</SectionTitle>
+              <PhysioCountsCard therapistId={id} />
+            </>
+          ) : null}
 
           {/* ── Weekly schedule ── */}
           <SectionTitle action={isAdmin && !editing ? <Button title="Edit" variant="ghost" small icon="create-outline" onPress={startEditing} /> : undefined}>Weekly schedule</SectionTitle>
