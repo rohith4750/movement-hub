@@ -459,6 +459,8 @@ model Therapist {
 model TherapistPay {
   therapistId   String    @id
   monthlySalary Decimal   @default(0) @db.Decimal(10, 2)
+  /// Only physios picked by the owner get the home-visit share; for the others the hub keeps the whole home visit.
+  getsHomeShare Boolean   @default(false)
   updatedAt     DateTime  @updatedAt
 
   therapist Therapist @relation(fields: [therapistId], references: [id], onDelete: Cascade)
