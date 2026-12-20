@@ -13,6 +13,7 @@ import { TherapistFilter } from "@/components/therapist-filter";
 import { colors, radius, space } from "@/theme";
 
 type Filter = "due" | "DRAFT" | "PAID" | "CANCELLED" | "all";
+type Kind = "" | "auto" | "manual";
 
 interface InvoiceRow {
   id: string;
@@ -25,6 +26,8 @@ interface InvoiceRow {
   createdAt: string;
   patient: { id: string; patientCode: string; firstName: string; lastName: string | null };
   therapist?: { id: string; user: { name: string } } | null;
+  /** Made automatically from a booked visit (false = made by hand). */
+  auto?: boolean;
 }
 
 const DUE = ["ISSUED", "PARTIALLY_PAID"];
@@ -46,6 +49,7 @@ function BillingList() {
   const [physio, setPhysio] = useListValue<string>("billing", "physio", "");
   const [filter, setFilter] = useListValue<Filter>("billing", "filter", "due");
   const [search, setSearch] = useListValue<string>("billing", "search", "");
+  const [kind, setKind] = useListValue<Kind>("billing", "kind", "");
   const [debounced, setDebounced] = useState(search.trim());
   useEffect(() => {
     const t = setTimeout(() => setDebounced(search.trim()), 300);
@@ -57,9 +61,9 @@ function BillingList() {
   const apiStatus = filter === "due" ? "DUE" : filter === "all" ? undefined : filter;
   const therapistId = isPhysio ? undefined : physio || undefined;
   const q = usePagedList<InvoiceRow>(
-    qk.invoices.paged({ status: apiStatus ?? "any", search: debounced, therapistId: isPhysio ? "me" : physio }),
+    qk.invoices.paged({ status: apiStatus ?? "any", search: debounced, therapistId: isPhysio ? "me" : physio, kind }),
     "/invoices",
-    { status: apiStatus, search: debounced || undefined, therapistId, summary: "true" },
+    { status: apiStatus, search: debounced || undefined, therapistId, kind: kind || undefined, summary: "true" },
   );
   const rows = q.items;
   const outstanding = q.meta && typeof q.meta.outstanding === "number" ? q.meta.outstanding : 0;
@@ -97,6 +101,15 @@ function BillingList() {
           { value: "PAID", label: "Paid" },
           { value: "CANCELLED", label: "Cancelled" },
           { value: "all", label: "All" },
+        ]}
+      />
+      <Chips<Kind>
+        value={kind}
+        onChange={setKind}
+        options={[
+          { value: "", label: "All bills" },
+          { value: "auto", label: "Automated" },
+          { value: "manual", label: "Manual" },
         ]}
       />
 
@@ -142,7 +155,7 @@ function BillingList() {
                 </Row>
                 <Row style={{ justifyContent: "space-between" }}>
                   <Muted style={{ fontSize: 12, flex: 1 }} numberOfLines={1}>
-                    {i.invoiceNo} · {shortDate(i.issuedAt ?? i.createdAt)}
+                    {i.invoiceNo} · {shortDate(i.issuedAt ?? i.createdAt)}{i.auto === undefined ? "" : i.auto ? " · Automated" : " · Manual"}
                   </Muted>
                   <Row gap={4}>
                     <Text weight="bold">{inr(i.totalAmount)}</Text>

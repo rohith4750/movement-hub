@@ -1,5 +1,6 @@
 import { Router } from "../../router";
 import bcrypt from "bcryptjs";
+import { randomInt } from "node:crypto";
 import { z } from "zod";
 import { prisma, type Prisma } from "@movement-hub/database";
 import { created, handler, idParam, ok, q } from "../../lib/http";
@@ -12,6 +13,13 @@ import { phoneSchema } from "../../lib/validators";
 import { createLeave, decideLeave, shapeLeave } from "../leave/leave.service";
 import { deleteStaffUser } from "../users/user.service";
 import { pinFields, pinSchema } from "../../lib/pin";
+import { sendWelcomeEmail } from "../../lib/mailer";
+
+/** A 10-character password without look-alike characters (0/O, 1/l/I), made when the admin leaves the password out. */
+function makePassword() {
+  const chars = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
+  return Array.from({ length: 10 }, () => chars[randomInt(chars.length)]).join("");
+}
 
 export const therapistRouter = Router();
 export const specializationRouter = Router();
@@ -68,12 +76,14 @@ therapistRouter.post(
       name: z.string().min(2),
       email: z.string().email().toLowerCase(),
       phone: phoneSchema,
-      password: z.string().min(8, "Password must be at least 8 characters"),
+      // Optional: when left out the system makes one and emails it to the physio.
+      password: z.string().min(8, "Password must be at least 8 characters").optional(),
       pin: pinSchema, // mobile-app PIN
     }),
   }),
   handler(async (req, res) => {
-    const { name, email, phone, password, pin, specializationIds, ...profile } = req.body;
+    const { name, email, phone, password: given, pin, specializationIds, ...profile } = req.body;
+    const password: string = given ?? makePassword();
     const branchId = req.user!.branchId ?? (await prisma.branch.findFirstOrThrow()).id;
     const user = await prisma.user.create({
       data: {
@@ -85,7 +95,10 @@ therapistRouter.post(
       include: { therapist: { include } },
     });
     await audit(req, "CREATE", "Therapist", user.therapist!.id, null, user.therapist);
-    created(res, user.therapist);
+    // A made-up password is emailed to the physio. If the email can't be sent, the admin is shown it once to pass on.
+    if (given) return created(res, user.therapist);
+    const mail = await sendWelcomeEmail({ to: email, name, password, roleText: "a physiotherapist" });
+    created(res, { ...user.therapist, emailed: mail.delivered, ...(mail.delivered ? {} : { tempPassword: password }) });
   }),
 );
 

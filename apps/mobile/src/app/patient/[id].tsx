@@ -74,12 +74,15 @@ export default function PatientScreen() {
     : planToShow ? planHint : "No plan yet";
   const mainRows = p ? (
     <View style={{ gap: space.sm }}>
-      <ListRow
-        icon="play-circle-outline"
-        title={nextVisit && nextVisit.status === "IN_PROGRESS" ? "Continue visit" : "Next visit"}
-        subtitle={nextVisit ? `${visitWhen} · ${label(nextVisit.type)}` : "No visit booked"}
-        onPress={nextVisit ? () => router.push({ pathname: "/appointment/[id]", params: { id: nextVisit.id } }) : undefined}
-      />
+      {/* Shown only once a visit is booked: a new patient with nothing booked has no "Next visit" row. */}
+      {nextVisit ? (
+        <ListRow
+          icon="play-circle-outline"
+          title={nextVisit.status === "IN_PROGRESS" ? "Continue visit" : "Next visit"}
+          subtitle={`${visitWhen} · ${label(nextVisit.type)}`}
+          onPress={() => router.push({ pathname: "/appointment/[id]", params: { id: nextVisit.id } })}
+        />
+      ) : null}
       {canSeeProgress ? (
         <ListRow
           icon="document-text-outline"
@@ -88,12 +91,13 @@ export default function PatientScreen() {
           onPress={() => router.push({ pathname: "/progress/[id]", params: { id: p.id } })}
         />
       ) : null}
-      {canSeeProgress ? (
+      {/* Shown only once the patient has a plan (made in the First Consultation). */}
+      {canSeeProgress && planToShow ? (
         <ListRow
           icon="clipboard-outline"
           title="Treatment plan"
           subtitle={planSubtitle}
-          onPress={planToShow ? () => router.push({ pathname: "/plan/[id]", params: { id: planToShow } }) : undefined}
+          onPress={() => router.push({ pathname: "/plan/[id]", params: { id: planToShow } })}
         />
       ) : null}
       <ListRow icon="calendar-outline" title="Visits" subtitle="All visits, upcoming and past" onPress={() => router.push({ pathname: "/patient/visits/[id]", params: { id: p.id } })} />

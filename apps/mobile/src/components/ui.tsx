@@ -1,4 +1,5 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { useQueryClient } from "@tanstack/react-query";
 import { Image } from "expo-image";
 import { Children, cloneElement, Fragment, isValidElement, useEffect, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import {
@@ -73,6 +74,17 @@ export function Screen({
   footer?: ReactNode;
 }) {
   const insets = useSafeAreaInsets();
+  // Pull to refresh on every page: a page without its own refresh reloads the data it shows (what is typed in a form
+  // is kept, it lives in the page's state).
+  const qc = useQueryClient();
+  const [reloading, setReloading] = useState(false);
+  const pull = onRefresh
+    ? onRefresh
+    : () => {
+        setReloading(true);
+        void qc.refetchQueries({ type: "active" }).finally(() => setReloading(false));
+      };
+  const pulling = onRefresh ? !!refreshing : reloading;
   const top = edges.includes("top") ? insets.top : 0;
   const bottom = edges.includes("bottom") ? insets.bottom : 0;
   const body = { paddingBottom: footer ? space.xl : space.xl * 2 + bottom };
@@ -107,7 +119,7 @@ export function Screen({
                 }
               : undefined
           }
-          refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={colors.gold500} colors={[colors.navy700]} /> : undefined}
+          refreshControl={<RefreshControl refreshing={pulling} onRefresh={pull} tintColor={colors.gold500} colors={[colors.navy700]} />}
         >
           {blocks}
         </ScrollView>

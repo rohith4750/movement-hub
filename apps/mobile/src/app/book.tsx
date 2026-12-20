@@ -67,7 +67,7 @@ export default function Book() {
   const params = useLocalSearchParams<{ reschedule?: string; patientId?: string; type?: string; walkIn?: string; therapistId?: string; date?: string }>();
   const rescheduleId = typeof params.reschedule === "string" ? params.reschedule : undefined;
   const fixedPatient = typeof params.patientId === "string" ? params.patientId : undefined;
-  const [walkInChoice, setWalkIn] = useState(params.walkIn === "1");
+  const walkInChoice = params.walkIn === "1";
   const [slotGone, setSlotGone] = useState<string | null>(null);
 
   const original = useAppointment(rescheduleId);
@@ -95,18 +95,13 @@ export default function Book() {
   const patientId = original.data?.patient.id ?? fixedPatient ?? patientChoice ?? "";
   const patient = usePatient(patientId || undefined);
   const hadFirst = !!patient.data && !!patient.data.hasFirstConsultation;
-  // A patient who can't come to the hub (First Consultation at home) is treated by home visits: Home Visit comes first
-  // and is picked for them. The hub stays available.
-  const atHome = hadFirst && !!patient.data && !!patient.data.treatedAtHome;
-  // Before the First Consultation, a Home Visit is that consultation held at the patient's home.
-  const typeOptions = atHome
-    ? [
-        ...TYPES.filter((t) => t.value === "HOME_VISIT").map((t) => ({ ...t, hint: "This patient is treated at home" })),
-        ...TYPES.filter((t) => t.value !== "INITIAL_CONSULTATION" && t.value !== "HOME_VISIT"),
-      ]
-    : hadFirst
-      ? TYPES.filter((t) => t.value !== "INITIAL_CONSULTATION")
-      : TYPES.map((t) => (t.value === "HOME_VISIT" ? { ...t, hint: "First consultation at the patient's home" } : t));
+  // A Home Visit patient (patient type Home, or First Consultation done at home) gets Home Visit picked for them. The
+  // list keeps the same order for everyone: First Consultation, Therapy session (In Hub), Home Visit, Follow up.
+  const atHome = !!patient.data && (patient.data.patientType === "HOME" || !!patient.data.treatedAtHome);
+  // First Consultation only once per patient. Before it, a Home Visit is that consultation held at the patient's home.
+  const typeOptions = (hadFirst ? TYPES.filter((t) => t.value !== "INITIAL_CONSULTATION") : TYPES).map((t) =>
+    t.value !== "HOME_VISIT" ? t : !hadFirst ? { ...t, hint: "First consultation at the patient's home" } : atHome ? { ...t, hint: "This patient is treated at home" } : t,
+  );
   const initialType = typeOptions.some((t) => t.value === params.type) ? (params.type as AppointmentType) : atHome ? "HOME_VISIT" : null;
   const typePicked = original.data?.type ?? typeChoice ?? initialType;
   const type: AppointmentType = typePicked ?? "INITIAL_CONSULTATION";
@@ -513,17 +508,6 @@ export default function Book() {
       {step === "time" ? (
         <Card>
           <H2>{rescheduleId ? "New date & time" : "Physiotherapist & time"}</H2>
-          {!rescheduleId && type !== "HOME_VISIT" ? (
-            <Chips<"ahead" | "walkin">
-              value={walkIn ? "walkin" : "ahead"}
-              onChange={(v) => {
-                setWalkIn(v === "walkin");
-                setDayChoice(null);
-                resetSlot();
-              }}
-              options={[{ value: "ahead", label: "Booked ahead" }, { value: "walkin", label: "Walk-in (here now)" }]}
-            />
-          ) : null}
           {walkIn ? <Muted style={{ fontSize: 12 }}>Today only. The patient is checked in as soon as you book, and the slot that is running now can be used.</Muted> : null}
           {slotGone ? (
             <Muted style={{ fontSize: 12, color: colors.warning }}>{slotGone}</Muted>

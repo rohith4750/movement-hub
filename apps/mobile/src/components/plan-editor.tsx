@@ -51,7 +51,7 @@ export function PlanEditor({ plan, patientId, onSaved }: { plan?: TreatmentPlan;
     },
     {
       refresh: ["clinical"],
-      confirm: () => (editing ? null : { title: "Create treatment plan?", message: `${total ? `${total} days` : "New plan"}${diagnosis.trim() ? ` · ${diagnosis.trim()}` : ""}`, ok: "Create" }),
+      confirm: () => (editing ? { title: "Save changes to the plan?", message: `${total ? `${total} days` : "Plan"}${diagnosis.trim() ? ` · ${diagnosis.trim()}` : ""}`, ok: "Save" } : { title: "Create treatment plan?", message: `${total ? `${total} days` : "New plan"}${diagnosis.trim() ? ` · ${diagnosis.trim()}` : ""}`, ok: "Create" }),
       onSuccess: (id) => onSaved(id),
     },
   );

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { useState } from "react";
-import { Pressable, StyleSheet, Switch, View } from "react-native";
+import { Alert, Pressable, StyleSheet, Switch, View } from "react-native";
 import { PinFields, pinErrors } from "@/components/admin-pin";
 import { RequireRole, SectionTitle, goBack } from "@/components/form";
 import { Button, Card, ErrorBox, Field, FormProblem, Input, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
@@ -23,18 +23,17 @@ export default function NewTherapistScreen() {
 
 function NewTherapist() {
   const specs = useQuery({ queryKey: qk.specializations(), queryFn: () => api.get<{ id: string; name: string }[]>("/specializations") });
-  const [f, setF] = useState({ name: "", email: "", phone: "", password: "", qualification: "BPT", experienceYears: "0", colorTag: SWATCHES[0], isAvailableForHomeVisit: false });
+  const [f, setF] = useState({ name: "", email: "", phone: "", qualification: "BPT", experienceYears: "0", colorTag: SWATCHES[0], isAvailableForHomeVisit: false });
   const [specIds, setSpecIds] = useState<string[]>([]);
   const [pin, setPin] = useState("");
   const [confirm, setConfirm] = useState("");
 
   const create = useAction(
     () =>
-      api.post<{ id: string }>("/therapists", {
+      api.post<{ id: string; emailed?: boolean; tempPassword?: string }>("/therapists", {
         name: f.name.trim(),
         email: f.email.trim(),
         phone: f.phone.trim(),
-        password: f.password,
         qualification: f.qualification.trim(),
         experienceYears: Number(f.experienceYears) || 0,
         colorTag: f.colorTag,
@@ -44,13 +43,18 @@ function NewTherapist() {
       }),
     {
       refresh: ["staff", "schedule"],
-      confirm: () => ({ title: "Add physiotherapist?", message: `${f.name.trim()} · ${f.phone.trim()}. They can sign in to the app and add their own slots.`, ok: "Add" }),
-      onSuccess: (t) => router.replace({ pathname: "/therapist/[id]", params: { id: t.id } }),
+      confirm: () => ({ title: "Add physiotherapist?", message: `${f.name.trim()} · ${f.phone.trim()}. Their web password is made automatically and emailed to ${f.email.trim()}.`, ok: "Add" }),
+      onSuccess: (t) => {
+        const sentTo = f.email.trim();
+        if (t.tempPassword) Alert.alert("Email could not be sent", `Give this web password to ${f.name.trim()} yourself:\n\n${t.tempPassword}\n\nIt is shown only now.`);
+        else if (t.emailed) Alert.alert("Physiotherapist added", `Their web password was emailed to ${sentTo}.`);
+        router.replace({ pathname: "/therapist/[id]", params: { id: t.id } });
+      },
     },
   );
 
-  // What the API requires: name and qualification of 2+ characters, an email, a mobile number, a web password of 8+
-  // characters, and the app PIN. Experience is digits only and optional (it counts as 0 when empty).
+  // What the API requires: name and qualification of 2+ characters, an email, a mobile number and the app PIN. The web
+  // password is made by the system and emailed to the physio. Experience is digits only and optional (it counts as 0 when empty).
   // Qualification sits in a narrower cell than the others, so its message is a little shorter.
   const qualification = f.qualification.trim();
   const errors = {
@@ -58,7 +62,6 @@ function NewTherapist() {
     email: requiredEmailProblem(f.email),
     phone: phoneProblem(f.phone),
     qualification: !qualification ? "Qualification is required" : qualification.length < 2 ? "At least 2 characters" : undefined,
-    password: !f.password ? "Password is required" : f.password.length < 8 ? "Password must be at least 8 characters" : undefined,
     ...pinErrors(pin, confirm),
   };
   // Also shows what the server rejected, e.g. "This email address is already in use".
@@ -105,7 +108,7 @@ function NewTherapist() {
 
       <SectionTitle>Web portal sign-in</SectionTitle>
       <Card>
-        <Field label="Web password (min 8 characters)" required error={err("password")}><Input value={f.password} onChangeText={(t) => setF({ ...f, password: t })} onBlur={() => mark("password")} invalid={!!err("password")} secureTextEntry autoComplete="new-password" /></Field>
+        <Muted>The web password is made automatically and emailed to the address above.</Muted>
       </Card>
 
       <SectionTitle>Mobile app sign-in</SectionTitle>

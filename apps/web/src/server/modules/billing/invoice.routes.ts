@@ -45,6 +45,8 @@ const listQuery = paginationQuery.extend({
   to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   /** Super Admin: one physio's bills ("none" = not linked to a physio). Physios always get their own. */
   therapistId: z.union([z.string().uuid(), z.literal("none")]).optional(),
+  /** auto: bills made from booked visits (a line is tied to a visit) · manual: bills made by hand (no line tied to a visit). */
+  kind: z.enum(["auto", "manual"]).optional(),
 });
 
 invoiceRouter.get(
@@ -60,12 +62,13 @@ invoiceRouter.get(
       ...(scope ? { therapistId: scope === "none" ? null : scope } : {}),
       patientId: scopePatient(req, query.patientId),
       ...(query.from || query.to ? { createdAt: { ...(query.from ? { gte: dayRange(query.from).gte } : {}), ...(query.to ? { lt: dayRange(query.to).lt } : {}) } } : {}),
+      ...(query.kind === "auto" ? { items: { some: { appointmentId: { not: null } } } } : query.kind === "manual" ? { items: { none: { appointmentId: { not: null } } } } : {}),
       ...(query.search ? { OR: [{ invoiceNo: { contains: query.search, mode: "insensitive" } }, { patient: { firstName: { contains: query.search, mode: "insensitive" } } }] } : {}),
     };
     // A patient never sees a bill the clinic has not issued yet (the front desk may still be editing it).
     const where: Prisma.InvoiceWhereInput = { ...base, status: isPatient(req) ? (query.status && query.status !== "DRAFT" ? wanted : { not: "DRAFT" }) : wanted };
     const [data, total, summary] = await Promise.all([
-      prisma.invoice.findMany({ where, ...paging(query), orderBy: { createdAt: "desc" }, include: { patient: { select: { id: true, patientCode: true, firstName: true, lastName: true } }, therapist: { select: { id: true, user: { select: { name: true } } } } } }),
+      prisma.invoice.findMany({ where, ...paging(query), orderBy: { createdAt: "desc" }, include: { patient: { select: { id: true, patientCode: true, firstName: true, lastName: true } }, therapist: { select: { id: true, user: { select: { name: true } } } }, _count: { select: { items: { where: { appointmentId: { not: null } } } } } } }),
       prisma.invoice.count({ where }),
       // Same physio / patient / date / search filters, across every page, whatever status chip is selected.
       query.summary === "true" && !isPatient(req)
@@ -76,7 +79,7 @@ invoiceRouter.get(
         : null,
     ]);
     const extra = summary ? { outstanding: Number(summary[0]._sum.dueAmount ?? 0), dueCount: summary[0]._count, draftCount: summary[1] } : {};
-    ok(res, data, { ...meta(query, total), ...extra });
+    ok(res, data.map(({ _count, ...inv }) => ({ ...inv, auto: _count.items > 0 })), { ...meta(query, total), ...extra });
   }),
 );
 

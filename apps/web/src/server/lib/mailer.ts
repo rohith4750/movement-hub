@@ -487,3 +487,57 @@ export async function sendLeaveEmail(opts: {
     return { delivered: false };
   }
 }
+
+/**
+ * Welcome email for a new staff member with their sign-in email and the password the system made for them.
+ * Never throws: a mail problem must not undo creating the account (the caller shows the password instead).
+ */
+export async function sendWelcomeEmail(opts: { to: string; name: string; password: string; roleText: string }): Promise<{ delivered: boolean }> {
+  if (!isSmtpConfigured()) {
+    console.info(`[SMTP WELCOME DEV] To: ${opts.to} | account created (password not logged)`);
+    return { delivered: false };
+  }
+  try {
+    const firstName = opts.name.trim().split(/\s+/)[0] || opts.name;
+    const intro = `your Movement Hub account as ${opts.roleText} is ready. Use these details to sign in to the web portal. Please change the password after your first sign-in.`;
+    const rows = [
+      { label: "Sign-in email", value: opts.to },
+      { label: "Password", value: opts.password },
+      { label: "Web portal", value: "https://www.movementhub.site" },
+    ];
+    const text = [
+      `Movement Hub — Welcome`,
+      ``,
+      `Hi ${firstName}, ${intro}`,
+      ``,
+      ...rows.map((r) => `${r.label}: ${r.value}`),
+      ``,
+      `For the mobile app, sign in with the PIN the clinic set for you.`,
+      ``,
+      `${CLINIC_INFO.name}`,
+      `${CLINIC_INFO.shortAddress} · ${CLINIC_INFO.phone}`,
+    ].join("\n");
+    const logo = getLogoConfig();
+    const html = buildNoticeEmailHtml({
+      logoSrc: logo.src,
+      title: "Welcome to Movement Hub",
+      greetingName: firstName,
+      intro,
+      rows,
+      badge: { text: "Account created", color: "#166534", bg: "#dcfce7" },
+      footerNote: "For the mobile app, sign in with the PIN the clinic set for you. Never share your password.",
+    });
+    await getTransporter().sendMail({
+      from: env.SMTP_FROM.trim() || `"${CLINIC_INFO.shortName}" <${env.SMTP_USER.trim()}>`,
+      to: opts.to,
+      subject: "Your Movement Hub account",
+      text,
+      html,
+      attachments: logo.attachments,
+    });
+    return { delivered: true };
+  } catch (err) {
+    console.error("[SMTP WELCOME] send failed", err);
+    return { delivered: false };
+  }
+}

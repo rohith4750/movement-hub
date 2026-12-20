@@ -209,7 +209,7 @@ export default function PlanScreen() {
             </Card>
           ) : null}
 
-          <ListRow icon="trending-up-outline" title="Progress" subtitle="Record today, see the day-by-day trend" onPress={() => router.push({ pathname: "/progress/[id]", params: { id: p.patient.id } })} />
+          <ListRow icon="trending-up-outline" title="Patient Records" subtitle="Notes, diagnosis, day-by-day progress" onPress={() => router.push({ pathname: "/progress/[id]", params: { id: p.patient.id } })} />
 
           <Card>
             <H2>Sessions</H2>

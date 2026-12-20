@@ -329,7 +329,7 @@ reportRouter.get(
 
     const [setting, therapists, visits] = await Promise.all([
       prisma.hospitalSetting.findFirst({ select: { homeVisitTherapistPct: true } }),
-      prisma.therapist.findMany({ where: { ...only, OR: [{ isActive: true }, { appointments: { some: { status: "COMPLETED", startAt: range } } }] }, select: { id: true, isAvailableForHomeVisit: true, user: { select: { name: true } }, pay: { select: { monthlySalary: true, getsHomeShare: true } } }, orderBy: { user: { name: "asc" } } }),
+      prisma.therapist.findMany({ where: { ...only, OR: [{ isActive: true }, { appointments: { some: { status: "COMPLETED", startAt: range } } }] }, select: { id: true, isAvailableForHomeVisit: true, user: { select: { name: true } }, pay: { select: { monthlySalary: true } } }, orderBy: { user: { name: "asc" } } }),
       prisma.appointment.findMany({
         where: { status: "COMPLETED", startAt: range, ...(seesAll ? {} : { therapistId: ownId! }) },
         select: { id: true, therapistId: true, homeVisit: { select: { id: true } } },
@@ -353,15 +353,13 @@ reportRouter.get(
       const sum = (list: typeof mine) => round(list.reduce((s, v) => s + (amountOf.get(v.id) ?? 0), 0));
       const hubAmount = sum(hub);
       const homeAmount = sum(home);
-      // Only the physios picked for it get the home-visit share; for the rest the hub keeps the whole home visit.
-      const getsHomeShare = !!t.pay?.getsHomeShare;
-      const homeShare = getsHomeShare ? round((homeAmount * pct) / 100) : 0;
+      // Every physio gets their share of the home visits they did, on top of salary.
+      const homeShare = round((homeAmount * pct) / 100);
       const salary = num(t.pay?.monthlySalary);
       return {
         therapistId: t.id,
         name: t.user.name,
         homeVisits: t.isAvailableForHomeVisit,
-        getsHomeShare,
         hub: { visits: hub.length, amount: hubAmount },
         home: { visits: home.length, amount: homeAmount, therapistShare: homeShare, hubShare: round(homeAmount - homeShare) },
         salary,
@@ -448,18 +446,17 @@ reportRouter.get(
   }),
 );
 
-/** Set a physio's monthly salary and whether they get the home-visit share (owner/admin only). */
+/** Set a physio's monthly salary (owner/admin only). */
 reportRouter.put(
   "/therapist-earnings/salary/:therapistId",
   authorize("ADMIN"),
   validate({
     params: z.object({ therapistId: z.string().uuid() }),
-    body: z.object({ monthlySalary: z.number().nonnegative().max(10_000_000).optional(), getsHomeShare: z.boolean().optional() }),
+    body: z.object({ monthlySalary: z.number().nonnegative().max(10_000_000) }),
   }),
   handler(async (req, res) => {
     const therapistId = req.params.therapistId as string;
-    const body = req.body as { monthlySalary?: number; getsHomeShare?: boolean };
-    const data = { ...(body.monthlySalary !== undefined ? { monthlySalary: body.monthlySalary } : {}), ...(body.getsHomeShare !== undefined ? { getsHomeShare: body.getsHomeShare } : {}) };
+    const data = { monthlySalary: (req.body as { monthlySalary: number }).monthlySalary };
     const before = await prisma.therapistPay.findUnique({ where: { therapistId } });
     const pay = await prisma.therapistPay.upsert({ where: { therapistId }, create: { therapistId, ...data }, update: data });
     await audit(req, "UPDATE", "TherapistPay", therapistId, before, pay);

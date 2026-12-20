@@ -1,7 +1,7 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { StyleSheet, Switch, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { goBack, RequireRole, Sheet } from "@/components/form";
 import { PressScale } from "@/components/motion";
 import { Button, Card, ErrorBox, Field, FormProblem, H2, Input, KeyValue, Muted, Row, Screen, SkeletonCards, Text, TopBar } from "@/components/ui";
@@ -16,8 +16,6 @@ interface EarningRow {
   therapistId: string;
   name: string;
   homeVisits: boolean;
-  /** Picked by the owner to get the home-visit share (absent from an older API = treated as yes). */
-  getsHomeShare?: boolean;
   hub: { visits: number; amount: number };
   home: { visits: number; amount: number; therapistShare: number; hubShare: number };
   salary: number;
@@ -103,7 +101,7 @@ function EarningsView() {
             ) : null}
           </Row>
           <Text weight="semibold">Physio {pct}% · Hub {100 - pct}%</Text>
-          <Muted style={{ fontSize: 12 }}>Of each home visit&apos;s amount, paid on top of salary to the physios picked for it (Pay on each physio). For the others the hub keeps the whole home visit. Amounts are completed visits&apos; bills, after discount, before GST.</Muted>
+          <Muted style={{ fontSize: 12 }}>Of each home visit&apos;s amount, paid to the physio who did it, on top of salary. Amounts are completed visits&apos; bills, after discount, before GST.</Muted>
         </Card>
       ) : null}
 
@@ -126,7 +124,7 @@ function EarningsView() {
             <Card key={r.therapistId}>
               <Row style={{ justifyContent: "space-between" }}>
                 <H2 style={{ flex: 1 }}>{r.name}</H2>
-                {d.canEdit ? <Button title="Pay" variant="ghost" small icon="cash-outline" onPress={() => setEditing((e) => ({ key: (e ? e.key : 0) + 1, row: r }))} /> : null}
+                {d.canEdit ? <Button title="Salary" variant="ghost" small icon="cash-outline" onPress={() => setEditing((e) => ({ key: (e ? e.key : 0) + 1, row: r }))} /> : null}
               </Row>
               <View style={styles.split}>
                 <View style={styles.place}>
@@ -146,14 +144,8 @@ function EarningsView() {
                   <Muted style={{ fontSize: 13 }}>{inr(r.home.amount)}</Muted>
                 </View>
               </View>
-              {r.getsHomeShare !== false ? (
-                <>
-                  <KeyValue k={`Home share to physio (${pct}%)`} v={inr(r.home.therapistShare)} />
-                  <KeyValue k={`Home share to hub (${100 - pct}%)`} v={inr(r.home.hubShare)} />
-                </>
-              ) : (
-                <KeyValue k="Home share" v="Not given · hub keeps all" />
-              )}
+              <KeyValue k={`Home share to physio (${pct}%)`} v={inr(r.home.therapistShare)} />
+              <KeyValue k={`Home share to hub (${100 - pct}%)`} v={inr(r.home.hubShare)} />
               <KeyValue k="Salary" v={r.salary ? inr(r.salary) : "Not set"} />
               <KeyValue k="Physio gets" v={inr(r.therapistTotal)} vStyle={{ color: colors.navy900 }} />
               {d.canEdit || many ? <KeyValue k="Hub keeps" v={inr(r.hubNet)} vStyle={{ color: r.hubNet < 0 ? colors.danger : colors.success }} /> : null}
@@ -161,31 +153,23 @@ function EarningsView() {
           ))
         : null}
 
-      {editing ? <SalarySheet key={editing.key} row={editing.row} pct={pct} onClose={() => setEditing(null)} /> : null}
+      {editing ? <SalarySheet key={editing.key} row={editing.row} onClose={() => setEditing(null)} /> : null}
       {shareOpen ? <ShareSheet key={shareKey} pct={pct} onClose={() => setShareOpen(false)} /> : null}
     </Screen>
   );
 }
 
-function SalarySheet({ row, pct, onClose }: { row: EarningRow; pct: number; onClose: () => void }) {
+function SalarySheet({ row, onClose }: { row: EarningRow; onClose: () => void }) {
   const [salary, setSalary] = useState(row.salary ? String(row.salary) : "");
-  const [share, setShare] = useState(row.getsHomeShare === true);
   const therapistId = row.therapistId;
-  const save = useAction(() => api.put(`/reports/therapist-earnings/salary/${therapistId}`, { monthlySalary: Number(salary), getsHomeShare: share }), { refresh: ["billing"], onSuccess: onClose });
+  const save = useAction(() => api.put(`/reports/therapist-earnings/salary/${therapistId}`, { monthlySalary: Number(salary) }), { refresh: ["billing"], onSuccess: onClose, confirm: { title: `Save salary for ${row.name}?`, message: `₹${salary || 0} a month`, ok: "Save" } });
   const v = useValidation({ salary: amountProblem(salary, "Monthly salary") }, fieldErrors(save.error));
   return (
-    <Sheet open onClose={onClose} title={`Pay · ${row.name}`} footer={<Button title="Save" icon="save-outline" onPress={() => v.attempt(() => save.mutate())} loading={save.isPending} />}>
+    <Sheet open onClose={onClose} title={`Salary · ${row.name}`} footer={<Button title="Save" icon="save-outline" onPress={() => v.attempt(() => save.mutate())} loading={save.isPending} />}>
       <View style={{ gap: space.md }}>
         <Field label="Monthly salary (₹)" required error={v.err("salary")}>
           <Input value={salary} onChangeText={(t) => setSalary(t.replace(/[^\d.]/g, ""))} onBlur={() => v.mark("salary")} invalid={!!v.err("salary")} keyboardType="decimal-pad" placeholder="e.g. 25000" />
         </Field>
-        <Row style={{ justifyContent: "space-between", gap: space.md }}>
-          <View style={{ flex: 1 }}>
-            <Text weight="semibold">Gets home visit share</Text>
-            <Muted style={{ fontSize: 12 }}>{share ? `${pct}% of each home visit, on top of salary` : "Hub keeps the whole home visit"}</Muted>
-          </View>
-          <Switch value={share} onValueChange={setShare} trackColor={{ true: colors.gold500, false: colors.navy100 }} thumbColor={colors.white} accessibilityLabel="Gets home visit share" />
-        </Row>
         <FormProblem show={v.showSummary} />
         <ErrorBox error={save.error} />
       </View>

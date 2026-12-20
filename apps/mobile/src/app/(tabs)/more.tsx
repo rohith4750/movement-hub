@@ -16,7 +16,7 @@ const ITEMS = {
   addPatient: { href: "/patient/new", title: "Add patient", subtitle: "Register a new patient", icon: "person-add-outline", roles: ["ADMIN", "RECEPTIONIST"] },
   planner: { href: "/planner", title: "Day planner", subtitle: "Plan tomorrow's visits", icon: "clipboard-outline", roles: ["ADMIN", "RECEPTIONIST"] },
   reminders: { href: "/reminders", title: "Visit reminders", subtitle: "WhatsApp patients about their visits", icon: "logo-whatsapp", roles: ["ADMIN", "RECEPTIONIST"] },
-  book: { href: "/book", title: "Book appointment", subtitle: "New visit or walk-in", icon: "add-circle-outline", roles: ["ADMIN", "RECEPTIONIST"] },
+  book: { href: "/book", title: "Book appointment", subtitle: "New visit for a patient", icon: "add-circle-outline", roles: ["ADMIN", "RECEPTIONIST"] },
   mySlots: { href: "/my-slots", title: "My slots", subtitle: "Add the times you're free, day by day", icon: "time-outline", roles: ["PHYSIOTHERAPIST"] },
   schedule: { href: "/schedule", title: "Schedule", subtitle: "Day grid and blocked slots", icon: "grid-outline", roles: ["ADMIN", "RECEPTIONIST", "PHYSIOTHERAPIST"] },
   homeVisits: { href: "/home-visits", title: "Home visits", subtitle: "Visits at home, GPS check-in", icon: "home-outline", roles: ["ADMIN", "RECEPTIONIST", "PHYSIOTHERAPIST"] },

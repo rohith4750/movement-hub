@@ -28,7 +28,6 @@ const FIRST = 6 * 60;
 const LAST = 21 * 60;
 const LENGTHS = [
   { value: "30", label: "30 min" },
-  { value: "45", label: "45 min" },
   { value: "60", label: "1 hr" },
   { value: "90", label: "1.5 hr" },
 ];
@@ -42,9 +41,9 @@ const dayText = (d: string) => {
   const p = dayParts(d);
   return `${p.weekday} ${p.day} ${p.month}`;
 };
-/** Start times every 15 minutes, 6:00 AM to 8:30 PM. */
-const STARTS: Option[] = Array.from({ length: (LAST - 30 - FIRST) / 15 + 1 }, (_, i) => {
-  const t = hhmm(FIRST + i * 15);
+/** Start times every 30 minutes, 6:00 AM to 8:30 PM. */
+const STARTS: Option[] = Array.from({ length: (LAST - 30 - FIRST) / 30 + 1 }, (_, i) => {
+  const t = hhmm(FIRST + i * 30);
   return { value: t, label: clock(t) };
 });
 const isSunday = (d: string) => new Date(`${d}T12:00:00Z`).getUTCDay() === 0;
@@ -214,7 +213,7 @@ function SlotRow({ slot: s, last, canRemove, onRemove, busy }: { slot: Slot; las
 function AddSlotSheet({ open, therapistId, day, existing, onClose, onDone }: { open: boolean; therapistId: string; day: string; existing: Slot[]; onClose: () => void; onDone: (n: number) => void }) {
   // Start after the day's last slot, so adding the next one is one tap.
   const lastEnd = existing.length ? clinicTime(existing[existing.length - 1].endAt) : "";
-  const suggested = lastEnd && toMin(lastEnd) <= LAST - 30 && toMin(lastEnd) % 15 === 0 ? lastEnd : "09:00";
+  const suggested = lastEnd && toMin(lastEnd) <= LAST - 30 && toMin(lastEnd) % 30 === 0 ? lastEnd : "09:00";
   const [start, setStart] = useState("");
   const [minutes, setMinutes] = useState("60");
   const [count, setCount] = useState("1");

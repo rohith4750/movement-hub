@@ -66,6 +66,14 @@ export function TherapistHome() {
   const hero = todo.find((a) => a.status === "IN_PROGRESS" || (a.therapySession ? a.therapySession.status === "IN_PROGRESS" : false)) ?? todo[0];
   const later = todo.filter((a) => a !== hero);
   const dayWord = day === "today" ? "today" : "tomorrow";
+  // Which kinds of visits the physio has on this day (cancelled ones left out).
+  const booked = all.filter((a) => a.status !== "CANCELLED");
+  const kinds = [
+    { key: "c", text: "Consultation", n: booked.filter((a) => a.type === "INITIAL_CONSULTATION").length },
+    { key: "h", text: "Hub", n: booked.filter((a) => a.type === "THERAPY_SESSION").length },
+    { key: "v", text: "Home", n: booked.filter((a) => a.type === "HOME_VISIT").length },
+    { key: "f", text: "Follow up", n: booked.filter((a) => a.type === "FOLLOW_UP_CONSULTATION").length },
+  ].filter((k) => k.n > 0);
 
   // Load ahead of time what the therapist will most likely open next, so on a slow connection the next tap is already
   // there: the first few sessions, the next patient's file, then tomorrow's list and the Patients tab (only for "mine").
@@ -98,6 +106,17 @@ export function TherapistHome() {
       </PressScale>
 
       <Chips<"today" | "tomorrow"> value={day} onChange={setDay} options={[{ value: "today", label: "Today" }, { value: "tomorrow", label: "Tomorrow" }]} />
+
+      {kinds.length ? (
+        <View style={styles.kinds} accessibilityLabel={`Visits ${dayWord}: ${kinds.map((k) => `${k.n} ${k.text}`).join(", ")}`}>
+          {kinds.map((k) => (
+            <View key={k.key} style={styles.kind}>
+              <Text weight="bold" style={{ fontSize: 15, color: colors.navy900 }}>{k.n}</Text>
+              <Muted style={{ fontSize: 12 }} numberOfLines={1}>{k.text}</Muted>
+            </View>
+          ))}
+        </View>
+      ) : null}
 
       {everyone ? (
         <Pressable onPress={() => setEveryone(false)} accessibilityRole="button" style={styles.banner}>
@@ -187,10 +206,10 @@ function HeroCard({ a, step, heading, showPhysio }: { a: Appointment; step: Step
           onPress={() => router.push({ pathname: "/progress/[id]", params: { id: a.patient.id } })}
           hitSlop={8}
           accessibilityRole="button"
-          accessibilityLabel={`Open ${fullName(a.patient)}'s progress`}
+          accessibilityLabel={`Open ${fullName(a.patient)}'s records`}
           style={styles.fileLink}
         >
-          <Text weight="semibold" style={{ color: colors.navy100, fontSize: 13 }}>Progress</Text>
+          <Text weight="semibold" style={{ color: colors.navy100, fontSize: 13 }}>Patient Records</Text>
           <Ionicons name="chevron-forward" size={14} color={colors.navy100} />
         </Pressable>
       </View>
@@ -250,6 +269,8 @@ function FinishedRow({ a, first, step }: { a: Appointment; first: boolean; step:
 }
 
 const styles = StyleSheet.create({
+  kinds: { flexDirection: "row", gap: space.sm },
+  kind: { flex: 1, alignItems: "center", paddingVertical: space.sm, borderRadius: radius.md, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border },
   search: { flexDirection: "row", alignItems: "center", gap: space.md, backgroundColor: colors.white, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, paddingHorizontal: space.md, minHeight: compact ? 50 : 54, ...shadow },
   banner: { flexDirection: "row", alignItems: "center", gap: space.sm, backgroundColor: colors.cream, borderRadius: radius.md, borderWidth: 1, borderColor: colors.creamBorder, paddingHorizontal: space.md, paddingVertical: space.md },
   heading: { fontSize: 17, letterSpacing: -0.2, color: colors.navy900 },
