@@ -1,16 +1,18 @@
+import { useQuery } from "@tanstack/react-query";
 import { router, useLocalSearchParams } from "expo-router";
 import { useRef, useState } from "react";
 import { View } from "react-native";
 import { goBack, RequireRole, SectionTitle } from "@/components/form";
 import { DiagnosisField, itemBody, planFields, TreatmentPicker, treatmentProblems, type TreatmentPick } from "@/components/treatment-picker";
-import { Badge, Button, Card, ErrorBox, FormProblem, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
+import { Badge, Button, Card, ErrorBox, FormProblem, KeyValue, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { dateTime, fullName, label, time } from "@/lib/format";
 import { PlanReplaceCancelled, withActivePlanCheck } from "@/lib/plan-activation";
 import { useAppointment, useConsultation } from "@/lib/queries";
+import { qk } from "@/lib/query-keys";
 import { useAction } from "@/lib/refresh";
-import type { Appointment, Consultation } from "@/lib/types";
+import type { Appointment, Consultation, PlanDetail } from "@/lib/types";
 import { useValidation } from "@/lib/validation";
 import { colors, space } from "@/theme";
 
@@ -69,8 +71,11 @@ function ConsultationForm({ appt, draft }: { appt: Appointment; draft: Consultat
   // The chosen treatments, in the order picked, with the days typed for each.
   const [total, setTotal] = useState("");
   const [picked, setPicked] = useState<TreatmentPick[]>([]);
-  // Remember what was saved so pressing Save again after an error never creates duplicates.
-  const createdPlanId = useRef<string | null>(null);
+  // The plan this consultation already made (reopened from Patient Records): its treatments are shown, and saving
+  // never creates a second plan. Also remembers a plan made here, so pressing Save again after an error can't either.
+  const existingPlanId = draft && draft.treatmentPlan ? draft.treatmentPlan.id : null;
+  const createdPlanId = useRef<string | null>(existingPlanId);
+  const savedPlan = useQuery({ queryKey: qk.plan(existingPlanId ?? ""), queryFn: () => api.get<PlanDetail>(`/treatment-plans/${existingPlanId}`), enabled: !!existingPlanId });
 
 
   /** Save the diagnosis (create or update). Returns the consultation id. */
@@ -122,14 +127,18 @@ function ConsultationForm({ appt, draft }: { appt: Appointment; draft: Consultat
     {
       refresh: ["clinical", "appointments"],
       confirm: () =>
-        createdPlanId.current ? null : { title: "Save diagnosis and treatment?", message: `Creates the ${total ? `${total}-day ` : ""}treatment plan and completes this visit. Next: the price for each session.`, ok: "Save" },
+        existingPlanId
+          ? { title: "Save diagnosis?", message: "Saves the diagnosis. The treatment plan stays as it is. Next: the price for each session.", ok: "Save" }
+          : createdPlanId.current ? null : { title: "Save diagnosis and treatment?", message: `Creates the ${total ? `${total}-day ` : ""}treatment plan and completes this visit. Next: the price for each session.`, ok: "Save" },
       // Next: the price declaration (payment). Saving it goes back to the appointment.
       onSuccess: ({ planId }) => router.replace({ pathname: "/plan/prices/[id]", params: { id: planId } }),
     },
   );
   const saveError = save.error instanceof PlanReplaceCancelled ? null : save.error;
 
-  const v = useValidation(treatmentProblems(diagnosis, total, picked));
+  // With a saved plan only the diagnosis is checked here; its treatments are changed with Edit plan.
+  const problems = treatmentProblems(diagnosis, total, picked);
+  const v = useValidation(existingPlanId ? { diagnosis: problems.diagnosis } : problems);
 
   const problem = !mine
     ? `This consultation belongs to ${appt.therapist.user.name}.`
@@ -149,7 +158,7 @@ function ConsultationForm({ appt, draft }: { appt: Appointment; draft: Consultat
             {!closed && mine && isConsult ? (
               <Button title="Save draft" variant="ghost" icon="document-outline" onPress={() => saveDraft.mutate()} disabled={save.isPending} loading={saveDraft.isPending} style={{ flex: 1 }} />
             ) : null}
-            <Button title="Next: Payment" icon="arrow-forward" onPress={() => v.attempt(() => save.mutate())} disabled={!!problem || saveDraft.isPending} loading={save.isPending} style={{ flex: 1.5 }} />
+            <Button title={existingPlanId ? "Save · Payment" : "Next: Payment"} icon="arrow-forward" onPress={() => v.attempt(() => save.mutate())} disabled={!!problem || saveDraft.isPending} loading={save.isPending} style={{ flex: 1.5 }} />
           </Row>
         </View>
       }
@@ -175,13 +184,38 @@ function ConsultationForm({ appt, draft }: { appt: Appointment; draft: Consultat
 
       <Card style={{ gap: space.md }}>
         <SectionTitle>2. Treatment</SectionTitle>
-        <TreatmentPicker total={total} onTotal={setTotal} picked={picked} onChange={setPicked} v={v} />
+        {existingPlanId ? (
+          <SavedTreatments planId={existingPlanId} q={savedPlan} />
+        ) : (
+          <TreatmentPicker total={total} onTotal={setTotal} picked={picked} onChange={setPicked} v={v} />
+        )}
       </Card>
 
       <ErrorBox error={saveError ?? saveDraft.error} />
       {save.error instanceof PlanReplaceCancelled ? <Muted style={{ fontSize: 12, color: colors.warning }}>Kept the current plan. Nothing was replaced.</Muted> : null}
       {problem ? <Muted style={{ fontSize: 12, color: colors.warning }}>{problem}</Muted> : null}
-      <Muted style={{ fontSize: 12, textAlign: "center" }}>A draft keeps the diagnosis; the treatments stay on this screen until you finish.</Muted>
+      {existingPlanId ? null : <Muted style={{ fontSize: 12, textAlign: "center" }}>A draft keeps the diagnosis; the treatments stay on this screen until you finish.</Muted>}
     </Screen>
+  );
+}
+
+/** The treatments of the plan this consultation made, with each one's days, and a way to change them. */
+function SavedTreatments({ planId, q }: { planId: string; q: { data?: PlanDetail; isLoading: boolean; error: unknown; refetch: () => unknown } }) {
+  if (q.isLoading) return <Loading />;
+  if (q.error && !q.data) return <ErrorBox error={q.error} onRetry={() => q.refetch()} />;
+  const plan = q.data;
+  if (!plan) return null;
+  return (
+    <View style={{ gap: space.xs }}>
+      <Muted style={{ fontSize: 12 }}>{plan.title} · {plan.prescribedSessions} days</Muted>
+      {plan.items.length === 0 ? <Muted>No treatments on this plan.</Muted> : null}
+      {plan.items.map((i) => (
+        <KeyValue key={i.id} k={i.name} v={i.days ? `${i.days} days` : "All days"} />
+      ))}
+      <Row gap={space.sm} style={{ marginTop: space.xs }}>
+        <Button title="Open plan" variant="ghost" small icon="clipboard-outline" onPress={() => router.push({ pathname: "/plan/[id]", params: { id: planId } })} style={{ flex: 1 }} />
+        <Button title="Edit treatments" variant="ghost" small icon="create-outline" onPress={() => router.push({ pathname: "/plan/edit/[id]", params: { id: planId } })} style={{ flex: 1 }} />
+      </Row>
+    </View>
   );
 }
