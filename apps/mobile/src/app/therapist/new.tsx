@@ -7,6 +7,7 @@ import { RequireRole, SectionTitle, goBack } from "@/components/form";
 import { Button, Card, Chips, ErrorBox, Field, FormProblem, Input, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
 import { api, fieldErrors } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { label } from "@/lib/format";
 import { qk } from "@/lib/query-keys";
 import { useAction } from "@/lib/refresh";
 import { minLen, phoneProblem, requiredEmailProblem, useValidation } from "@/lib/validation";
@@ -29,7 +30,8 @@ function NewTherapist() {
   const [pin, setPin] = useState("");
   const [confirm, setConfirm] = useState("");
   // Junior physio, or an MH Admin (founder) who also treats patients. Only an MH Admin may create another.
-  const canMakeAdmin = useAuth((s) => s.user?.role === "SUPER_ADMIN");
+  const myRole = useAuth((s) => (s.user ? s.user.role : ""));
+  const canMakeAdmin = myRole === "SUPER_ADMIN";
   const [access, setAccess] = useState<"PHYSIOTHERAPIST" | "SUPER_ADMIN">("PHYSIOTHERAPIST");
 
   const create = useAction(
@@ -89,7 +91,9 @@ function NewTherapist() {
             {access === "SUPER_ADMIN" ? "Treats patients like a physio and has full control: staff, juniors' slots and leave, salaries, settings, reports." : "Sees and treats their own patients, adds their own free time. No control over others."}
           </Muted>
         </Card>
-      ) : null}
+      ) : (
+        <Muted style={{ fontSize: 12 }}>Signed in as {label(myRole)}. To add an MH Admin (founder), sign in with an MH Admin account.</Muted>
+      )}
 
       <Card style={{ gap: space.md }}>
         <Field label="Full name" required error={err("name")}><Input value={f.name} onChangeText={(t) => setF({ ...f, name: t })} onBlur={() => mark("name")} invalid={!!err("name")} autoCapitalize="words" /></Field>
