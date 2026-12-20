@@ -1,7 +1,12 @@
 export type AppointmentType = "INITIAL_CONSULTATION" | "FOLLOW_UP_CONSULTATION" | "THERAPY_SESSION" | "HOME_VISIT";
 /** Booked ahead, or a patient who walked in. */
 export type AppointmentSource = "SCHEDULED" | "WALK_IN";
-export type PatientType = "REGULAR" | "WALK_IN";
+/** Treated at the clinic (hub) or at their home. */
+export type PatientType = "HUB" | "HOME";
+export const PATIENT_TYPES: { value: PatientType; label: string }[] = [
+  { value: "HUB", label: "Hub visit" },
+  { value: "HOME", label: "Home visit" },
+];
 /** NEW: no completed visit yet · REGULAR: ongoing care · OCCASIONAL: has visited, no ongoing care. */
 export type PatientCategory = "NEW" | "REGULAR" | "OCCASIONAL";
 

@@ -25,9 +25,10 @@ enum Gender {
   OTHER
 }
 
+/// How the patient is treated: at the clinic (hub) or at their home. Walk-in is not a patient type (it is a booking source).
 enum PatientType {
-  REGULAR
-  WALK_IN
+  HUB
+  HOME
 }
 
 enum DayOfWeek {
@@ -274,8 +275,8 @@ model User {
   name         String
   email        String?   @unique
   phone        String    @unique
-  passwordHash String?   // web portal password (null for OTP-only patient accounts)
-  pinHash      String?   // 6-digit mobile-app PIN (bcrypt), set by an admin
+  passwordHash String? // web portal password (null for OTP-only patient accounts)
+  pinHash      String? // 6-digit mobile-app PIN (bcrypt), set by an admin
   pinLookup    String?   @unique // HMAC of the PIN: finds the user for PIN-only sign-in; unique = no two staff share a PIN
   isActive     Boolean   @default(true)
   lastLoginAt  DateTime?
@@ -283,14 +284,15 @@ model User {
   updatedAt    DateTime  @updatedAt
   deletedAt    DateTime?
 
-  branch        Branch?        @relation(fields: [branchId], references: [id])
-  therapist     Therapist?
-  patient       Patient?
-  refreshTokens RefreshToken[]
-  auditLogs     AuditLog[]
+  branch                 Branch?                 @relation(fields: [branchId], references: [id])
+  therapist              Therapist?
+  patient                Patient?
+  refreshTokens          RefreshToken[]
+  auditLogs              AuditLog[]
   notificationPreference NotificationPreference?
   deviceTokens           DeviceToken[]
   attendance             StaffAttendance[]
+  patientRecords         PatientRecord[]         @relation("PatientRecordAuthor")
 
   @@index([role])
 }
@@ -325,47 +327,64 @@ model OtpCode {
 // ─────────────────────────── PATIENTS ───────────────────────────
 
 model Patient {
-  id               String    @id @default(uuid())
-  userId           String?   @unique
-  branchId         String
-  patientCode      String    @unique // e.g. MH-P-000123
-  patientType      PatientType @default(REGULAR)
-  firstName        String
-  lastName         String?
-  gender           Gender
-  dateOfBirth      DateTime? @db.Date
-  phone            String
-  email            String?
-  emergencyName    String?
-  emergencyPhone   String?
-  occupation       String?
-  referredBy       String?
+  id                 String      @id @default(uuid())
+  userId             String?     @unique
+  branchId           String
+  patientCode        String      @unique // e.g. MH-P-000123
+  patientType        PatientType @default(HUB)
+  firstName          String
+  lastName           String?
+  gender             Gender
+  dateOfBirth        DateTime?   @db.Date
+  phone              String
+  email              String?
+  emergencyName      String?
+  emergencyPhone     String?
+  occupation         String?
+  referredBy         String?
   /// Regular physiotherapist — bookings default to them, and they see the patient under "My patients".
   primaryTherapistId String?
-  consentGiven     Boolean   @default(false)
-  consentAt        DateTime?
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
-  deletedAt        DateTime?
+  consentGiven       Boolean     @default(false)
+  consentAt          DateTime?
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
+  deletedAt          DateTime?
 
-  user            User?            @relation(fields: [userId], references: [id])
-  branch          Branch           @relation(fields: [branchId], references: [id])
-  primaryTherapist Therapist?      @relation("PrimaryTherapist", fields: [primaryTherapistId], references: [id], onDelete: SetNull)
-  addresses       PatientAddress[]
-  medicalHistory  MedicalHistory[]
-  documents       PatientDocument[]
-  appointments    Appointment[]
-  consultations   Consultation[]
-  treatmentPlans  TreatmentPlan[]
-  packages        PatientPackage[]
-  therapySessions TherapySession[]
-  homeVisits      HomeVisit[]
-  invoices        Invoice[]
-  waitlist        Waitlist[]
+  user             User?             @relation(fields: [userId], references: [id])
+  branch           Branch            @relation(fields: [branchId], references: [id])
+  primaryTherapist Therapist?        @relation("PrimaryTherapist", fields: [primaryTherapistId], references: [id], onDelete: SetNull)
+  addresses        PatientAddress[]
+  medicalHistory   MedicalHistory[]
+  documents        PatientDocument[]
+  appointments     Appointment[]
+  consultations    Consultation[]
+  treatmentPlans   TreatmentPlan[]
+  packages         PatientPackage[]
+  therapySessions  TherapySession[]
+  homeVisits       HomeVisit[]
+  invoices         Invoice[]
+  waitlist         Waitlist[]
+  records          PatientRecord[]
 
   @@index([phone])
   @@index([branchId])
   @@index([primaryTherapistId])
+}
+
+/// A dated clinical note in the patient's Records (a case sheet). Never edited in place; a wrong note is deleted.
+model PatientRecord {
+  id        String    @id @default(uuid())
+  patientId String
+  authorId  String
+  body      String
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  patient Patient @relation(fields: [patientId], references: [id])
+  author  User    @relation("PatientRecordAuthor", fields: [authorId], references: [id])
+
+  @@index([patientId, createdAt])
 }
 
 model PatientAddress {
@@ -410,8 +429,8 @@ model PatientDocument {
   patientId    String
   uploadedById String
   title        String
-  category     String    // X_RAY, MRI, PRESCRIPTION, REPORT, OTHER
-  fileKey      String    // S3 object key
+  category     String // X_RAY, MRI, PRESCRIPTION, REPORT, OTHER
+  fileKey      String // S3 object key
   mimeType     String
   sizeBytes    Int
   createdAt    DateTime  @default(now())
@@ -423,45 +442,45 @@ model PatientDocument {
 // ─────────────────────────── THERAPISTS ───────────────────────────
 
 model Therapist {
-  id              String   @id @default(uuid())
-  userId          String   @unique
-  branchId        String
-  registrationNo  String?  @unique
-  qualification   String
-  experienceYears Int      @default(0)
-  bio             String?
-  colorTag        String?  // calendar colour
-  isAvailableForHomeVisit Boolean @default(false)
-  isActive        Boolean  @default(true)
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  id                      String   @id @default(uuid())
+  userId                  String   @unique
+  branchId                String
+  registrationNo          String?  @unique
+  qualification           String
+  experienceYears         Int      @default(0)
+  bio                     String?
+  colorTag                String? // calendar colour
+  isAvailableForHomeVisit Boolean  @default(false)
+  isActive                Boolean  @default(true)
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
 
-  user             User                      @relation(fields: [userId], references: [id])
-  branch           Branch                    @relation(fields: [branchId], references: [id])
-  specializations  TherapistSpecialization[]
-  schedules        TherapistSchedule[]
-  leaves           TherapistLeave[]
-  leaveAllowances  LeaveAllowance[]
-  slots            TherapistSlot[]
-  appointments     Appointment[]
-  consultations    Consultation[]
-  treatmentPlans   TreatmentPlan[]
-  therapySessions  TherapySession[]
-  homeVisits       HomeVisit[]
-  invoices         Invoice[]
-  waitlist         Waitlist[]
-  regularPatients Patient[] @relation("PrimaryTherapist")
+  user            User                      @relation(fields: [userId], references: [id])
+  branch          Branch                    @relation(fields: [branchId], references: [id])
+  specializations TherapistSpecialization[]
+  schedules       TherapistSchedule[]
+  leaves          TherapistLeave[]
+  leaveAllowances LeaveAllowance[]
+  slots           TherapistSlot[]
+  appointments    Appointment[]
+  consultations   Consultation[]
+  treatmentPlans  TreatmentPlan[]
+  therapySessions TherapySession[]
+  homeVisits      HomeVisit[]
+  invoices        Invoice[]
+  waitlist        Waitlist[]
+  regularPatients Patient[]                 @relation("PrimaryTherapist")
   pay             TherapistPay?
 }
 
 /// A physio's pay, kept apart from Therapist so the salary never goes out with the physio list (all staff see that).
 /// Read and changed only by the owner/admin (and the earnings report for accounts).
 model TherapistPay {
-  therapistId   String    @id
-  monthlySalary Decimal   @default(0) @db.Decimal(10, 2)
+  therapistId   String   @id
+  monthlySalary Decimal  @default(0) @db.Decimal(10, 2)
   /// Only physios picked by the owner get the home-visit share; for the others the hub keeps the whole home visit.
-  getsHomeShare Boolean   @default(false)
-  updatedAt     DateTime  @updatedAt
+  getsHomeShare Boolean  @default(false)
+  updatedAt     DateTime @updatedAt
 
   therapist Therapist @relation(fields: [therapistId], references: [id], onDelete: Cascade)
 }
@@ -491,8 +510,8 @@ model TherapistSchedule {
   id          String    @id @default(uuid())
   therapistId String
   dayOfWeek   DayOfWeek
-  startTime   String    // HH:mm
-  endTime     String    // HH:mm
+  startTime   String // HH:mm
+  endTime     String // HH:mm
   breakStart  String?
   breakEnd    String?
   slotMinutes Int       @default(30)
@@ -531,15 +550,15 @@ model TherapistLeave {
 /// One row per staff member per clinic day: when they checked in and out of work.
 /// Late / absent are worked out when read (from the physio's schedule or the clinic opening time), not stored.
 model StaffAttendance {
-  id          String    @id @default(uuid())
-  userId      String
-  date        DateTime  @db.Date // clinic-local day
-  checkInAt   DateTime
-  checkOutAt  DateTime?
-  markedById  String?   // set when an admin recorded it for them
-  note        String?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  id         String    @id @default(uuid())
+  userId     String
+  date       DateTime  @db.Date // clinic-local day
+  checkInAt  DateTime
+  checkOutAt DateTime?
+  markedById String? // set when an admin recorded it for them
+  note       String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -581,36 +600,36 @@ model TherapistSlot {
 // ─────────────────────────── APPOINTMENTS ───────────────────────────
 
 model Appointment {
-  id              String            @id @default(uuid())
-  appointmentNo   String            @unique // MH-A-000123
-  branchId        String
-  patientId       String
-  therapistId     String
-  slotId          String?           @unique // one active appointment per slot
-  type            AppointmentType
-  status          AppointmentStatus @default(SCHEDULED)
-  source          AppointmentSource @default(SCHEDULED)
-  startAt         DateTime
-  endAt           DateTime
-  treatmentPlanId String?
-  notes           String?
-  cancelReason    String?
-  bookedById      String
-  rescheduledFromId String?         @unique
-  checkedInAt     DateTime?
-  completedAt     DateTime?
-  cancelledAt     DateTime?
-  roomOrBay       String?
-  createdAt       DateTime          @default(now())
-  updatedAt       DateTime          @updatedAt
+  id                String            @id @default(uuid())
+  appointmentNo     String            @unique // MH-A-000123
+  branchId          String
+  patientId         String
+  therapistId       String
+  slotId            String?           @unique // one active appointment per slot
+  type              AppointmentType
+  status            AppointmentStatus @default(SCHEDULED)
+  source            AppointmentSource @default(SCHEDULED)
+  startAt           DateTime
+  endAt             DateTime
+  treatmentPlanId   String?
+  notes             String?
+  cancelReason      String?
+  bookedById        String
+  rescheduledFromId String?           @unique
+  checkedInAt       DateTime?
+  completedAt       DateTime?
+  cancelledAt       DateTime?
+  roomOrBay         String?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
 
-  branch          Branch         @relation(fields: [branchId], references: [id])
-  patient         Patient        @relation(fields: [patientId], references: [id])
-  therapist       Therapist      @relation(fields: [therapistId], references: [id])
-  slot            TherapistSlot? @relation(fields: [slotId], references: [id])
-  treatmentPlan   TreatmentPlan? @relation(fields: [treatmentPlanId], references: [id])
-  rescheduledFrom Appointment?   @relation("Reschedule", fields: [rescheduledFromId], references: [id])
-  rescheduledTo   Appointment?   @relation("Reschedule")
+  branch          Branch               @relation(fields: [branchId], references: [id])
+  patient         Patient              @relation(fields: [patientId], references: [id])
+  therapist       Therapist            @relation(fields: [therapistId], references: [id])
+  slot            TherapistSlot?       @relation(fields: [slotId], references: [id])
+  treatmentPlan   TreatmentPlan?       @relation(fields: [treatmentPlanId], references: [id])
+  rescheduledFrom Appointment?         @relation("Reschedule", fields: [rescheduledFromId], references: [id])
+  rescheduledTo   Appointment?         @relation("Reschedule")
   history         AppointmentHistory[]
   consultation    Consultation?
   therapySession  TherapySession?
@@ -642,7 +661,7 @@ model Waitlist {
   therapistId   String?
   type          AppointmentType
   preferredDate DateTime        @db.Date
-  preferredFrom String?         // HH:mm
+  preferredFrom String? // HH:mm
   preferredTo   String?
   isFulfilled   Boolean         @default(false)
   createdAt     DateTime        @default(now())
@@ -656,22 +675,22 @@ model Waitlist {
 // ─────────────────────────── CONSULTATIONS ───────────────────────────
 
 model Consultation {
-  id               String    @id @default(uuid())
-  appointmentId    String    @unique
-  patientId        String
-  therapistId      String
-  isFollowUp       Boolean   @default(false)
-  status           ConsultationStatus @default(FINAL)
-  finalizedAt      DateTime?
-  chiefComplaint   String?
-  symptoms         String?
-  historyOfIllness String?
+  id                 String             @id @default(uuid())
+  appointmentId      String             @unique
+  patientId          String
+  therapistId        String
+  isFollowUp         Boolean            @default(false)
+  status             ConsultationStatus @default(FINAL)
+  finalizedAt        DateTime?
+  chiefComplaint     String?
+  symptoms           String?
+  historyOfIllness   String?
   clinicalImpression String?
-  recommendations  String?
-  followUpDate     DateTime? @db.Date
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
-  deletedAt        DateTime?
+  recommendations    String?
+  followUpDate       DateTime?          @db.Date
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  deletedAt          DateTime?
 
   appointment   Appointment         @relation(fields: [appointmentId], references: [id])
   patient       Patient             @relation(fields: [patientId], references: [id])
@@ -683,19 +702,19 @@ model Consultation {
 model ClinicalAssessment {
   id                 String   @id @default(uuid())
   consultationId     String   @unique
-  painScore          Int?     // 0–10 (VAS); optional: a consultation may record only the diagnosis
+  painScore          Int? // 0–10 (VAS); optional: a consultation may record only the diagnosis
   painLocation       String?
-  painType           String?  // sharp, dull, burning, radiating...
+  painType           String? // sharp, dull, burning, radiating...
   aggravatingFactors String?
   relievingFactors   String?
   posture            String?
-  rangeOfMotion      Json?    // { "shoulder_flexion": { "left": 120, "right": 170 } }
-  muscleStrength     Json?    // MMT grades per muscle group
-  specialTests       Json?    // [{ "name": "Lachman", "result": "positive" }]
+  rangeOfMotion      Json? // { "shoulder_flexion": { "left": 120, "right": 170 } }
+  muscleStrength     Json? // MMT grades per muscle group
+  specialTests       Json? // [{ "name": "Lachman", "result": "positive" }]
   mobilityStatus     String?
   gait               String?
   observations       String?
-  diagnosis          String?  // physio's diagnosis, recorded at the end of the assessment
+  diagnosis          String? // physio's diagnosis, recorded at the end of the assessment
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 
@@ -748,7 +767,7 @@ model TreatmentProgress {
   id              String          @id @default(uuid())
   treatmentPlanId String
   date            DateTime        @db.Date
-  painScore       Int?            // 0–10
+  painScore       Int? // 0–10
   status          ProgressStatus?
   notes           String?
   /// How each therapy of the plan went that day: [{ itemId, name, status: IMPROVED|SAME|WORSE, note }].
@@ -763,18 +782,18 @@ model TreatmentProgress {
 }
 
 model TreatmentPlanItem {
-  id              String  @id @default(uuid())
+  id              String          @id @default(uuid())
   treatmentPlanId String
-  category        String  // Manual Therapy, Electrotherapy, Exercise Therapy, Taping...
-  name            String  // e.g. IFT, Ultrasound, Strengthening
+  category        String // Manual Therapy, Electrotherapy, Exercise Therapy, Taping...
+  name            String // e.g. IFT, Ultrasound, Strengthening
   description     String?
   sets            Int?
   reps            Int?
   durationMinutes Int?
-  sortOrder       Int     @default(0)
+  sortOrder       Int             @default(0)
   // Price declaration (set after the plan is declared). Price and discount are per session, in rupees.
   // A session's draft bill uses these lines when any line has a price.
-  days            Int?            // number of sessions this therapy is given (empty = every session)
+  days            Int? // number of sessions this therapy is given (empty = every session)
   place           TreatmentPlace? // where it is given (empty = In Hub)
   price           Decimal?        @db.Decimal(10, 2)
   discount        Decimal         @default(0) @db.Decimal(10, 2)
@@ -803,19 +822,19 @@ model TreatmentPrice {
 }
 
 model TreatmentPackage {
-  id           String      @id @default(uuid())
-  name         String
-  tier         PackageTier
-  description  String?
-  sessionCount Int
-  validityDays Int
-  price        Decimal     @db.Decimal(10, 2)
-  includesHomeVisit Boolean @default(false)
-  isActive     Boolean     @default(true)
+  id                String      @id @default(uuid())
+  name              String
+  tier              PackageTier
+  description       String?
+  sessionCount      Int
+  validityDays      Int
+  price             Decimal     @db.Decimal(10, 2)
+  includesHomeVisit Boolean     @default(false)
+  isActive          Boolean     @default(true)
   /// Made on the spot when staff build a package from therapies + sessions for one patient. Kept out of the catalogue list.
-  isOneOff     Boolean     @default(false)
-  createdAt    DateTime    @default(now())
-  updatedAt    DateTime    @updatedAt
+  isOneOff          Boolean     @default(false)
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
 
   patientPackages PatientPackage[]
 }
@@ -850,7 +869,7 @@ model PackageTransaction {
   id               String                 @id @default(uuid())
   patientPackageId String
   type             PackageTransactionType
-  sessionsDelta    Int                    // +10 purchase, -1 session used, +1 restored
+  sessionsDelta    Int // +10 purchase, -1 session used, +1 restored
   balanceAfter     Int
   therapySessionId String?
   performedById    String
@@ -873,16 +892,16 @@ model TherapySession {
   therapistId      String
   treatmentPlanId  String?
   patientPackageId String?
-  sessionNumber    Int?          // e.g. 4 of 12
+  sessionNumber    Int? // e.g. 4 of 12
   status           SessionStatus @default(SCHEDULED)
-  painBefore       Int?          // 0–10
-  painAfter        Int?          // 0–10
+  painBefore       Int? // 0–10
+  painAfter        Int? // 0–10
   rangeOfMotion    Json?
   notes            String?
   homeAdvice       String?
-  progressRating   Int?          // 1–5
-  coverReason      String?       // why a physio other than the assigned one ran the session
-  coveredByName    String?       // that physio's name
+  progressRating   Int? // 1–5
+  coverReason      String? // why a physio other than the assigned one ran the session
+  coveredByName    String? // that physio's name
   startedAt        DateTime?
   completedAt      DateTime?
   createdAt        DateTime      @default(now())
@@ -1012,7 +1031,7 @@ model Payment {
   razorpayOrderId   String?       @unique
   razorpayPaymentId String?       @unique
   razorpaySignature String?
-  referenceNo       String?       // UPI ref / card last 4 / cheque no
+  referenceNo       String? // UPI ref / card last 4 / cheque no
   receivedById      String?
   paidAt            DateTime?
   createdAt         DateTime      @default(now())
@@ -1041,20 +1060,20 @@ model Refund {
 // ─────────────────────────── NOTIFICATIONS ───────────────────────────
 
 model Notification {
-  id          String              @id @default(uuid())
-  userId      String?
-  phone       String?
-  email       String?
-  channel     NotificationChannel
-  type        NotificationType
-  templateKey String
-  payload     Json
-  status      NotificationStatus  @default(QUEUED)
+  id                String              @id @default(uuid())
+  userId            String?
+  phone             String?
+  email             String?
+  channel           NotificationChannel
+  type              NotificationType
+  templateKey       String
+  payload           Json
+  status            NotificationStatus  @default(QUEUED)
   providerMessageId String?
-  error       String?
-  scheduledAt DateTime            @default(now())
-  sentAt      DateTime?
-  createdAt   DateTime            @default(now())
+  error             String?
+  scheduledAt       DateTime            @default(now())
+  sentAt            DateTime?
+  createdAt         DateTime            @default(now())
 
   @@index([status, scheduledAt])
   @@index([userId])
@@ -1090,16 +1109,16 @@ model NotificationPreference {
 // ─────────────────────────── SECURITY ───────────────────────────
 
 model AuditLog {
-  id         String      @id @default(uuid())
-  userId     String?
-  action     AuditAction
-  entity     String      // "Appointment", "Invoice", ...
-  entityId   String?
-  before     Json?
-  after      Json?
-  ipAddress  String?
-  userAgent  String?
-  createdAt  DateTime    @default(now())
+  id        String      @id @default(uuid())
+  userId    String?
+  action    AuditAction
+  entity    String // "Appointment", "Invoice", ...
+  entityId  String?
+  before    Json?
+  after     Json?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime    @default(now())
 
   user User? @relation(fields: [userId], references: [id])
 

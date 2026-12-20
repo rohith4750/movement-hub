@@ -15,7 +15,7 @@ import { ActionTile, Avatar, Badge, Button, Card, ErrorBox, H2, KeyValue, Loadin
 import { api } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth";
 import { confirm } from "@/lib/confirm";
-import { addDays, addressLine, ageYears, clinicDay, date, dateTime, fullName, label, shortDate, time, today } from "@/lib/format";
+import { addDays, addressLine, ageYears, clinicDay, date, fullName, label, shortDate, time, today } from "@/lib/format";
 import { colors, compact, space } from "@/theme";
 
 type Panel = "history" | "package" | "plan" | null;
@@ -66,6 +66,39 @@ export default function PatientScreen() {
   const sessionsOnly = !!activePlan;
   const simple = !!p && p.treatmentPlans.length === 0 && p.packages.length === 0 && !p.appointments.some((a) => a.status === "COMPLETED");
   const planHint = progress.data && progress.data.activePlan ? `${progress.data.activePlan.completedSessions} of ${progress.data.activePlan.prescribedSessions} days done` : "Sessions, therapies, discharge";
+
+  // The patient file's main rows, the same for every patient (the clinic's order): Next visit, Patient Records
+  // (notes, diagnosis, progress), Treatment plan, Visits. Clinical rows are for physios and the owner/admin.
+  const planSubtitle = activePlan
+    ? `${activePlan.title} · ${activePlan.prescribedSessions} days${planPhysio ? ` · ${planPhysio}` : ""}`
+    : planToShow ? planHint : "No plan yet";
+  const mainRows = p ? (
+    <View style={{ gap: space.sm }}>
+      <ListRow
+        icon="play-circle-outline"
+        title={nextVisit && nextVisit.status === "IN_PROGRESS" ? "Continue visit" : "Next visit"}
+        subtitle={nextVisit ? `${visitWhen} · ${label(nextVisit.type)}` : "No visit booked"}
+        onPress={nextVisit ? () => router.push({ pathname: "/appointment/[id]", params: { id: nextVisit.id } }) : undefined}
+      />
+      {canSeeProgress ? (
+        <ListRow
+          icon="document-text-outline"
+          title="Patient Records"
+          subtitle={trend.pain ? `Notes, diagnosis · ${trend.word} · ${trend.pain}` : "Notes, diagnosis, progress"}
+          onPress={() => router.push({ pathname: "/progress/[id]", params: { id: p.id } })}
+        />
+      ) : null}
+      {canSeeProgress ? (
+        <ListRow
+          icon="clipboard-outline"
+          title="Treatment plan"
+          subtitle={planSubtitle}
+          onPress={planToShow ? () => router.push({ pathname: "/plan/[id]", params: { id: planToShow } }) : undefined}
+        />
+      ) : null}
+      <ListRow icon="calendar-outline" title="Visits" subtitle="All visits, upcoming and past" onPress={() => router.push({ pathname: "/patient/visits/[id]", params: { id: p.id } })} />
+    </View>
+  ) : null;
 
   const remove = useAction(
     async () => {
@@ -140,38 +173,12 @@ export default function PatientScreen() {
 
           {sessionsOnly && activePlan ? (
             <>
-              <ListRow
-                icon="clipboard-outline"
-                title="Treatment plan"
-                subtitle={`${activePlan.title} · ${activePlan.prescribedSessions} days${planPhysio ? ` · ${planPhysio}` : ""}`}
-                onPress={() => router.push({ pathname: "/plan/[id]", params: { id: activePlan.id } })}
-              />
+              {mainRows}
               <DailyProgressCard title="Sessions" planId={activePlan.id} canRecord={canSeeProgress} therapies={therapies} />
             </>
           ) : (
             <>
-            {canSeeProgress && !simple ? (
-              <View style={{ gap: space.sm }}>
-                <ListRow
-                  icon="play-circle-outline"
-                  title={nextVisit && nextVisit.status === "IN_PROGRESS" ? "Continue visit" : "Next visit"}
-                  subtitle={nextVisit ? `${visitWhen} · ${label(nextVisit.type)}` : "No visit booked"}
-                  onPress={nextVisit ? () => router.push({ pathname: "/appointment/[id]", params: { id: nextVisit.id } }) : undefined}
-                />
-                <ListRow
-                  icon="trending-up-outline"
-                  title="Progress"
-                  subtitle={trend.pain ? `${trend.word} · ${trend.pain}` : "Record today, see the trend"}
-                  onPress={() => router.push({ pathname: "/progress/[id]", params: { id: p.id } })}
-                />
-                <ListRow
-                  icon="clipboard-outline"
-                  title="Treatment plan"
-                  subtitle={planToShow ? planHint : "No plan yet"}
-                  onPress={planToShow ? () => router.push({ pathname: "/plan/[id]", params: { id: planToShow } }) : undefined}
-                />
-              </View>
-            ) : null}
+            {mainRows}
 
             {canBook ? (
               <Button title="Book appointment" variant="gold" icon="add-circle-outline" onPress={() => router.push({ pathname: "/book", params: { patientId: p.id } })} />
@@ -292,27 +299,6 @@ export default function PatientScreen() {
               </Card>
               </>
             ) : null}
-
-            {simple && p.appointments.length === 0 ? null : (
-              <Card>
-                <H2>{simple ? "Appointments" : "Recent visits"}</H2>
-                {p.appointments.length === 0 ? (
-                  <Muted>No visits yet.</Muted>
-                ) : (
-                  p.appointments.map((a) => (
-                    <Pressable key={a.id} onPress={() => router.push({ pathname: "/appointment/[id]", params: { id: a.id } })} accessibilityRole="button">
-                      <Row style={{ justifyContent: "space-between", paddingVertical: 6 }}>
-                        <View style={{ flex: 1 }}>
-                          <Text weight="semibold" style={{ fontSize: 13 }}>{dateTime(a.startAt)}</Text>
-                          <Muted style={{ fontSize: 12 }}>{label(a.type)} · {a.therapist.user.name}</Muted>
-                        </View>
-                        <Badge status={a.status} />
-                      </Row>
-                    </Pressable>
-                  ))
-                )}
-              </Card>
-            )}
 
             {canDelete ? (
               <>

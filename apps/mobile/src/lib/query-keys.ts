@@ -34,6 +34,10 @@ export const qk = {
     paged: (scope: string, params: Params) => ["patients", "paged", scope, params] as const,
   },
   patient: (id: string) => ["patient", id] as const,
+  /** Under "patient", so bookings and clinical saves refresh them. */
+  patientVisits: (id: string) => ["patient", id, "visits"] as const,
+  patientRecords: (id: string) => ["patient", id, "records"] as const,
+  patientDiagnoses: (id: string) => ["patient", id, "consultations"] as const,
   patientProgress: (id: string) => ["progress", id] as const,
   // Root "patient", so marking a visit present/absent (the appointments group) refreshes it.
 

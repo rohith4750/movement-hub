@@ -12,7 +12,7 @@ import type { Patient } from "@/lib/types";
 import { ErrorText, Field } from "./ui";
 import { MuiCheckbox, MuiDatePicker, MuiSelect } from "./mui-controls";
 
-const EMPTY = { firstName: "", lastName: "", gender: "MALE", patientType: "REGULAR" as "REGULAR" | "WALK_IN", dateOfBirth: "", phone: "", email: "", referredBy: "", line1: "", city: "", state: "", pincode: "", consentGiven: true };
+const EMPTY = { firstName: "", lastName: "", gender: "MALE", patientType: "HUB" as "HUB" | "HOME", dateOfBirth: "", phone: "", email: "", referredBy: "", line1: "", city: "", state: "", pincode: "", consentGiven: true };
 
 /**
  * Patient registration form. Used on the Patients page (dialog) and inline on the booking page.
@@ -100,10 +100,10 @@ export function PatientForm({ onCreated, onCancel, compact, submitLabel = "Add p
       <Field label="Patient type">
         <MuiSelect
           value={f.patientType}
-          onChange={(v) => setF({ ...f, patientType: v as "REGULAR" | "WALK_IN" })}
+          onChange={(v) => setF({ ...f, patientType: v as "HUB" | "HOME" })}
           options={[
-            { value: "REGULAR", label: "Regular" },
-            { value: "WALK_IN", label: "Walk-in" },
+            { value: "HUB", label: "Hub visit" },
+            { value: "HOME", label: "Home visit" },
           ]}
         />
       </Field>

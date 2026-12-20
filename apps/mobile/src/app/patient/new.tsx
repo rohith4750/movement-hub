@@ -6,6 +6,7 @@ import { Button, Card, Chips, ErrorBox, Field, FormProblem, Input, Row, Screen, 
 import { api, fieldErrors } from "@/lib/api";
 import { useAction } from "@/lib/refresh";
 import { emailProblem, phoneProblem, useValidation } from "@/lib/validation";
+import { PATIENT_TYPES, type PatientType } from "@/lib/types";
 import { colors, space } from "@/theme";
 
 type Gender = "MALE" | "FEMALE" | "OTHER";
@@ -30,6 +31,7 @@ export default function NewPatient() {
 function NewPatientForm() {
   const [f, setF] = useState(EMPTY);
   const [gender, setGender] = useState<Gender>("FEMALE");
+  const [patientType, setPatientType] = useState<PatientType>("HUB");
   const [consent, setConsent] = useState(true);
   const ownTherapist = useOwnTherapistId();
   const [physio, setPhysio] = useState<string | null>(null);
@@ -51,6 +53,7 @@ function NewPatientForm() {
         firstName: f.firstName.trim() || undefined,
         lastName: f.lastName.trim() || undefined,
         gender,
+        patientType,
         dateOfBirth: f.dateOfBirth || undefined,
         phone: f.phone.trim(),
         email: f.email.trim() || undefined,
@@ -82,6 +85,9 @@ function NewPatientForm() {
         </Field>
         <Field label="Mobile number" required error={err("phone")}>
           <Input value={f.phone} onChangeText={set("phone")} onBlur={() => mark("phone")} invalid={!!err("phone")} keyboardType="phone-pad" placeholder="98765 43210" maxLength={18} />
+        </Field>
+        <Field label="Patient type" required>
+          <Chips<PatientType> value={patientType} onChange={setPatientType} options={PATIENT_TYPES} />
         </Field>
         <Field label="Gender">
           <Chips<Gender> value={gender} onChange={setGender} options={[{ value: "FEMALE", label: "Female" }, { value: "MALE", label: "Male" }, { value: "OTHER", label: "Other" }]} />

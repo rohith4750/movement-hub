@@ -65,10 +65,12 @@ export async function hasFirstConsultation(db: Prisma.TransactionClient | typeof
 }
 
 /**
- * A patient treated at home: their First Consultation was held at their home (it has a home-visit record). Some
- * patients can't come to the hub, so their whole course is home visits.
+ * A patient treated at home: registered as a Home patient, or their First Consultation was held at their home (it has
+ * a home-visit record). Some patients can't come to the hub, so their whole course is home visits.
  */
 export async function treatedAtHome(db: Prisma.TransactionClient | typeof prisma, patientId: string) {
+  const p = await db.patient.findUnique({ where: { id: patientId }, select: { patientType: true } });
+  if (p?.patientType === "HOME") return true;
   const found = await db.appointment.findFirst({ where: { patientId, type: "INITIAL_CONSULTATION", status: { notIn: NOT_HELD }, homeVisit: { isNot: null } }, select: { id: true } });
   return !!found;
 }

@@ -132,8 +132,8 @@ export default function PatientsPage() {
                       </td>
                       <td>
                         <StatusBadge
-                          status={p.patientType === "WALK_IN" ? "WALK_IN" : "REGULAR"}
-                          text={p.patientType === "WALK_IN" ? "Walk-in" : "Regular"}
+                          status={p.patientType === "HOME" ? "WALK_IN" : "REGULAR"}
+                          text={p.patientType === "HOME" ? "Home" : "Hub"}
                           dot={false}
                         />
                       </td>
@@ -206,8 +206,8 @@ export default function PatientsPage() {
                       </div>
                     </Link>
                     <StatusBadge
-                      status={p.patientType === "WALK_IN" ? "WALK_IN" : "REGULAR"}
-                      text={p.patientType === "WALK_IN" ? "Walk-in" : "Regular"}
+                      status={p.patientType === "HOME" ? "WALK_IN" : "REGULAR"}
+                      text={p.patientType === "HOME" ? "Home" : "Hub"}
                       dot={false}
                     />
                   </div>

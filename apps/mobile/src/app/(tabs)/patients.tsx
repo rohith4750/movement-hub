@@ -92,7 +92,7 @@ export default function Patients() {
                   <CategoryBadge visits={p.visits} />
                 </Row>
                 <Text weight="semibold" style={{ fontSize: 15 }} numberOfLines={2}>{fullName(p)}</Text>
-                <Muted style={{ fontSize: 12 }} numberOfLines={2}>{p.phone} · {p.patientType === "WALK_IN" ? "Walk-in" : "Regular"} · {label(p.gender)}{ageFrom(p.dateOfBirth) !== null ? ` · ${ageFrom(p.dateOfBirth)} yrs` : ""}</Muted>
+                <Muted style={{ fontSize: 12 }} numberOfLines={2}>{p.phone} · {p.patientType === "HOME" ? "Home" : "Hub"} · {label(p.gender)}{ageFrom(p.dateOfBirth) !== null ? ` · ${ageFrom(p.dateOfBirth)} yrs` : ""}</Muted>
                 <VisitLine visits={p.visits} />
                 {p.primaryTherapist && !mine ? <Muted style={{ fontSize: 12 }} numberOfLines={1}>Physio: {p.primaryTherapist.user.name}</Muted> : null}
                 {p.treatmentPlans?.[0] ? <Muted style={{ fontSize: 12, color: colors.gold700 }} numberOfLines={1}>{p.treatmentPlans[0].title}</Muted> : null}

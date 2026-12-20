@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { router, useLocalSearchParams } from "expo-router";
 import { DailyProgressCard } from "@/components/daily-progress";
-import { ListRow } from "@/components/form";
+import { SectionTitle } from "@/components/form";
+import { DiagnosisCard, RecordsCard } from "@/components/patient-records";
 import { PainProgressCard, TrendCard, usePainProgress } from "@/components/patient-sheets";
 import { Card, ErrorBox, H2, Loading, Muted, Screen, Text, TopBar } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -13,11 +14,12 @@ import { qk } from "@/lib/query-keys";
 type PlanItems = { id: string; title: string; items: { id: string; name: string; category: string; days?: number | null }[] };
 
 /**
- * One place for a patient's progress, in the order a physio needs it:
- *   1. Is the patient getting better? (Improving / Same / Worse, pain start -> now)
- *   2. Record today's progress, and the day-by-day list (newest first)
- *   3. The pain charts, and a link to the treatment plan
- * Opened from the patient file ("Progress") and from the treatment plan.
+ * Patient Records: the patient's clinical record, in the order the clinic asked for:
+ *   1. Records: dated notes (a text box to write one, then the notes, newest first)
+ *   2. Diagnosis, from each consultation
+ *   3. Progress: is the patient getting better, today's session and the day-by-day list, the pain charts
+ * The treatment plan is NOT here: it has its own row on the patient file.
+ * Opened from the patient file ("Patient Records") and from the treatment plan.
  */
 export default function ProgressScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -41,7 +43,7 @@ export default function ProgressScreen() {
 
   return (
     <Screen edges={["top", "bottom"]} refreshing={patient.isRefetching || progress.isRefetching} onRefresh={() => { void patient.refetch(); void progress.refetch(); }}>
-      <TopBar title="Progress" onBack={back} />
+      <TopBar title="Patient Records" onBack={back} />
       {loading ? (
         <Loading />
       ) : patient.error ? (
@@ -50,7 +52,12 @@ export default function ProgressScreen() {
         <>
           {name ? <Text weight="bold" style={{ fontSize: 18 }} numberOfLines={2}>{name}</Text> : null}
 
-          {/* 1. Is the patient getting better? */}
+          {/* 1. Records and 2. Diagnosis */}
+          <RecordsCard patientId={id} canWrite={canManage} />
+          <DiagnosisCard patientId={id} />
+
+          {/* 3. Progress: is the patient getting better? */}
+          <SectionTitle>Progress</SectionTitle>
           <TrendCard patientId={id} />
 
           {/* 2. Record today, and the day-by-day list */}
@@ -64,11 +71,7 @@ export default function ProgressScreen() {
             </Card>
           )}
 
-          {/* 3. Charts, and the plan itself */}
           <PainProgressCard patientId={id} />
-          {planId ? (
-            <ListRow icon="clipboard-outline" title="Treatment plan" subtitle={plan.data ? plan.data.title : "Sessions, therapies, discharge"} onPress={() => router.push({ pathname: "/plan/[id]", params: { id: planId } })} />
-          ) : null}
         </>
       )}
     </Screen>

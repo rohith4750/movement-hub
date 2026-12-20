@@ -8,7 +8,7 @@ import { fullName } from "@/lib/format";
 import { qk } from "@/lib/query-keys";
 import { useQuery } from "@tanstack/react-query";
 import { useAction } from "@/lib/refresh";
-import type { PatientDetail } from "@/lib/types";
+import { PATIENT_TYPES, type PatientDetail, type PatientType } from "@/lib/types";
 import { emailProblem, optionalPhoneProblem, phoneProblem, useValidation } from "@/lib/validation";
 import { colors, space } from "@/theme";
 
@@ -48,6 +48,7 @@ function EditPatientForm({ patient }: { patient: PatientDetail & { consentGiven?
     emergencyPhone: patient.emergencyPhone ?? "",
   });
   const [gender, setGender] = useState<Gender>((patient.gender as Gender) ?? "OTHER");
+  const [patientType, setPatientType] = useState<PatientType>(patient.patientType === "HOME" ? "HOME" : "HUB");
   const [consent, setConsent] = useState(!!patient.consentGiven);
   const [physio, setPhysio] = useState(patient.primaryTherapistId ?? "");
 
@@ -66,6 +67,7 @@ function EditPatientForm({ patient }: { patient: PatientDetail & { consentGiven?
         firstName: f.firstName.trim() || undefined,
         lastName: f.lastName.trim() || undefined,
         gender,
+        patientType,
         dateOfBirth: f.dateOfBirth || undefined,
         phone: f.phone.trim(),
         email: f.email.trim() || undefined,
@@ -99,6 +101,9 @@ function EditPatientForm({ patient }: { patient: PatientDetail & { consentGiven?
         </Field>
         <Field label="Mobile number" required error={err("phone")}>
           <Input value={f.phone} onChangeText={set("phone")} onBlur={() => mark("phone")} invalid={!!err("phone")} keyboardType="phone-pad" maxLength={18} />
+        </Field>
+        <Field label="Patient type" required>
+          <Chips<PatientType> value={patientType} onChange={setPatientType} options={PATIENT_TYPES} />
         </Field>
         <Field label="Gender">
           <Chips<Gender> value={gender} onChange={setGender} options={[{ value: "FEMALE", label: "Female" }, { value: "MALE", label: "Male" }, { value: "OTHER", label: "Other" }]} />

@@ -8,7 +8,7 @@ import { dateOnly, localDateString, localDateTime, todayLocal } from "../../lib/
 import { assertPatientAccess, authorize, STAFF } from "../../middleware/auth";
 import { validate } from "../../middleware/validate";
 import { phoneSchema } from "../../lib/validators";
-import { badRequest, notFound, unprocessable } from "../../lib/http-error";
+import { badRequest, forbidden, notFound, unprocessable } from "../../lib/http-error";
 import { visitStats } from "./patient-stats";
 import { hasFirstConsultation, treatedAtHome } from "../appointments/appointment.service";
 import { billingScope } from "../billing/billing.service";
@@ -32,13 +32,16 @@ const address = z.object({
   isDefault: z.boolean().default(false),
 });
 
+/** Hub or Home. Older app versions still send REGULAR / WALK_IN: both mean a hub patient. */
+const patientType = z.preprocess((v) => (v === "REGULAR" || v === "WALK_IN" ? "HUB" : v), z.enum(["HUB", "HOME"]));
+
 // Only the mobile number is required. A missing name becomes "Patient 1234" (last 4 digits) on create,
 // and a missing gender becomes OTHER, so reception can register someone quickly and fill in the rest later.
 const patientBody = z.object({
   firstName: z.string().trim().min(1).optional(),
   lastName: z.string().optional(),
   gender: z.enum(["MALE", "FEMALE", "OTHER"]).default("OTHER"),
-  patientType: z.enum(["REGULAR", "WALK_IN"]).default("REGULAR"),
+  patientType: patientType.default("HUB"),
   dateOfBirth: date.optional(),
   phone,
   email: z.string().email().optional(),
@@ -77,7 +80,7 @@ const historyBody = z.object({
 
 const listQuery = paginationQuery.extend({
   gender: z.enum(["MALE", "FEMALE", "OTHER"]).optional(),
-  patientType: z.enum(["REGULAR", "WALK_IN"]).optional(),
+  patientType: z.enum(["HUB", "HOME"]).optional(),
   /** Patients whose regular physio is this therapist. */
   therapistId: z.string().uuid().optional(),
   /** "true" = the signed-in physio's own regular patients. */
@@ -348,6 +351,53 @@ patientRouter.get(
   handler(async (req, res) => {
     assertPatientAccess(req, req.params.id);
     ok(res, await prisma.consultation.findMany({ where: { patientId: req.params.id, deletedAt: null }, orderBy: { createdAt: "desc" }, include: { assessment: true, ...therapistName } }));
+  }),
+);
+
+/* ─────────────── Records: dated clinical notes (Patient Records) ─────────────── */
+
+const recordInclude = { author: { select: { id: true, name: true } } } as const;
+
+/** The patient's notes, newest first. Clinical: physios and the owner/admin. */
+patientRouter.get(
+  "/:id/records",
+  authorize("PHYSIOTHERAPIST", "ADMIN"),
+  validate({ params: idParam }),
+  handler(async (req, res) => {
+    assertPatientAccess(req, req.params.id);
+    ok(res, await prisma.patientRecord.findMany({ where: { patientId: req.params.id as string, deletedAt: null }, orderBy: { createdAt: "desc" }, include: recordInclude }));
+  }),
+);
+
+/** Add a note. Notes are never edited; a wrong one is removed and written again. */
+patientRouter.post(
+  "/:id/records",
+  authorize("PHYSIOTHERAPIST", "ADMIN"),
+  validate({ params: idParam, body: z.object({ body: z.string().trim().min(1, "Write the note first").max(5000) }) }),
+  handler(async (req, res) => {
+    const patientId = req.params.id as string;
+    assertPatientAccess(req, patientId);
+    const patient = await prisma.patient.findFirst({ where: { id: patientId, deletedAt: null }, select: { id: true } });
+    if (!patient) throw notFound("Patient");
+    const rec = await prisma.patientRecord.create({ data: { patientId, authorId: req.user!.id, body: req.body.body }, include: recordInclude });
+    await audit(req, "CREATE", "PatientRecord", rec.id, null, rec);
+    created(res, rec);
+  }),
+);
+
+/** Remove a note: its author, or the owner/admin. Kept in the database (soft delete) for the audit trail. */
+patientRouter.delete(
+  "/:id/records/:recordId",
+  authorize("PHYSIOTHERAPIST", "ADMIN"),
+  validate({ params: idParam.extend({ recordId: z.string().uuid() }) }),
+  handler(async (req, res) => {
+    const rec = await prisma.patientRecord.findFirst({ where: { id: req.params.recordId as string, patientId: req.params.id as string, deletedAt: null } });
+    if (!rec) throw notFound("Note");
+    const role = req.user!.role;
+    if (rec.authorId !== req.user!.id && role !== "ADMIN" && role !== "SUPER_ADMIN") throw forbidden("Only the person who wrote a note, or an admin, can remove it");
+    await prisma.patientRecord.update({ where: { id: rec.id }, data: { deletedAt: new Date() } });
+    await audit(req, "DELETE", "PatientRecord", rec.id, rec, null);
+    ok(res, { deleted: true });
   }),
 );
 
