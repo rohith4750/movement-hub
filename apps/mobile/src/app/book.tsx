@@ -803,7 +803,11 @@ function QuickPatientForm({ onCreated, onCancel }: { onCreated: (id: string) => 
         primaryTherapistId: primaryTherapistId || null,
         consentGiven: true,
       }),
-    { refresh: ["patients"], onSuccess: (p) => onCreated(p.id) },
+    {
+      refresh: ["patients"],
+      confirm: () => ({ title: "Register patient?", message: `${[f.firstName.trim(), f.lastName.trim()].filter(Boolean).join(" ") || "New patient"} · ${f.phone.trim()}`, ok: "Register" }),
+      onSuccess: (p) => onCreated(p.id),
+    },
   );
   // Only the mobile number is required (the API fills in a missing name). A server message such as
   // "This mobile number is already in use" shows under the same field.
@@ -838,6 +842,7 @@ function QuickAddressForm({ patientId, onCreated, onCancel }: { patientId: strin
     () => api.post<{ id: string }>(`/patients/${patientId}/addresses`, { label: "Home", line1: line1.trim(), isDefault: true }),
     {
       // The new address must be in the patient record before it's selected, so wait for it.
+      confirm: () => ({ title: "Save this address?", message: line1.trim(), ok: "Save" }),
       onSuccess: (a) => void qc.invalidateQueries({ queryKey: qk.patient(patientId) }).then(() => onCreated(a.id)),
     },
   );

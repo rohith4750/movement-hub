@@ -6,7 +6,7 @@ import { countWorkingDays, daysText, leaveDates, LEAVE_BADGE } from "@/component
 import { PressScale, Reveal } from "@/components/motion";
 import { Badge, Button, Card, Chips, Empty, ErrorBox, Field, FormProblem, Input, Muted, ProgressBar, Row, Screen, SkeletonCards, Text, TopBar } from "@/components/ui";
 import { api, fieldErrors } from "@/lib/api";
-import { today } from "@/lib/format";
+import { date, today } from "@/lib/format";
 import { useMyLeave, type LeaveBalance, type LeaveItem } from "@/lib/queries";
 import { useAction } from "@/lib/refresh";
 import { choose, useValidation } from "@/lib/validation";
@@ -155,7 +155,15 @@ function ApplySheet({ balance, workingDays, onClose }: { balance: LeaveBalance; 
   const after = left === null ? null : left - uses;
   const unpaid = left === null ? 0 : Math.max(0, uses - Math.max(0, left));
 
-  const save = useAction(() => api.post("/leave/me", { startDate: from, endDate: half ? from : to, halfDay: half ? kind : null, reason: reason.trim() || undefined }), { refresh: ["leave"], onSuccess: onClose });
+  const save = useAction(() => api.post("/leave/me", { startDate: from, endDate: half ? from : to, halfDay: half ? kind : null, reason: reason.trim() || undefined }), {
+    refresh: ["leave"],
+    confirm: () => ({
+      title: "Apply for leave?",
+      message: `${date(`${from}T06:00:00Z`)}${!half && to !== from ? ` to ${date(`${to}T06:00:00Z`)}` : half ? " (half day)" : ""} · ${uses} ${uses === 1 ? "day" : "days"}${unpaid ? `, ${unpaid} unpaid` : ""}.`,
+      ok: "Apply",
+    }),
+    onSuccess: onClose,
+  });
   const errors = {
     startDate: choose(from, "the start date"),
     endDate: choose(to, "the end date") ?? (from && to < from ? "To can't be before From" : uses === 0 && from && to >= from ? "These are all days off in your schedule" : undefined),

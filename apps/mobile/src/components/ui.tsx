@@ -20,6 +20,7 @@ import {
 import { useSafeAreaInsets, type Edge } from "react-native-safe-area-context";
 import ReAnimated, { ReduceMotion, useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { PressScale, pop, Reveal } from "@/components/motion";
+import { DECLINED } from "@/lib/confirm";
 import { useConnection } from "@/lib/connection";
 import { notifyEdit } from "@/lib/form-activity";
 import { label as labelOf } from "@/lib/format";
@@ -522,7 +523,7 @@ export function Loading({ label }: { label?: string }) {
 }
 
 export function ErrorBox({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
-  if (!error) return null;
+  if (!error || error === DECLINED) return null;
   const msg = error instanceof Error ? error.message : String(error);
   return (
     <View style={styles.errorBox}>

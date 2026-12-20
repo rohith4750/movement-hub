@@ -187,6 +187,11 @@ function NewInvoiceForm({ initial }: { initial?: InvoiceDetail }) {
     },
     {
       refresh: ["billing"],
+      // A new bill asks first; so does issuing (an issued bill can't be edited).
+      confirm: (issue: boolean) =>
+        issue
+          ? { title: "Issue this bill?", message: `${patient ? fullName(patient) : "This patient"}. Once issued, the bill can't be edited.`, ok: "Issue" }
+          : editId ? null : { title: "Save draft bill?", message: `${patient ? fullName(patient) : "This patient"}. You can edit it before issuing.`, ok: "Save" },
       // An edit goes back to the bill it came from; a new invoice opens its own screen.
       onSuccess: (inv) => (editId ? goBack({ pathname: "/invoice/[id]", params: { id: editId } }) : router.replace({ pathname: "/invoice/[id]", params: { id: inv.id } })),
     },

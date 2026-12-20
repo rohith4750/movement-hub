@@ -1,5 +1,8 @@
 import { Alert, Platform } from "react-native";
 
+/** Thrown when someone taps Cancel on an action's confirmation (useAction's `confirm`): never shown as an error. */
+export const DECLINED = new Error("Cancelled");
+
 /** Yes/No confirmation that works on iOS, Android and the web preview. */
 export function confirm(title: string, message: string, confirmText = "OK", destructive = false): Promise<boolean> {
   if (Platform.OS === "web") {

@@ -217,6 +217,11 @@ function LeaveSheet({ open, therapistId, isAdmin, onClose, onSaved }: { open: bo
   const [reason, setReason] = useState("");
   const save = useAction(() => api.post<{ conflicts: Conflict[] }>(`/therapists/${therapistId}/leaves`, { startDate: from, endDate: to, reason: reason.trim() || undefined }), {
     refresh: ["schedule"],
+    confirm: () => ({
+      title: isAdmin ? "Add leave?" : "Apply for leave?",
+      message: `${date(`${from}T06:00:00Z`)}${to !== from ? ` to ${date(`${to}T06:00:00Z`)}` : ""}.${isAdmin ? " Approved straight away." : ""}`,
+      ok: isAdmin ? "Add" : "Apply",
+    }),
     onSuccess: (r) => onSaved(r.conflicts ?? []),
   });
   const errors = {

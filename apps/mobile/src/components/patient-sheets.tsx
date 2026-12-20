@@ -69,6 +69,7 @@ function MedicalHistoryForm({ patientId, open, onClose, entry }: MedicalHistoryS
     },
     {
       refresh: ["patients"],
+      confirm: () => (editing ? null : { title: "Add medical history?", message: f.condition.trim() || "New entry", ok: "Add" }),
       onSuccess: () => {
         if (!editing) {
           setF({ condition: "", details: "", diagnosedOn: "", medications: "", surgeries: "", allergies: "" });
@@ -159,6 +160,7 @@ function SellPackageForm({ patientId, patientName, open, onClose }: SellPackageS
       }),
     {
       refresh: ["packages", "billing"],
+      confirm: () => ({ title: "Sell package?", message: `${inr(price)} for this patient. A bill is created for it.`, ok: "Sell" }),
       onSuccess: (r) => {
         onClose();
         setPackageId("");

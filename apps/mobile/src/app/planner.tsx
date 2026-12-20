@@ -83,6 +83,7 @@ function PlannerScreen() {
       }),
     {
       refresh: ["appointments"],
+      confirm: () => ({ title: `Book ${ready.length} ${ready.length === 1 ? "visit" : "visits"}?`, message: `On ${date(`${day}T06:00:00Z`)}, with the times chosen.`, ok: "Book" }),
       onSuccess: (r) => {
         drop(day, r.results.filter((x) => x.ok).map((x) => x.patientId));
         setResult(r);

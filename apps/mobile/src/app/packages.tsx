@@ -237,7 +237,11 @@ function PackageEditor({ pkg, onClose }: { pkg: PackageDef | null; onClose: () =
       await api.patch(`/packages/${pkg.id}`, body);
       if (f.isActive !== pkg.isActive) await api.patch(`/packages/${pkg.id}/status`, { isActive: f.isActive });
     },
-    { refresh: ["packages"], onSuccess: onClose },
+    {
+      refresh: ["packages"],
+      confirm: () => (pkg ? null : { title: "Create package?", message: `${f.name.trim()} · ${f.sessionCount} sessions · ${inr(f.price)}`, ok: "Create" }),
+      onSuccess: onClose,
+    },
   );
   // The editor is mounted afresh each time the sheet opens (see `editing` above), so the touched / submitted state starts clean.
   const v = useValidation(errors, fieldErrors(save.error));

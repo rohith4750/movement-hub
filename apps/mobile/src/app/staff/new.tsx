@@ -24,6 +24,7 @@ function NewStaff() {
 
   const create = useAction(() => api.post("/users", { name: f.name.trim(), email: f.email.trim(), phone: f.phone.trim(), role: "SUPER_ADMIN", password: f.password, pin }), {
     refresh: ["staff"],
+    confirm: () => ({ title: "Add Super Admin?", message: `${f.name.trim()} gets full access to everything in the clinic's app.`, ok: "Add" }),
     onSuccess: () => router.replace("/staff"),
   });
 

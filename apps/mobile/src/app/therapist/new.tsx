@@ -42,7 +42,11 @@ function NewTherapist() {
         specializationIds: specIds,
         pin,
       }),
-    { refresh: ["staff", "schedule"], onSuccess: (t) => router.replace({ pathname: "/therapist/[id]", params: { id: t.id } }) },
+    {
+      refresh: ["staff", "schedule"],
+      confirm: () => ({ title: "Add physiotherapist?", message: `${f.name.trim()} · ${f.phone.trim()}. They can sign in to the app and add their own slots.`, ok: "Add" }),
+      onSuccess: (t) => router.replace({ pathname: "/therapist/[id]", params: { id: t.id } }),
+    },
   );
 
   // What the API requires: name and qualification of 2+ characters, an email, a mobile number, a web password of 8+

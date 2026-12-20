@@ -49,7 +49,11 @@ export function PlanEditor({ plan, patientId, onSaved }: { plan?: TreatmentPlan;
       }
       return plan.id;
     },
-    { refresh: ["clinical"], onSuccess: (id) => onSaved(id) },
+    {
+      refresh: ["clinical"],
+      confirm: () => (editing ? null : { title: "Create treatment plan?", message: `${total ? `${total} days` : "New plan"}${diagnosis.trim() ? ` · ${diagnosis.trim()}` : ""}`, ok: "Create" }),
+      onSuccess: (id) => onSaved(id),
+    },
   );
 
   // A physiotherapist is never asked who treats: the plan is theirs.

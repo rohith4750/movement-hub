@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { useEffect } from "react";
+import { confirm as ask, DECLINED } from "./confirm";
 import { onEdit } from "./form-activity";
 
 /**
@@ -61,6 +62,9 @@ type Snapshot = [QueryKey, unknown][];
 /** Edit every cached query matching `filter` (e.g. { queryKey: qk.appointments.all() }) with `update`. */
 export type OptimisticEdit = (filter: { queryKey: QueryKey }, update: (data: any) => unknown) => void;
 
+/** What to ask before an action runs ("Register patient?"). */
+export type ConfirmAsk = { title: string; message: string; ok?: string; destructive?: boolean };
+
 export function useAction<TData = unknown, TVars = void>(
   fn: (vars: TVars) => Promise<TData>,
   opts: {
@@ -72,11 +76,20 @@ export function useAction<TData = unknown, TVars = void>(
      * connection. Return nothing; if the request fails, every query touched here is put back as it was.
      */
     optimistic?: (edit: OptimisticEdit, vars: TVars) => void;
+    /**
+     * Ask before running (the clinic's rule: every create and delete is a two-step action). Return null to skip
+     * asking for this call. Tapping Cancel stops the action without an error.
+     */
+    confirm?: ConfirmAsk | ((vars: TVars) => ConfirmAsk | null);
   } = {},
 ) {
   const qc = useQueryClient();
   const m = useMutation<TData, Error, TVars, Snapshot>({
-    mutationFn: fn,
+    mutationFn: async (vars) => {
+      const c = typeof opts.confirm === "function" ? opts.confirm(vars) : opts.confirm;
+      if (c && !(await ask(c.title, c.message, c.ok ?? "OK", c.destructive))) throw DECLINED;
+      return fn(vars);
+    },
     onMutate: opts.optimistic
       ? async (vars) => {
           const snapshot: Snapshot = [];
@@ -100,10 +113,17 @@ export function useAction<TData = unknown, TVars = void>(
     },
     onError: (e, vars, snapshot) => {
       for (const [key, data] of snapshot ?? []) qc.setQueryData(key, data);
+      if (e === DECLINED) return; // Cancelled on the confirmation: nothing was sent, nothing to show.
       if (opts.refresh?.length) void refresh(qc, ...opts.refresh);
       opts.onError?.(e, vars);
     },
   });
+  // A cancelled confirmation leaves no error on screen.
+  const declined = m.error === DECLINED;
+  const resetMutation = m.reset;
+  useEffect(() => {
+    if (declined) resetMutation();
+  }, [declined, resetMutation]);
   // While an error is showing, the first edit to any field on the screen clears it.
   const hasError = m.isError;
   const reset = m.reset;
