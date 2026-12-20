@@ -389,6 +389,65 @@ reportRouter.get(
   }),
 );
 
+/**
+ * Per physio for a date range: how many patients they saw, hub and home visits, and the revenue billed for them.
+ * Counts completed visits only; revenue is the visits' bill lines (same basis as /therapist-earnings).
+ * Checks the real role: owner/admin/accounts see every physio, a physio only themselves (physios also act as accounts).
+ */
+reportRouter.get(
+  "/by-therapist",
+  authorize("ADMIN", "ACCOUNTANT", "PHYSIOTHERAPIST"),
+  validate({ query: rangeQuery.extend({ therapistId: therapistFilter }) }),
+  handler(async (req, res) => {
+    const r = q<Range & { therapistId?: string }>(req);
+    const role = req.user!.role;
+    const seesAll = role === "SUPER_ADMIN" || role === "ADMIN" || role === "ACCOUNTANT";
+    const ownId = req.user!.therapistId ?? null;
+    if (!seesAll && !ownId) throw forbidden();
+    const tid = seesAll ? r.therapistId : ownId!;
+    const s = span(r);
+
+    const [therapists, visits] = await Promise.all([
+      prisma.therapist.findMany({
+        where: { ...(tid ? { id: tid } : {}), OR: [{ isActive: true }, { appointments: { some: { status: "COMPLETED", startAt: s } } }] },
+        select: { id: true, colorTag: true, user: { select: { name: true } } },
+        orderBy: { user: { name: "asc" } },
+      }),
+      prisma.appointment.findMany({
+        where: { status: "COMPLETED", startAt: s, ...(tid ? { therapistId: tid } : {}) },
+        select: { id: true, therapistId: true, patientId: true, homeVisit: { select: { id: true } } },
+      }),
+    ]);
+    const billed = visits.length
+      ? await prisma.invoiceItem.groupBy({
+          by: ["appointmentId"],
+          where: { appointmentId: { in: visits.map((v) => v.id) }, invoice: { deletedAt: null, status: { notIn: [...VOID_INVOICE] } } },
+          _sum: { amount: true },
+        })
+      : [];
+    const amountOf = new Map(billed.map((b) => [b.appointmentId, num(b._sum.amount)]));
+    const round = (n: number) => Math.round(n * 100) / 100;
+    const side = (list: typeof visits) => ({
+      visits: list.length,
+      patients: new Set(list.map((v) => v.patientId)).size,
+      amount: round(list.reduce((t, v) => t + (amountOf.get(v.id) ?? 0), 0)),
+    });
+
+    const rows = therapists.map((t) => {
+      const mine = visits.filter((v) => v.therapistId === t.id);
+      const hub = side(mine.filter((v) => !v.homeVisit));
+      const home = side(mine.filter((v) => v.homeVisit));
+      return { therapistId: t.id, name: t.user.name, colorTag: t.colorTag, patients: new Set(mine.map((v) => v.patientId)).size, hub, home, amount: round(hub.amount + home.amount) };
+    });
+    const inScope = visits.filter((v) => rows.some((x) => x.therapistId === v.therapistId));
+    ok(res, {
+      range: r,
+      therapists: rows,
+      totals: { patients: new Set(inScope.map((v) => v.patientId)).size, hub: side(inScope.filter((v) => !v.homeVisit)), home: side(inScope.filter((v) => v.homeVisit)), amount: round(rows.reduce((t, x) => t + x.amount, 0)) },
+    });
+  }),
+);
+
 /** Set a physio's monthly salary and whether they get the home-visit share (owner/admin only). */
 reportRouter.put(
   "/therapist-earnings/salary/:therapistId",

@@ -34,6 +34,11 @@ interface Appts {
 interface Util {
   therapists: { therapistId: string; name: string; colorTag: string | null; booked: number; available: number; percent: number }[];
 }
+interface Side { visits: number; patients: number; amount: number }
+interface ByPhysio {
+  therapists: { therapistId: string; name: string; colorTag: string | null; patients: number; hub: Side; home: Side; amount: number }[];
+  totals: { patients: number; hub: Side; home: Side; amount: number };
+}
 interface Pkgs {
   sales: { id?: string; name?: string; count: number; revenue: number; sessionsSold: number; sessionsUsed: number }[];
 }
@@ -112,8 +117,9 @@ function ReportsScreen() {
   const pkgs = useQuery({ queryKey: qk.report("packages", { ...range, who }), queryFn: () => api.get<Pkgs>("/reports/packages", { ...range, ...money }), enabled: rangeOk });
   const due = useQuery({ queryKey: qk.report("outstanding", { who }), queryFn: () => api.get<Outstanding>("/reports/outstanding", money) });
   const monthly = useMonthlyReport(6, isAdmin);
+  const byPhysio = useQuery({ queryKey: qk.report("by-therapist", { ...range, who }), queryFn: () => api.get<ByPhysio>("/reports/by-therapist", { ...range, ...money }), enabled: rangeOk });
 
-  const all = [revenue, appts, util, pkgs, due, monthly];
+  const all = [revenue, appts, util, pkgs, due, monthly, byPhysio];
   const walkIns = appts.data?.bySource?.find((x) => x.source === "WALK_IN")?.count ?? 0;
   const ahead = appts.data?.bySource?.find((x) => x.source === "SCHEDULED")?.count ?? 0;
 
@@ -188,6 +194,43 @@ function ReportsScreen() {
           </Card>
         </>
       ) : null}
+
+      <SectionTitle>{isPhysio ? "My patients and visits" : "By physio"}</SectionTitle>
+      <Card style={{ gap: space.sm }}>
+        {byPhysio.isLoading ? (
+          <Loading />
+        ) : !byPhysio.data ? null : (
+          <>
+            <Row gap={space.xs}>
+              <Total label="Patients" value={String(byPhysio.data.totals.patients)} />
+              <Total label="Hub visits" value={String(byPhysio.data.totals.hub.visits)} />
+              <Total label="Home visits" value={String(byPhysio.data.totals.home.visits)} />
+              <Total label="Revenue" value={inr(byPhysio.data.totals.amount)} />
+            </Row>
+            {(isPhysio ? [] : byPhysio.data.therapists).map((t) => (
+              <View key={t.therapistId} style={styles.physio}>
+                <Row gap={space.sm}>
+                  <View style={[styles.dot, { backgroundColor: t.colorTag ?? colors.navy600 }]} />
+                  <Text weight="bold" numberOfLines={1} style={{ flex: 1 }}>{t.name}</Text>
+                  <Text weight="bold">{inr(t.amount)}</Text>
+                </Row>
+                <Muted style={{ fontSize: 12 }}>{t.patients} {t.patients === 1 ? "patient" : "patients"}</Muted>
+                <Row gap={space.xs}>
+                  <Place icon="business-outline" title="Hub" side={t.hub} />
+                  <Place icon="home-outline" title="Home" side={t.home} />
+                </Row>
+              </View>
+            ))}
+            {isPhysio ? (
+              <Row gap={space.xs}>
+                <Place icon="business-outline" title="Hub" side={byPhysio.data.totals.hub} />
+                <Place icon="home-outline" title="Home" side={byPhysio.data.totals.home} />
+              </Row>
+            ) : null}
+            <Muted style={{ fontSize: 11 }}>Completed visits in these dates. Revenue is what was billed for those visits, before GST.</Muted>
+          </>
+        )}
+      </Card>
 
       <SectionTitle>Revenue by service</SectionTitle>
       <Card>{revenue.isLoading ? <Loading /> : <Bars rows={(revenue.data?.byServiceType ?? []).map((s) => ({ label: label(s.type), value: s.total, display: inr(s.total) }))} />}</Card>
@@ -297,11 +340,39 @@ function ReportsScreen() {
   );
 }
 
+/** One figure in the totals row. */
+function Total({ label: text, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.total}>
+      <Text weight="bold" numberOfLines={1} adjustsFontSizeToFit style={{ fontSize: 15, color: colors.navy900 }}>{value}</Text>
+      <Muted numberOfLines={1} style={{ fontSize: 11 }}>{text}</Muted>
+    </View>
+  );
+}
+
+/** Hub or home figures for one physio: visits, patients and billed amount. */
+function Place({ icon, title, side }: { icon: "business-outline" | "home-outline"; title: string; side: Side }) {
+  return (
+    <View style={styles.place}>
+      <Row gap={4}>
+        <Ionicons name={icon} size={13} color={colors.navy600} />
+        <Text weight="semibold" style={{ fontSize: 12, color: colors.navy700 }}>{title}</Text>
+        <Text weight="bold" numberOfLines={1} style={{ fontSize: 12, marginLeft: "auto", color: colors.navy900 }}>{inr(side.amount)}</Text>
+      </Row>
+      <Muted numberOfLines={1} style={{ fontSize: 11 }}>{side.visits} {side.visits === 1 ? "visit" : "visits"} · {side.patients} {side.patients === 1 ? "patient" : "pts"}</Muted>
+    </View>
+  );
+}
+
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const monthName = (ym: string) => `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(2, 4)}`;
 
 const styles = StyleSheet.create({
   cell: { flex: 1, textAlign: "right", fontSize: 12 },
+  total: { flex: 1, alignItems: "center", paddingVertical: 8, borderRadius: 10, backgroundColor: colors.navy50 },
+  physio: { gap: 6, paddingTop: space.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.divider },
+  dot: { width: 10, height: 10, borderRadius: 5 },
+  place: { flex: 1, gap: 2, padding: 8, borderRadius: 10, backgroundColor: colors.gold100 },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: space.md },
   tableRow: { paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.divider },
 });
