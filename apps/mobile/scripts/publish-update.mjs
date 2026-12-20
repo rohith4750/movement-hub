@@ -17,8 +17,33 @@ const quote = (a) => (process.platform === "win32" && /[\s"]/.test(a) ? `"${a.re
 const run = (cmd, args, env = process.env) =>
   spawnSync(cmd, args.map(quote), { stdio: "inherit", shell: process.platform === "win32", env }).status ?? 1;
 
-const published = run("eas", ["update", "--channel", "production", "--platform", "android", ...process.argv.slice(2)]);
+// The API address must be in the bundle. With --environment, EAS ignores .env, and the EAS "production" environment
+// has no variables, so the app fell back to the dev address (10.0.2.2) and no phone could connect (2026-12-21).
+// Read it from .env and pass it explicitly; refuse to publish without it.
+const dotenv = {};
+if (fs.existsSync(".env")) {
+  for (const line of fs.readFileSync(".env", "utf8").split(/\r?\n/)) {
+    const m = line.match(/^\s*(EXPO_PUBLIC_[A-Z_]+)\s*=\s*(.*?)\s*$/);
+    if (m) dotenv[m[1]] = m[2].replace(/^["']|["']$/g, "");
+  }
+}
+const publishEnv = { ...process.env, ...dotenv, ...(process.env.EXPO_PUBLIC_API_URL ? { EXPO_PUBLIC_API_URL: process.env.EXPO_PUBLIC_API_URL } : {}) };
+if (!/^https:\/\//.test(publishEnv.EXPO_PUBLIC_API_URL ?? "")) {
+  console.error("[update] EXPO_PUBLIC_API_URL is missing or not https (set it in apps/mobile/.env). Not publishing.");
+  process.exit(1);
+}
+console.log(`[update] API: ${publishEnv.EXPO_PUBLIC_API_URL}`);
+
+const published = run("eas", ["update", "--channel", "production", "--platform", "android", ...process.argv.slice(2)], publishEnv);
 if (published !== 0) process.exit(published);
+
+// Last check: the bundle that was just published must contain the production API address.
+const jsDir = "dist/_expo/static/js/android";
+const bundle = fs.existsSync(jsDir) ? fs.readdirSync(jsDir).map((f) => fs.readFileSync(`${jsDir}/${f}`, "latin1")).join("") : "";
+if (!bundle.includes(publishEnv.EXPO_PUBLIC_API_URL)) {
+  console.error(`[update] WARNING: the published bundle does not contain ${publishEnv.EXPO_PUBLIC_API_URL}. Phones may not connect: republish now.`);
+  process.exit(1);
+}
 
 const fromFile = {};
 if (fs.existsSync(".env.local")) {
