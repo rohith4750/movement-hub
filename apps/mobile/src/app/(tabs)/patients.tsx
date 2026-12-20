@@ -62,7 +62,7 @@ export default function Patients() {
 
       {q.isLoading ? (
         <SkeletonCards />
-      ) : q.error ? (
+      ) : q.error && !q.data ? (
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       ) : !q.items.length ? (
         <Empty

@@ -124,7 +124,7 @@ function VisitList() {
 
       {q.isLoading ? (
         <Loading />
-      ) : q.error ? (
+      ) : q.error && !q.data ? (
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       ) : !q.data?.length ? (
         <Empty icon="home-outline" title="No home visits" message={`Nothing scheduled on ${date(`${day}T06:00:00Z`)}.`} />

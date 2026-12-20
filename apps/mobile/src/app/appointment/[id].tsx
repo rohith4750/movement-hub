@@ -158,7 +158,7 @@ export default function AppointmentDetail() {
       />
       {q.isLoading ? (
         <Loading />
-      ) : q.error ? (
+      ) : q.error && !q.data ? (
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       ) : a ? (
         <>

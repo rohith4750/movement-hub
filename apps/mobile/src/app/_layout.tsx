@@ -16,6 +16,7 @@ import { useListStore } from "@/lib/list-state";
 import { usePlannerStore } from "@/lib/planner-store";
 import { welcome } from "@/lib/welcome";
 import { ApiError, warmUp } from "@/lib/api";
+import { onReconnect } from "@/lib/connection";
 import * as Notifications from "expo-notifications";
 import { openFromNotification, pushSupported, registerForPush } from "@/lib/push";
 import { colors } from "@/theme";
@@ -69,6 +70,16 @@ function RootLayout() {
     const sub = AppState.addEventListener("change", onAppStateChange);
     return () => sub.remove();
   }, []);
+
+  // The internet came back after "No internet": reload what is on screen (anything that failed or is out of date),
+  // so the person doesn't have to pull down or tap "Try again".
+  useEffect(
+    () =>
+      onReconnect(() => {
+        void queryClient.refetchQueries({ type: "active", predicate: (query) => query.state.status === "error" || query.isStale() });
+      }),
+    [queryClient],
+  );
 
   // Lock the app (back to the PIN screen) after it has been in the background for a while.
   useEffect(() => {

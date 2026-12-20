@@ -140,7 +140,7 @@ function BillingList() {
 
       {q.isLoading ? (
         <Loading />
-      ) : q.error ? (
+      ) : q.error && !q.data ? (
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       ) : rows.length === 0 ? (
         <Empty icon="receipt-outline" title={filter === "due" ? "Nothing to collect" : "No invoices"} message={debounced ? "Try a different search." : undefined} />

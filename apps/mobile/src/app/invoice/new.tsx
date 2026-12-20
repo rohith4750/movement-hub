@@ -93,7 +93,7 @@ function EditDraft({ id }: { id: string }) {
       <TopBar title="Edit bill" onBack={back} />
       {q.isLoading ? (
         <Loading />
-      ) : q.error ? (
+      ) : q.error && !q.data ? (
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       ) : q.data ? (
         <>

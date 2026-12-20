@@ -78,7 +78,7 @@ export default function Visits() {
 
       {q.isLoading ? (
         <SkeletonCards />
-      ) : q.error ? (
+      ) : q.error && !q.data ? (
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       ) : list.length === 0 ? (
         <Empty icon="calendar-outline" title="No visits" message="Nothing matches on this day." />

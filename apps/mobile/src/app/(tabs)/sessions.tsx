@@ -34,7 +34,7 @@ export default function Sessions() {
       ) : null}
       {q.isLoading ? (
         <SkeletonCards />
-      ) : q.error ? (
+      ) : q.error && !q.data ? (
         <ErrorBox error={q.error} onRetry={() => q.refetch()} />
       ) : list.length === 0 ? (
         <Empty icon="pulse-outline" title="No therapy sessions today" />
