@@ -4,9 +4,10 @@
  * discounts come after, on the price declaration (payment).
  */
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { PLAN_CATEGORIES } from "@/components/clinical-plan-form";
-import { Field, Input, Loading, Row, Text } from "@/components/ui";
+import { Button, Field, Input, Loading, Row, Text } from "@/components/ui";
 import { useTreatmentPrices } from "@/lib/queries";
 import type { PlanItem } from "@/lib/types";
 import { wholeBetween } from "@/lib/validation";
@@ -27,8 +28,8 @@ const MAX_DAYS = 200;
 export const picksFromItems = (items: PlanItem[]): TreatmentPick[] => items.map((i) => ({ id: i.id, name: i.name, category: i.category, days: i.days ? String(i.days) : "" }));
 
 /**
- * Checks, keyed for useValidation: a diagnosis, the plan's number of days (1–200), at least one treatment, and each
- * treatment's days from 1 up to the plan's days.
+ * Checks, keyed for useValidation: a diagnosis, the plan's number of days (1–200) and at least one treatment. A
+ * treatment's days are optional (empty = every day of the plan); when entered, from 1 up to the plan's days.
  */
 export function treatmentProblems(diagnosis: string, total: string, picked: TreatmentPick[]): Record<string, string | undefined> {
   const totalProblem = wholeBetween(total, 1, MAX_DAYS, "Number of days");
@@ -38,7 +39,7 @@ export function treatmentProblems(diagnosis: string, total: string, picked: Trea
     total: totalProblem,
     treatments: picked.length ? undefined : "Choose at least one treatment",
   };
-  for (const p of picked) out[`days-${p.name}`] = wholeBetween(p.days, 1, max, "Days");
+  for (const p of picked) out[`days-${p.name}`] = p.days.trim() ? wholeBetween(p.days, 1, max, "Days") : undefined;
   return out;
 }
 
@@ -49,7 +50,7 @@ export function planFields(diagnosis: string, total: string) {
 }
 
 /** A pick as the API's plan item. */
-export const itemBody = (p: TreatmentPick, n: number) => ({ category: p.category, name: p.name, days: Number(p.days), sortOrder: n });
+export const itemBody = (p: TreatmentPick, n: number) => ({ category: p.category, name: p.name, ...(p.days.trim() ? { days: Number(p.days) } : {}), sortOrder: n });
 
 export function DiagnosisField({ value, onChange, v }: { value: string; onChange: (t: string) => void; v: { err: (k: string) => string | undefined; mark: (k: string) => void } }) {
   return (
@@ -60,8 +61,9 @@ export function DiagnosisField({ value, onChange, v }: { value: string; onChange
 }
 
 /**
- * The number of days first, then the treatments ticked from the clinic's price list. A ticked treatment starts with
- * no days: the physio enters each one, up to the plan's days (e.g. 10 days of exercise, of which 5 with taping).
+ * The number of days first, then the treatments ticked from the clinic's price list, or a custom treatment typed in.
+ * A treatment's days are optional: left empty it runs every day of the plan; entered, up to the plan's days (e.g. 10
+ * days of exercise, of which 5 with taping). A custom treatment's price is set on the price declaration.
  */
 export function TreatmentPicker({ total, onTotal, picked, onChange, v }: { total: string; onTotal: (t: string) => void; picked: TreatmentPick[]; onChange: (p: TreatmentPick[]) => void; v: { err: (k: string) => string | undefined; mark: (k: string) => void } }) {
   const prices = useTreatmentPrices();
@@ -71,15 +73,24 @@ export function TreatmentPicker({ total, onTotal, picked, onChange, v }: { total
   const isOn = (cat: string) => picked.some((p) => p.name === cat);
   const toggle = (cat: string) => onChange(isOn(cat) ? picked.filter((p) => p.name !== cat) : [...picked, { name: cat, category: cat, days: "" }]);
   const setTotal = (t: string) => onTotal(t.replace(/\D/g, "").slice(0, 3));
-  // Treatments of an older plan that aren't in the price list still show, so they can be kept or removed.
+  // Custom treatments, and those of an older plan that aren't in the price list, show with a remove button.
   const extra = picked.filter((p) => !categories.includes(p.name));
+  const [custom, setCustom] = useState("");
+  const customName = custom.trim().replace(/\s+/g, " ");
+  const customTaken = picked.some((p) => p.name.toLowerCase() === customName.toLowerCase()) || categories.some((c) => c.toLowerCase() === customName.toLowerCase());
+  const customProblem = !customName ? undefined : customName.length < 2 ? "At least 2 characters" : customTaken ? "Already in the list" : undefined;
+  const addCustom = () => {
+    if (!customName || customProblem) return;
+    onChange([...picked, { name: customName, category: customName, days: "" }]);
+    setCustom("");
+  };
 
   return (
     <View style={{ gap: space.md }}>
       <Field label="Number of days" required error={v.err("total")} hint="Enter this first. Each treatment's days can't be more than this.">
         <Input value={total} onChangeText={setTotal} onBlur={() => v.mark("total")} invalid={!!v.err("total")} keyboardType="number-pad" placeholder="e.g. 10" style={{ maxWidth: 160 }} />
       </Field>
-      <Field label="Treatments" required error={v.err("treatments")} hint={totalOk ? "Tap to select, then enter each treatment's days below." : "Enter the number of days first."}>
+      <Field label="Treatments" required error={v.err("treatments")} hint={totalOk ? "Tap to select. Days below are optional: empty means every day." : "Enter the number of days first."}>
         {prices.isLoading ? (
           <Loading />
         ) : (
@@ -103,18 +114,24 @@ export function TreatmentPicker({ total, onTotal, picked, onChange, v }: { total
           </View>
         )}
       </Field>
+      <Field label="Custom treatment" error={customProblem} hint={totalOk ? "Not in the list? Type it and tap Add." : undefined}>
+        <Row gap={space.sm}>
+          <Input value={custom} onChangeText={setCustom} onSubmitEditing={addCustom} editable={totalOk} invalid={!!customProblem} maxLength={60} placeholder="e.g. Dry needling" returnKeyType="done" style={{ flex: 1 }} />
+          <Button title="Add" variant="ghost" small icon="add" onPress={addCustom} disabled={!totalOk || !customName || !!customProblem} />
+        </Row>
+      </Field>
       {picked.map((p) => (
         <Row key={p.name} gap={space.sm} style={{ alignItems: "flex-start" }}>
           <Text weight="semibold" style={{ flex: 1, paddingTop: 34 }} numberOfLines={2}>{p.name}</Text>
           <View style={{ width: 110 }}>
-            <Field label="Days" required error={v.err(`days-${p.name}`)}>
+            <Field label="Days" error={v.err(`days-${p.name}`)}>
               <Input
                 value={p.days}
                 onChangeText={(t) => onChange(picked.map((x) => (x.name === p.name ? { ...x, days: t.replace(/\D/g, "").slice(0, 3) } : x)))}
                 onBlur={() => v.mark(`days-${p.name}`)}
                 invalid={!!v.err(`days-${p.name}`)}
                 keyboardType="number-pad"
-                placeholder={totalOk ? `max ${total}` : "days"}
+                placeholder={totalOk ? `All ${total}` : "All"}
               />
             </Field>
           </View>
