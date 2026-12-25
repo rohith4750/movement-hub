@@ -138,6 +138,11 @@ export default function Book() {
   const therapists = useTherapists({ homeVisit: type === "HOME_VISIT" });
 
   const planList = useMemo(() => plans.data ?? [], [plans.data]);
+  // Treatment visits run under a plan, and only the First Consultation (diagnosis → treatment) makes one. Until it is
+  // saved, therapy sessions and home treatment can't be booked: the screen says so instead of reaching a dead end.
+  const noPlan = !rescheduleId && !!patientId && !plans.isLoading && planList.length === 0;
+  const blockedType = (t: AppointmentType) => noPlan && (t === "THERAPY_SESSION" || (t === "HOME_VISIT" && hadFirst));
+  const openPatient = () => router.push({ pathname: "/patient/[id]", params: { id: patientId } });
   const pkgList = useMemo(() => pkgs.data ?? [], [pkgs.data]);
   const addresses = useMemo(() => patient.data?.addresses ?? [], [patient.data]);
   const planId = isConsult || homeConsult ? "" : planChoice ?? (planList.length === 1 ? planList[0].id : "");
@@ -444,9 +449,11 @@ export default function Book() {
           <H2>What kind of visit?</H2>
           {typeOptions.map((t) => {
             const on = typePicked === t.value;
+            const blocked = blockedType(t.value);
             return (
               <Pressable
                 key={t.value}
+                disabled={blocked}
                 onPress={() => {
                   setTypeChoice(t.value);
                   setTherapistChoice(null);
@@ -456,17 +463,25 @@ export default function Book() {
                   setStep(t.value === "INITIAL_CONSULTATION" ? "time" : "details");
                 }}
                 accessibilityRole="button"
-                accessibilityState={{ selected: on }}
-                style={[styles.typeRow, on && styles.typeOn]}
+                accessibilityState={{ selected: on, disabled: blocked }}
+                style={[styles.typeRow, on && !blocked && styles.typeOn, blocked && { opacity: 0.5 }]}
               >
                 <View style={{ flex: 1 }}>
                   <Text weight="semibold" style={{ color: colors.navy700 }}>{t.label}</Text>
-                  <Muted style={{ fontSize: 12 }}>{t.hint}</Muted>
+                  <Muted style={{ fontSize: 12 }}>{blocked ? "Needs a treatment plan: finish the First Consultation first" : t.hint}</Muted>
                 </View>
-                <Text style={{ color: colors.gold700, fontSize: 18 }}>›</Text>
+                {blocked ? null : <Text style={{ color: colors.gold700, fontSize: 18 }}>›</Text>}
               </Pressable>
             );
           })}
+          {noPlan && hadFirst ? (
+            <View style={{ gap: space.sm }}>
+              <Muted style={{ fontSize: 12 }}>
+                {patient.data ? patient.data.firstName : "This patient"} has a First Consultation but no treatment plan yet. Open it from the patient&apos;s file and save the diagnosis and treatment; then therapy sessions can be booked.
+              </Muted>
+              <Button title="Open patient file" variant="ghost" icon="person-outline" onPress={openPatient} />
+            </View>
+          ) : null}
         </Card>
       ) : null}
 
@@ -535,7 +550,11 @@ export default function Book() {
           {!addingAddress ? (
             <>
               <FormProblem show={v.showSummary} />
-              <Button title="Next: date & time" icon="arrow-forward-outline" onPress={() => v.attempt(next)} />
+              {needsPlan && noPlan ? (
+                <Button title="Open patient file" variant="ghost" icon="person-outline" onPress={openPatient} />
+              ) : (
+                <Button title="Next: date & time" icon="arrow-forward-outline" onPress={() => v.attempt(next)} />
+              )}
             </>
           ) : null}
         </Card>
