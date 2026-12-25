@@ -19,6 +19,17 @@ import { Logo, Text } from "@/components/ui";
 import { ApiError, api, messageOf } from "@/lib/api";
 import { useAuth, type Session } from "@/lib/auth";
 import { API_URL } from "@/lib/config";
+import { confirm } from "@/lib/confirm";
+import {
+  fingerprintPin,
+  fingerprintSupported,
+  forgetFingerprint,
+  saveFingerprint,
+  savedAccounts,
+  wantFingerprint,
+  wantOf,
+  type SavedAccount,
+} from "@/lib/fingerprint";
 import { colors, space } from "@/theme";
 
 const PIN_LENGTH = 6;
@@ -46,7 +57,9 @@ const ROWS: Key[][] = [
 const CREAM = "#FAF7EE";
 
 /**
- * Staff sign-in: 6-digit PIN only, submitted automatically on the 6th digit.
+ * Staff sign-in: 6-digit PIN, submitted automatically on the 6th digit, or the fingerprint once it is saved (lib/fingerprint).
+ * One account per phone: with a saved fingerprint the screen greets that person by name and the phone's prompt opens
+ * by itself; the fingerprint key (bottom left) opens it again. Someone else signs in with their own PIN.
  * Fits every phone height: the header shrinks on short screens, keypad rows are 52–64 dp depending on the height, and
  * the PIN boxes sit centred in the space between header and keypad, so nothing is pushed off the bottom at 360 × 640.
  */
@@ -64,6 +77,90 @@ export default function Login() {
   const keyH = height < 680 ? 52 : height < 780 ? 58 : tall ? 68 : 64;
   const slotSize = tall ? { width: 46, height: 56 } : { width: 42, height: 50 };
   const slotsShake = useShake(error); // a wrong PIN shakes the boxes
+  const [canFinger] = useState(fingerprintSupported);
+  const [accounts, setAccounts] = useState<SavedAccount[]>([]); // accounts the fingerprint can open, last used first
+  const reloadAccounts = async () => setAccounts(await savedAccounts());
+
+  /** After a typed-PIN sign-in: offer to save the fingerprint (or save it straight away if turned on in My account). */
+  const offerFingerprint = async (code: string, user: SavedAccount) => {
+    if (!canFinger) return;
+    const saved = await savedAccounts();
+    if (saved.some((a) => a.id === user.id)) return;
+    const want = await wantOf(user.id);
+    if (want === "no") return;
+    const current = saved[0];
+    const yes =
+      want === "yes" ||
+      (await confirm(
+        current ? "Switch fingerprint to you?" : "Sign in with fingerprint?",
+        current
+          ? `Fingerprint sign-in on this phone is for ${current.name}. Use it for ${user.name} instead?`
+          : "Next time, just touch the fingerprint sensor instead of typing your PIN.",
+        current ? "Switch" : "Use fingerprint",
+      ));
+    if (yes) await saveFingerprint(code, user);
+    else if (!current) await wantFingerprint(user.id, false); // "not now": don't ask again (My account can turn it on)
+  };
+
+  const submit = async (code: string, from: SavedAccount | null) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const session = await api.post<Session>("/auth/pin/login", { pin: code });
+      if (session.user.role === "PATIENT")
+        throw new Error("This app is for Movement Hub staff.");
+      if (!from) await offerFingerprint(code, { id: session.user.id, name: session.user.name });
+      await signIn(session);
+    } catch (e) {
+      const network = e instanceof ApiError && e.code === "NETWORK";
+      const stale = from !== null && e instanceof ApiError && e.code === "UNAUTHORIZED";
+      if (stale) {
+        // The PIN was changed or reset since the fingerprint was saved.
+        await forgetFingerprint(from.id);
+        await reloadAccounts();
+      }
+      // Show which server was tried, so "can't connect" problems are easy to diagnose.
+      setError(
+        stale
+          ? `${from.name}: PIN has changed. Enter it once to use the fingerprint again.`
+          : network
+            ? `${messageOf(e)}\nServer: ${API_URL.replace(/\/api\/v1$/, "")}`
+            : messageOf(e) || "Sign-in failed. Please try again.",
+      );
+      setPin("");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Opens the phone's fingerprint prompt for one account; on success signs in with its saved PIN. Cancel leaves the PIN pad. */
+  const fingerSignIn = async (account: SavedAccount) => {
+    if (busy) return;
+    setError(null);
+    const code = await fingerprintPin(account);
+    if (code) {
+      setPin(code);
+      void submit(code, account);
+    }
+    await reloadAccounts(); // last used first; a lost fingerprint drops out
+  };
+
+  // Saved fingerprint: open the last-used account's prompt straight away.
+  useEffect(() => {
+    let alive = true;
+    void savedAccounts().then((list) => {
+      if (!alive) return;
+      setAccounts(list);
+      const first = list[0];
+      if (first && canFinger) void fingerSignIn(first);
+    });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the screen opens
+  }, []);
+  const showFinger = canFinger && accounts.length > 0;
+  const lastUsed = accounts[0];
 
   // Wake the server (and its database connection) while the PIN is being typed, so sign-in and
   // the first screen don't pay the "cold start" delay. Fire-and-forget: errors are ignored.
@@ -73,28 +170,6 @@ export default function Login() {
 
   if (status === "signedIn") return <Redirect href="/" />;
 
-  const submit = async (code: string) => {
-    setBusy(true);
-    setError(null);
-    try {
-      const session = await api.post<Session>("/auth/pin/login", { pin: code });
-      if (session.user.role === "PATIENT")
-        throw new Error("This app is for Movement Hub staff.");
-      await signIn(session);
-    } catch (e) {
-      const network = e instanceof ApiError && e.code === "NETWORK";
-      // Show which server was tried, so "can't connect" problems are easy to diagnose.
-      setError(
-        network
-          ? `${messageOf(e)}\nServer: ${API_URL.replace(/\/api\/v1$/, "")}`
-          : messageOf(e) || "Sign-in failed. Please try again.",
-      );
-      setPin("");
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const press = (key: Key) => {
     if (busy) return;
     if (key === "del") return setPin((p) => p.slice(0, -1));
@@ -102,7 +177,7 @@ export default function Login() {
     if (error) setError(null);
     const next = (pin + key).slice(0, PIN_LENGTH);
     setPin(next);
-    if (next.length === PIN_LENGTH) void submit(next);
+    if (next.length === PIN_LENGTH) void submit(next, null);
   };
 
   return (
@@ -133,10 +208,24 @@ export default function Login() {
       <View style={[styles.sheet, { paddingBottom: insets.bottom + space.md }]}>
         {/* PIN area: centred in the space above the keypad. */}
         <View style={styles.entry}>
-          <Text weight="bold" style={styles.title}>
-            Enter your PIN
+          {lastUsed && showFinger ? (
+            // Whose fingerprint this phone opens.
+            <View style={styles.who}>
+              <Ionicons name="person-circle-outline" size={18} color={colors.navy600} />
+              <Text weight="bold" style={[styles.title, { flexShrink: 1 }]} numberOfLines={1}>
+                {lastUsed.name}
+              </Text>
+            </View>
+          ) : (
+            <Text weight="bold" style={styles.title}>
+              Enter your PIN
+            </Text>
+          )}
+          <Text style={styles.prompt}>
+            {showFinger
+              ? "Use your fingerprint or 6-digit PIN"
+              : "Your personal 6-digit app PIN"}
           </Text>
-          <Text style={styles.prompt}>Your personal 6-digit app PIN</Text>
 
           <Animated.View
             style={[styles.slots, slotsShake.style]}
@@ -193,6 +282,10 @@ export default function Login() {
                   onPress={() => press(k)}
                   disabled={busy}
                   showClear={pin.length > 0}
+                  showFinger={showFinger}
+                  onFinger={() => {
+                    if (lastUsed) void fingerSignIn(lastUsed);
+                  }}
                 />
               ))}
             </View>
@@ -210,19 +303,42 @@ export default function Login() {
   );
 }
 
-/** One keypad key. "clear" only shows once something is typed; backspace is a plain icon key. */
+/**
+ * One keypad key. "clear" only shows once something is typed; before that its place holds the fingerprint key
+ * (when a fingerprint is saved). Backspace is a plain icon key.
+ */
 function KeyButton({
   k,
   onPress,
   disabled,
   showClear,
+  showFinger,
+  onFinger,
 }: {
   k: Key;
   onPress: () => void;
   disabled: boolean;
   showClear: boolean;
+  showFinger: boolean;
+  onFinger: () => void;
 }) {
-  if (k === "clear" && !showClear) return <View style={styles.keySlot} />;
+  if (k === "clear" && !showClear) {
+    if (!showFinger) return <View style={styles.keySlot} />;
+    return (
+      <View style={styles.keySlot}>
+        <PressScale
+          onPress={onFinger}
+          disabled={disabled}
+          scaleTo={0.92}
+          accessibilityRole="button"
+          accessibilityLabel="Sign in with fingerprint"
+          style={[styles.key, styles.keyPlain]}
+        >
+          <Ionicons name="finger-print" size={30} color={colors.gold600} />
+        </PressScale>
+      </View>
+    );
+  }
   const digit = k !== "clear" && k !== "del";
   return (
     <View style={styles.keySlot}>
@@ -353,6 +469,7 @@ const styles = StyleSheet.create({
   },
   title: { color: colors.navy900, fontSize: 20, letterSpacing: -0.2 },
   prompt: { color: colors.muted, fontSize: 13, marginTop: 2 },
+  who: { flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%" },
 
   slots: { flexDirection: "row", gap: 8, marginTop: space.lg },
   slot: {
