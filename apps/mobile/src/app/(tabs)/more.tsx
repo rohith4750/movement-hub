@@ -1,13 +1,21 @@
 import type Ionicons from "@expo/vector-icons/Ionicons";
 import { router, type Href } from "expo-router";
+import * as Updates from "expo-updates";
 import type { ComponentProps } from "react";
 import { Linking, View } from "react-native";
 import { ListRow, SectionTitle } from "@/components/form";
 import { BrandHeader, Muted, Screen } from "@/components/ui";
 import { hasRole, useAuth, type Role } from "@/lib/auth";
 import { CLINIC_INFO } from "@/lib/clinic-info";
-import { label } from "@/lib/format";
+import { dateTime, label } from "@/lib/format";
 import { space } from "@/theme";
+
+// Which app version and update this phone runs, so staff can check they're on the latest one.
+const APP_VERSION = !Updates.isEnabled
+  ? "Development build"
+  : Updates.isEmbeddedLaunch || !Updates.createdAt
+    ? `App ${Updates.runtimeVersion ?? ""} · no update installed yet`
+    : `App ${Updates.runtimeVersion ?? ""} · update of ${dateTime(Updates.createdAt.toISOString())}`;
 
 type Item = { href: Href; title: string; subtitle: string; icon: ComponentProps<typeof Ionicons>["name"]; roles: Role[] };
 type Section = { title: string; items: Item[] };
@@ -101,6 +109,7 @@ export default function More() {
       <Muted style={{ textAlign: "center", fontSize: 12 }}>
         {CLINIC_INFO.name} · {CLINIC_INFO.tagline}
       </Muted>
+      <Muted style={{ textAlign: "center", fontSize: 11 }}>{APP_VERSION}</Muted>
     </Screen>
   );
 }
