@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Switch, View } from "react-native";
 import { PinInput, PIN_LENGTH } from "@/components/pin-input";
 import { Avatar, TopBar, Button, Card, ErrorBox, Field, FormProblem, H2, KeyValue, Loading, Muted, Row, Screen, Text } from "@/components/ui";
@@ -6,6 +6,7 @@ import { api, fieldErrors } from "@/lib/api";
 import { useAuth, type Session } from "@/lib/auth";
 import { unregisterPush } from "@/lib/push";
 import { confirm } from "@/lib/confirm";
+import { fingerprintSupported, saveFingerprint, savedAccounts, wantFingerprint, wantOf } from "@/lib/fingerprint";
 import { label } from "@/lib/format";
 import { useMe, useNotificationPrefs } from "@/lib/queries";
 import { useAction } from "@/lib/refresh";
@@ -30,13 +31,13 @@ function pinProblem(pin: string) {
  * The PIN boxes have no blur event, so a box's message appears when its 6th digit is typed (as the weak-PIN and
  * mismatch notes always did) or when Save PIN is pressed.
  */
-function ChangePinForm({ onCancel, onChanged }: { onCancel: () => void; onChanged: (session: Session) => void }) {
+function ChangePinForm({ onCancel, onChanged }: { onCancel: () => void; onChanged: (session: Session, newPin: string) => void }) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [again, setAgain] = useState("");
 
   // Nothing cached depends on the PIN, so no refresh group: the parent keeps this device's fresh session.
-  const change = useAction(() => api.post<Session>("/auth/pin/change", { currentPin: current, newPin: next }), { onSuccess: onChanged });
+  const change = useAction(() => api.post<Session>("/auth/pin/change", { currentPin: current, newPin: next }), { onSuccess: (session) => onChanged(session, next) });
 
   const errors = {
     currentPin: !current ? "Current PIN is required" : current.length < PIN_LENGTH ? "Enter all 6 digits" : undefined,
@@ -83,6 +84,41 @@ function PushSwitch() {
         <Switch value={on} onValueChange={(v) => save.mutate(v)} disabled={prefs.isLoading || save.isPending} trackColor={{ true: colors.gold600 }} accessibilityLabel="Notifications" />
       </Row>
       <ErrorBox error={save.error} />
+    </Card>
+  );
+}
+
+/**
+ * Fingerprint sign-in on this phone (lib/fingerprint). On = the fingerprint unlocks this person's saved PIN. Turning it
+ * on here can't save the PIN (the app doesn't keep it), so it is saved at the next PIN sign-in, without asking again.
+ */
+function FingerprintSwitch({ userId }: { userId: string }) {
+  const [state, setState] = useState<"on" | "next" | "off" | null>(null);
+  useEffect(() => {
+    void Promise.all([savedAccounts(), wantOf(userId)]).then(([list, want]) =>
+      setState(list.some((a) => a.id === userId) ? "on" : want === "yes" ? "next" : "off"),
+    );
+  }, [userId]);
+  if (!fingerprintSupported() || state === null) return null;
+  const change = async (on: boolean) => {
+    await wantFingerprint(userId, on);
+    setState(on ? "next" : "off");
+  };
+  return (
+    <Card style={{ gap: space.sm }}>
+      <Row style={{ justifyContent: "space-between" }}>
+        <View style={{ flex: 1 }}>
+          <H2>Fingerprint sign-in</H2>
+          <Muted style={{ fontSize: 12 }}>
+            {state === "on"
+              ? "Touch the sensor instead of typing your PIN."
+              : state === "next"
+                ? "Sign in with your PIN once more to finish turning it on."
+                : "Use your fingerprint instead of your PIN."}
+          </Muted>
+        </View>
+        <Switch value={state !== "off"} onValueChange={(v) => void change(v)} trackColor={{ true: colors.gold600 }} accessibilityLabel="Fingerprint sign-in" />
+      </Row>
     </Card>
   );
 }
@@ -147,6 +183,8 @@ export default function Profile() {
 
       <PushSwitch />
 
+      {me.data ? <FingerprintSwitch userId={me.data.id} /> : null}
+
       <Card style={{ gap: space.md }}>
         <Row style={{ justifyContent: "space-between" }}>
           <H2>App PIN</H2>
@@ -167,8 +205,13 @@ export default function Profile() {
         {changing ? (
           <ChangePinForm
             onCancel={() => setChanging(false)}
-            onChanged={(session) => {
+            onChanged={(session, newPin) => {
               void signIn(session); // other devices are signed out; this one keeps a fresh session
+              // Keep fingerprint sign-in working: save the new PIN behind the fingerprint (the phone asks for it).
+              const user = { id: session.user.id, name: session.user.name };
+              void savedAccounts().then((list) => {
+                if (list.some((a) => a.id === user.id)) void saveFingerprint(newPin, user);
+              });
               setChanging(false);
               setDone(true);
             }}
