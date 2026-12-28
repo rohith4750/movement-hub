@@ -1,5 +1,5 @@
 import { prisma, type AppointmentType } from "@movement-hub/database";
-import { addDays, addMinutes, dayRange, localDateString, localDateTime } from "../../lib/time";
+import { addDays, addMinutes, dayRange, localDateTime } from "../../lib/time";
 import { badRequest } from "../../lib/http-error";
 
 export const CLINIC_DAY_START = "06:00";
@@ -128,56 +128,93 @@ export function freeRunEnd(slots: { startAt: Date; endAt: Date; status: string }
   return end;
 }
 
-/** Free-slot count per clinic day, for the booking calendar ("Mon 29 · 29 free"). */
+const isSunday = (d: string) => localDayCodeSafe(d) === "SUN";
+
+/**
+ * Default clinic schedule: Mon–Sat, 6:00 AM – 9:00 PM in atomic 30-minute pieces (Sundays closed).
+ * Any real BOOKED or BLOCKED slot overrides the pieces it overlaps; approved leave closes the whole day.
+ */
+function buildDefaultDayPieces(
+  date: string,
+  taken: { startAt: Date; endAt: Date; status: string }[],
+  onLeave: boolean,
+) {
+  if (isSunday(date) || onLeave) return [];
+  const out: { id: string; startAt: Date; endAt: Date; status: "AVAILABLE" | "BOOKED" | "BLOCKED" }[] = [];
+  for (let t = CLINIC_DAY_START; addMinutes(t, SLOT_STEP_MINUTES) <= CLINIC_DAY_END; t = addMinutes(t, SLOT_STEP_MINUTES)) {
+    const end = addMinutes(t, SLOT_STEP_MINUTES);
+    const startAt = localDateTime(date, t);
+    const endAt = localDateTime(date, end);
+    const hit = taken.find((s) => startAt < s.endAt && endAt > s.startAt);
+    out.push({
+      id: `default-${date}-${t}`,
+      startAt,
+      endAt,
+      status: hit ? (hit.status === "BOOKED" ? "BOOKED" : "BLOCKED") : "AVAILABLE",
+    });
+  }
+  return out;
+}
+
+/** Free-slot count per clinic day, for the booking calendar ("Mon 29 · 29 free"). Mon–Sat 6 AM–9 PM by default, Sundays off. */
 export async function availabilitySummary(opts: { from: string; days: number; therapistId?: string; type?: AppointmentType; minutes?: number }) {
   const to = addDays(opts.from, opts.days - 1);
-  const slots = await prisma.therapistSlot.findMany({
+  const rangeGte = dayRange(opts.from).gte;
+  const rangeLt = dayRange(to).lt;
+
+  const therapists = await prisma.therapist.findMany({
     where: {
-      startAt: { gte: dayRange(opts.from).gte, lt: dayRange(to).lt },
-      therapistId: opts.therapistId,
-      therapist: { isActive: true, user: { deletedAt: null }, ...(opts.type === "HOME_VISIT" ? { isAvailableForHomeVisit: true } : {}) },
+      isActive: true,
+      id: opts.therapistId,
+      user: { deletedAt: null },
+      ...(opts.type === "HOME_VISIT" ? { isAvailableForHomeVisit: true } : {}),
     },
-    orderBy: [{ therapistId: "asc" }, { startAt: "asc" }],
-    select: { therapistId: true, startAt: true, endAt: true, status: true },
+    select: {
+      id: true,
+      leaves: { where: { status: "APPROVED", startDate: { lt: rangeLt }, endDate: { gt: rangeGte } }, select: { startDate: true, endDate: true } },
+      slots: {
+        where: { status: { not: "AVAILABLE" }, startAt: { gte: rangeGte, lt: rangeLt } },
+        select: { startAt: true, endAt: true, status: true },
+      },
+    },
   });
 
   const now = new Date();
   const need = (opts.minutes ?? 0) * 60_000;
-  const counts = new Map<string, number>();
-
-  // Group by therapist + local day so sliding-window checks never cross therapist or day boundaries.
-  const groups = new Map<string, typeof slots>();
-  for (const s of slots) {
-    const k = `${s.therapistId}|${localDateString(s.startAt)}`;
-    const list = groups.get(k);
-    if (list) list.push(s);
-    else groups.set(k, [s]);
-  }
-  for (const [k, list] of groups) {
-    const d = k.split("|")[1];
-    const dayEndMs = localDateTime(d, CLINIC_DAY_END).getTime();
-    let free = 0;
-    for (let i = 0; i < list.length; i++) {
-      const s = list[i];
-      if (s.status !== "AVAILABLE" || s.startAt <= now) continue;
-      if (!need || Math.min(freeRunEnd(list, i), dayEndMs) - s.startAt.getTime() >= need) free++;
-    }
-    if (free > 0) counts.set(d, (counts.get(d) ?? 0) + free);
-  }
 
   return Array.from({ length: opts.days }, (_, i) => {
     const d = addDays(opts.from, i);
-    return { date: d, free: counts.get(d) ?? 0 };
+    if (isSunday(d)) return { date: d, free: 0 };
+    const day = dayRange(d);
+    const dayEndMs = localDateTime(d, CLINIC_DAY_END).getTime();
+    let totalFree = 0;
+
+    for (const t of therapists) {
+      const onLeave = t.leaves.some((l) => l.startDate < day.lt && l.endDate > day.gte);
+      if (onLeave) continue;
+      const dayTaken = t.slots.filter((s) => s.startAt < day.lt && s.endAt > day.gte);
+      const list = buildDefaultDayPieces(d, dayTaken, false);
+      for (let idx = 0; idx < list.length; idx++) {
+        const s = list[idx];
+        if (s.status !== "AVAILABLE" || s.startAt <= now) continue;
+        if (!need || Math.min(freeRunEnd(list, idx), dayEndMs) - s.startAt.getTime() >= need) totalFree++;
+      }
+    }
+    return { date: d, free: totalFree };
   });
 }
 
 /**
- * Bookable slots per physio for a day, plus booked / blocked / overlap-blocked starts so the app can
- * draw a clear Available / Booked / Blocked grid for sliding 1-hour windows (e.g. 06:00–07:00, 06:30–07:30).
+ * Bookable slots per physio for a day, using the default Mon–Sat 6:00 AM – 9:00 PM schedule (Sundays closed).
+ * Booked/blocked slots and approved leaves subtract from the default grid; sliding 1-hour windows (e.g. 06:00–07:00,
+ * 06:30–07:30) automatically mark overlapping starts as blocked.
  * With `walkIn`, the slot that is running right now is still bookable (the patient is at the clinic).
  */
 export async function availability(opts: { date: string; therapistId?: string; specializationId?: string; type?: AppointmentType; walkIn?: boolean; minutes?: number }) {
   const now = new Date();
+  const day = dayRange(opts.date);
+  const sunday = isSunday(opts.date);
+
   const therapists = await prisma.therapist.findMany({
     where: {
       isActive: true,
@@ -188,9 +225,9 @@ export async function availability(opts: { date: string; therapistId?: string; s
     include: {
       user: { select: { name: true } },
       specializations: { include: { specialization: true } },
-      leaves: { where: { status: "APPROVED", startDate: { lt: dayRange(opts.date).lt }, endDate: { gt: dayRange(opts.date).gte } }, select: { id: true } },
+      leaves: { where: { status: "APPROVED", startDate: { lt: day.lt }, endDate: { gt: day.gte } }, select: { id: true } },
       slots: {
-        where: { startAt: dayRange(opts.date) },
+        where: { status: { not: "AVAILABLE" }, startAt: day },
         orderBy: { startAt: "asc" },
         select: { id: true, startAt: true, endAt: true, status: true },
       },
@@ -199,21 +236,20 @@ export async function availability(opts: { date: string; therapistId?: string; s
   });
   const bookable = (s: { startAt: Date; endAt: Date }) => (opts.walkIn ? s.endAt > now : s.startAt > now);
   return therapists.map((t) => {
-    // With a visit length (e.g. 60 min), only start times with an uninterrupted free run >= `need`
-    // AND ending by 9:00 PM (Rule 7) are bookable.
+    const onLeave = t.leaves.length > 0;
     const need = (opts.minutes ?? 0) * 60_000;
     const dayEndMs = localDateTime(opts.date, CLINIC_DAY_END).getTime();
-    const free: typeof t.slots = [];
+    const list = buildDefaultDayPieces(opts.date, t.slots, onLeave);
+    const free: typeof list = [];
     const overlapBlocked: { startAt: Date; endAt: Date; reason: "OVERLAP" }[] = [];
 
-    for (let i = 0; i < t.slots.length; i++) {
-      const s = t.slots[i];
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i];
       if (s.status !== "AVAILABLE" || !bookable(s)) continue;
-      const runEnd = Math.min(freeRunEnd(t.slots, i), dayEndMs);
+      const runEnd = Math.min(freeRunEnd(list, i), dayEndMs);
       if (!need || runEnd - s.startAt.getTime() >= need) {
         free.push(s);
       } else {
-        // Show why this 30-min start (e.g. 06:30–07:30) is blocked (overlaps 06:00–07:00 / 07:00–08:00 booking or past 9 PM).
         const endMs = s.startAt.getTime() + need;
         if (endMs <= dayEndMs) {
           overlapBlocked.push({
@@ -225,12 +261,13 @@ export async function availability(opts: { date: string; therapistId?: string; s
       }
     }
 
-    const taken = t.slots.filter((s) => s.status !== "AVAILABLE" && s.endAt > now);
+    const taken = t.slots.filter((s) => s.endAt > now);
     return {
       therapistId: t.id,
       therapistName: t.user.name,
       colorTag: t.colorTag,
-      onLeave: t.leaves.length > 0,
+      onLeave,
+      dayOff: sunday,
       specializations: t.specializations.map((s) => s.specialization.name),
       slots: free.map((s) => ({ slotId: s.id, startAt: s.startAt, endAt: need ? new Date(s.startAt.getTime() + need) : s.endAt })),
       /** Actual booked or blocked times still ahead today (or on that day). */

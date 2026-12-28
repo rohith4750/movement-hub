@@ -162,16 +162,6 @@ function TherapistDetailScreen() {
             </>
           ) : null}
 
-          {/* ── Slots: physios create their own, day by day ── */}
-          {isAdmin || isSelf ? (
-            <ListRow
-              icon="time-outline"
-              title={isSelf ? "My slots" : "Slots"}
-              subtitle="Times open for booking, day by day"
-              onPress={() => router.push({ pathname: "/my-slots", params: isSelf ? {} : { therapistId: id } })}
-            />
-          ) : null}
-
           {/* ── Leave ── */}
           {canLeave ? (
             <>

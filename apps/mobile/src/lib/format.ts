@@ -90,6 +90,14 @@ export const greeting = () => {
   return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
 };
 
+/** Friendly first name for greetings: skips titles ("Dr.") and leading initials ("M NAVEEN" → "Naveen", "A.Chandana" → "Chandana"). */
+export const greetName = (name?: string | null) => {
+  if (!name) return "";
+  const parts = name.replace(/\./g, " ").trim().split(/\s+/).filter(Boolean);
+  const picked = parts.find((p) => p.length > 1 && !/^(dr|mr|mrs|ms)$/i.test(p)) ?? parts[0] ?? "";
+  return picked.charAt(0).toUpperCase() + picked.slice(1).toLowerCase();
+};
+
 /** Age in whole years from a date of birth (null if unknown). */
 export const ageYears = (dob?: string | null) => ageFrom(dob);
 

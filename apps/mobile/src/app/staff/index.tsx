@@ -180,7 +180,7 @@ function TreatsSheet({ user, onClose }: { user: Staff | null; onClose: () => voi
     () => api.post(`/therapists/for-user/${userId}`, { qualification: qualification.trim(), isAvailableForHomeVisit: homeVisits }),
     {
       refresh: ["staff", "schedule"],
-      confirm: () => ({ title: `${name} also treats patients?`, message: "They appear in the physio list for booking and can add their own free time. They keep full control.", ok: "Yes" }),
+      confirm: () => ({ title: `${name} also treats patients?`, message: "They appear in the physio list for booking (Mon–Sat, 6:00 AM – 9:00 PM by default). They keep full control.", ok: "Yes" }),
       onSuccess: onClose,
     },
   );
@@ -195,7 +195,7 @@ function TreatsSheet({ user, onClose }: { user: Staff | null; onClose: () => voi
           <Text>Does home visits</Text>
           <Switch value={homeVisits} onValueChange={setHomeVisits} trackColor={{ true: colors.gold500, false: colors.navy100 }} thumbColor={colors.white} />
         </Row>
-        <Muted style={{ fontSize: 12 }}>After saving, {name.split(" ")[0] || "they"} signs out and in once to see My day and My slots.</Muted>
+        <Muted style={{ fontSize: 12 }}>After saving, {name.split(" ")[0] || "they"} signs out and in once to see My day.</Muted>
         <FormProblem show={v.showSummary} />
         <ErrorBox error={save.error} />
       </View>

@@ -7,7 +7,7 @@ import { clock12, DobAgeFields, RegularPhysioField, useOwnTherapistId } from "@/
 import { CategoryBadge, VisitLine } from "@/components/patient-visits";
 import { MultiDateCalendar } from "@/components/multi-date-calendar";
 import { slotStyles, SlotLegend } from "@/components/slot-legend";
-import { MonthDateStrip, PhysioPickCard, SlotTimelinePicker } from "@/components/slot-timeline-picker";
+import { isSundayDate, MonthDateStrip, PhysioPickCard, SlotTimelinePicker } from "@/components/slot-timeline-picker";
 import { Badge, Button, Card, Chips, Empty, ErrorBox, Field, FormProblem, H2, Input, KeyValue, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
 import { api, ApiError, fieldErrors } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth";
@@ -672,7 +672,11 @@ export default function Book() {
             ) : (
               <Muted style={{ fontSize: 12 }}>Tap a 30-minute mark on the timeline above to choose your start time.</Muted>
             )}
-            {tv.err("from") ?? tv.err("to") ? (
+            {isSundayDate(day) ? (
+              <Muted style={{ fontSize: 12, color: colors.danger }}>
+                Clinic is closed on Sundays. Please pick Mon–Sat.
+              </Muted>
+            ) : tv.err("from") ?? tv.err("to") ? (
               <Muted style={{ fontSize: 12, color: colors.danger }}>{tv.err("from") ?? tv.err("to")}</Muted>
             ) : therapistId && fromTime && physioStatusForWindow(therapistId) !== "free" ? (
               <Muted style={{ fontSize: 12, color: colors.danger }}>
@@ -686,6 +690,7 @@ export default function Book() {
               title="Next: confirm"
               icon="arrow-forward-outline"
               onPress={() => {
+                if (isSundayDate(day)) return;
                 if (therapistId && fromTime && physioStatusForWindow(therapistId) !== "free") return;
                 tv.attempt(() => { setRepeatDays(null); setPickedDates(null); next(); });
               }}

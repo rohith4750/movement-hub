@@ -104,8 +104,9 @@ function Register() {
 function detail(p: AttendanceRow) {
   const role = ROLE[p.role] ?? p.role;
   const r = p.record;
-  if (r && r.checkOutAt) return `${role} · ${clock(r.checkIn)} – ${clock(r.checkOut ?? r.checkIn)}`;
-  if (r) return `${role} · In ${clock(r.checkIn)}`;
+  const where = r?.note && /home visit/i.test(r.note) ? " · Home visit" : "";
+  if (r && r.checkOutAt) return `${role} · ${clock(r.checkIn)} – ${clock(r.checkOut ?? r.checkIn)}${where}`;
+  if (r) return `${role} · In ${clock(r.checkIn)}${where}`;
   if (p.status === "ON_LEAVE" || p.status === "OFF" || !p.expectedStart) return role;
   return `${role} · starts ${clock(p.expectedStart)}`;
 }
@@ -146,7 +147,7 @@ function FixSheet({ row, date, onClose }: { row: AttendanceRow; date: string; on
       }
     >
       <Muted style={{ fontSize: 13 }}>{`${ROLE[row.role] ?? row.role} · ${shortDate(`${date}T12:00:00Z`)}${row.expectedStart ? ` · starts ${clock(row.expectedStart)}` : ""}`}</Muted>
-      {r ? <Muted style={{ fontSize: 13 }}>{`${r.checkOutAt ? `Worked ${span(r.checkInAt, r.checkOutAt)}` : "Still checked in"}${r.markedByAdmin ? " · times set by an admin" : ""}`}</Muted> : null}
+      {r ? <Muted style={{ fontSize: 13 }}>{`${r.checkOutAt ? `Worked ${span(r.checkInAt, r.checkOutAt)}` : "Still checked in"}${r.markedByAdmin ? " · times set by an admin" : ""}${r.note ? ` · ${r.note}` : ""}`}</Muted> : null}
       <Row gap={space.sm} style={{ alignItems: "flex-start" }}>
         <View style={{ flex: 1 }}>
           <SelectField label="Checked in" required error={v.err("checkIn")} value={checkIn} options={TIMES} onChange={setCheckIn} />

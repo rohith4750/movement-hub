@@ -9,7 +9,7 @@ import { chargeText } from "@/components/visit-charge";
 import { PLACE_TEXT, PlaceTag, visitPlace } from "@/components/visit-place";
 import { Badge, BrandHeader, Button, Caption, Card, Chips, Empty, ErrorBox, Muted, Row, Screen, SkeletonCards, Text } from "@/components/ui";
 import { useAuth } from "@/lib/auth";
-import { addDays, date, fullName, greeting, label, time, today } from "@/lib/format";
+import { addDays, date, fullName, greeting, greetName, label, time, today } from "@/lib/format";
 import { appointmentsOnOptions, patientListOptions, patientOptions, sessionOptions, useAppointmentsOn } from "@/lib/queries";
 import type { Appointment } from "@/lib/types";
 import { colors, compact, placeColors, radius, shadow, space } from "@/theme";
@@ -60,7 +60,7 @@ function kindLine(a: Appointment) {
 export function TherapistHome({ top }: { top?: ReactNode } = {}) {
   const user = useAuth((s) => s.user);
   const myTherapistId = user ? user.therapistId : null;
-  const firstName = user ? user.name.split(" ")[0] : "";
+  const firstName = greetName(user?.name);
   const [day, setDay] = useState<"today" | "tomorrow">("today");
   const [everyone, setEveryone] = useState(false); // physios also cover for each other, so the whole clinic is one tap away
   const q = useAppointmentsOn(day === "today" ? today() : addDays(today(), 1), !everyone, REFRESH_MS);

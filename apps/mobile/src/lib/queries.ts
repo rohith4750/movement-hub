@@ -82,7 +82,7 @@ export function useLeaveBalances(year: number) {
 /* ─────────────── Staff attendance ─────────────── */
 
 export type AttendanceStatus = "PRESENT" | "LATE" | "ABSENT" | "ON_LEAVE" | "OFF" | "NOT_YET";
-export type AttendanceRecord = { checkInAt: string; checkOutAt: string | null; checkIn: string; checkOut: string | null; markedByAdmin: boolean };
+export type AttendanceRecord = { checkInAt: string; checkOutAt: string | null; checkIn: string; checkOut: string | null; markedByAdmin: boolean; note?: string | null };
 export type MyAttendance = { date: string; expectedStart: string | null; onLeave: boolean; off: boolean; status: AttendanceStatus; lateBy: number; record: AttendanceRecord | null };
 export type AttendanceRow = { userId: string; name: string; role: string; expectedStart: string | null; status: AttendanceStatus; lateBy: number; record: AttendanceRecord | null };
 export type AttendanceDay = { date: string; summary: { present: number; late: number; absent: number; notYet: number; onLeave: number; off: number }; staff: AttendanceRow[] };

@@ -35,14 +35,15 @@ async function branchOf(req: Request) {
 type Expect = { start: string | null; onLeave: boolean; off: boolean };
 type TherapistDays = { slots: { startAt: Date }[]; leaves: { startDate: Date; endDate: Date }[] };
 
-/** What a person was expected to do on `date`. `t` is their physio schedule and leave, or null for other staff. */
+/** What a person was expected to do on `date`. Mon–Sat default to clinic opening time (or earlier booked slot); Sundays are off. */
 function expectFor(t: TherapistDays | null | undefined, date: string, opening: string): Expect {
+  if (localDayCode(date) === "SUN") return { start: null, onLeave: false, off: true };
   if (!t) return { start: opening, onLeave: false, off: false };
   const day = dayRange(date);
-  // Slots come sorted by time, so the first one on this date is when the physio starts.
   const first = t.slots.find((x) => x.startAt >= day.gte && x.startAt < day.lt);
   const onLeave = t.leaves.some((l) => l.startDate < day.lt && l.endDate >= day.gte);
-  return { start: first ? localTimeString(first.startAt) : null, onLeave, off: !first };
+  const start = first && localTimeString(first.startAt) < opening ? localTimeString(first.startAt) : opening;
+  return { start, onLeave, off: false };
 }
 
 const therapistDays = (from: string, toExclusive: string) => ({
@@ -84,8 +85,8 @@ function statusOf(
   return { status: "ABSENT", lateBy: 0 };
 }
 
-const shape = (r: { checkInAt: Date; checkOutAt: Date | null; markedById: string | null } | null | undefined) =>
-  r ? { checkInAt: r.checkInAt, checkOutAt: r.checkOutAt, checkIn: localTimeString(r.checkInAt), checkOut: r.checkOutAt ? localTimeString(r.checkOutAt) : null, markedByAdmin: !!r.markedById } : null;
+const shape = (r: { checkInAt: Date; checkOutAt: Date | null; markedById: string | null; note?: string | null } | null | undefined) =>
+  r ? { checkInAt: r.checkInAt, checkOutAt: r.checkOutAt, checkIn: localTimeString(r.checkInAt), checkOut: r.checkOutAt ? localTimeString(r.checkOutAt) : null, markedByAdmin: !!r.markedById, note: r.note ?? null } : null;
 
 /** My attendance today: whether I've checked in, and when I'm expected. */
 attendanceRouter.get(

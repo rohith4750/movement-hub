@@ -1,7 +1,7 @@
 import { Prisma, prisma, type AppointmentStatus, type AppointmentType } from "@movement-hub/database";
 import { nextCode, type Tx } from "../../lib/codes";
 import { badRequest, conflict, notFound, unprocessable } from "../../lib/http-error";
-import { localDateString, localDateTime } from "../../lib/time";
+import { localDateString, localDateTime, localDayCode } from "../../lib/time";
 import type { VisitTime } from "../../lib/validators";
 import { discardDraftBills, draftInvoiceForAppointment } from "../billing/billing.service";
 import { notifyPatient, notifyUser } from "../notifications/notification.service";
@@ -116,6 +116,7 @@ async function fitSlot(tx: Prisma.TransactionClient, slot: { id: string; status:
  * time, approved leave, or a time already passed refuses the booking.
  */
 async function slotForTime(tx: Prisma.TransactionClient, at: VisitTime, walkIn: boolean) {
+  if (localDayCode(at.date) === "SUN") throw unprocessable("CLINIC_CLOSED", "Clinic is closed on Sundays. Please choose Mon–Sat.");
   const startAt = localDateTime(at.date, at.from);
   const endAt = localDateTime(at.date, at.to);
   const now = new Date();

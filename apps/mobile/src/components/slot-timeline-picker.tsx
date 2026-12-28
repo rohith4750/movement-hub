@@ -20,6 +20,7 @@ const TICKS: number[] = [];
 for (let m = DAY_START_MIN; m <= DAY_END_MIN; m += STEP) TICKS.push(m);
 
 const MONTH_SHORT = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+export const isSundayDate = (ymd: string) => new Date(`${ymd}T12:00:00Z`).getUTCDay() === 0;
 
 /** 1. Horizontal Date Strip with vertical month pills (Movement Hub cream + navy + gold style). */
 export function MonthDateStrip({
@@ -60,17 +61,18 @@ export function MonthDateStrip({
           }
           const active = it.date === selected;
           const p = dayParts(it.date);
-          const hasFree = it.free > 0;
+          const sun = isSundayDate(it.date);
+          const hasFree = !sun && it.free > 0;
           return (
             <Pressable
               key={it.key}
               onPress={() => onSelect(it.date)}
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
-              accessibilityLabel={`${p.weekday} ${p.day} ${p.month}, ${it.free} free`}
-              style={styles.dayItem}
+              accessibilityLabel={`${p.weekday} ${p.day} ${p.month}, ${sun ? "Sunday closed" : `${it.free} free`}`}
+              style={[styles.dayItem, sun && { opacity: active ? 1 : 0.6 }]}
             >
-              <Text weight="semibold" style={[styles.dayWeekday, active && { color: colors.navy900 }]}>
+              <Text weight="semibold" style={[styles.dayWeekday, active && { color: colors.navy900 }, sun && !active && { color: colors.danger }]}>
                 {p.weekday}
               </Text>
               <View style={[styles.dayCircle, active && styles.dayCircleActive]}>
@@ -100,18 +102,18 @@ function getSegmentStates(row: AvailabilityRow | undefined, day: string): Map<nu
   const isToday = day === today();
   const nowMin = toMin(nowHm);
 
-  // Default all 30-min intervals to "free" (unless already passed) when no row restricts them
+  if (isSundayDate(day) || row?.onLeave) {
+    for (let m = DAY_START_MIN; m < DAY_END_MIN; m += STEP) map.set(m, "blocked");
+    return map;
+  }
+
+  // Default all 30-min intervals to "free" (unless already passed) Mon–Sat 6:00 AM – 9:00 PM
   for (let m = DAY_START_MIN; m < DAY_END_MIN; m += STEP) {
     if (isToday && m < nowMin) map.set(m, "past");
     else map.set(m, "free");
   }
 
   if (!row) return map;
-
-  if (row.onLeave) {
-    for (let m = DAY_START_MIN; m < DAY_END_MIN; m += STEP) map.set(m, "blocked");
-    return map;
-  }
 
   // Mark booked & blocked intervals returned from backend
   for (const t of row.taken ?? []) {
@@ -154,7 +156,9 @@ export function SlotTimelinePicker({
   const canInc = duration < DURATIONS[DURATIONS.length - 1];
 
   // Determine whether the currently selected [startMin, endMin) collides with booked/blocked/past/after-9PM
+  const sunday = isSundayDate(day);
   const selectionStatus = useMemo<"free" | "overlap" | "past" | "outside">(() => {
+    if (sunday) return "overlap";
     if (!fromTime) return "free";
     if (availabilityRow?.onLeave) return "overlap";
     if (startMin < DAY_START_MIN || startMin + duration > DAY_END_MIN) return "outside";
@@ -164,7 +168,7 @@ export function SlotTimelinePicker({
       if (s === "past") return "past";
     }
     return "free";
-  }, [fromTime, startMin, duration, segStates, availabilityRow?.onLeave]);
+  }, [sunday, fromTime, startMin, duration, segStates, availabilityRow?.onLeave]);
 
   // Smoothly scroll timeline near selected start when it changes externally (e.g. picking a physio or first open slot)
   useEffect(() => {
@@ -189,15 +193,17 @@ export function SlotTimelinePicker({
   const isOk = selectionStatus === "free";
 
   const statusText =
-    selectionStatus === "free"
-      ? "Available"
-      : availabilityRow?.onLeave
-        ? "On leave today"
-        : selectionStatus === "overlap"
-          ? "Blocked · Overlaps"
-          : selectionStatus === "outside"
-            ? "Ends after 9:00 PM"
-            : "Time passed";
+    sunday
+      ? "Closed · Sunday"
+      : selectionStatus === "free"
+        ? "Available"
+        : availabilityRow?.onLeave
+          ? "On leave today"
+          : selectionStatus === "overlap"
+            ? "Blocked · Overlaps"
+            : selectionStatus === "outside"
+              ? "Ends after 9:00 PM"
+              : "Time passed";
 
   return (
     <View style={styles.timelineCard}>

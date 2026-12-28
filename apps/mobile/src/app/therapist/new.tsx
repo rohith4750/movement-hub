@@ -88,7 +88,7 @@ function NewTherapist() {
             options={[{ value: "PHYSIOTHERAPIST", label: "Physio (junior)" }, { value: "SUPER_ADMIN", label: "MH Admin (founder)" }]}
           />
           <Muted style={{ fontSize: 12 }}>
-            {access === "SUPER_ADMIN" ? "Treats patients like a physio and has full control: staff, juniors' slots and leave, salaries, settings, reports." : "Sees and treats their own patients, adds their own free time. No control over others."}
+            {access === "SUPER_ADMIN" ? "Treats patients like a physio and has full control: staff, leave, salaries, settings, reports." : "Sees and treats patients. Open Mon–Sat, 6:00 AM – 9:00 PM by default."}
           </Muted>
         </Card>
       ) : (
@@ -142,7 +142,7 @@ function NewTherapist() {
       <ErrorBox error={create.error} />
       <FormProblem show={v.showSummary} />
       <Button title={create.isPending ? "Creating…" : "Create physiotherapist"} icon="checkmark-circle-outline" onPress={() => v.attempt(() => create.mutate())} loading={create.isPending} />
-      <Muted style={{ fontSize: 12 }}>After creating, they add their own slots (More → My slots) so patients can be booked with them.</Muted>
+      <Muted style={{ fontSize: 12 }}>New physiotherapists are available Mon–Sat, 6:00 AM – 9:00 PM by default (Sundays closed).</Muted>
     </Screen>
   );
 }

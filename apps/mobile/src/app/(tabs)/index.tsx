@@ -8,7 +8,7 @@ import { LeaveRequestsRow } from "@/components/leave";
 import { TherapistHome } from "@/components/therapist-home";
 import { ActionTile, BrandHeader, Card, Chips, Empty, ErrorBox, H2, Loading, Muted, ProgressBar, Row, Screen, Text, TileGrid } from "@/components/ui";
 import { hasRole, useAuth } from "@/lib/auth";
-import { date, greeting, inr, label, today } from "@/lib/format";
+import { date, greeting, greetName, inr, label, today } from "@/lib/format";
 import { useAppointmentsOn, useDashboard, useFinanceAnalytics, usePatientAnalytics } from "@/lib/queries";
 import { colors, compact, space } from "@/theme";
 
@@ -51,7 +51,7 @@ function ClinicToday({ top }: { top?: ReactNode } = {}) {
         todays.refetch();
       }}
     >
-      <BrandHeader title={`${greeting()}, ${user?.name.split(" ")[0] ?? ""} 👋`} subtitle={`${label(user?.role)} · ${date(new Date())}`} />
+      <BrandHeader title={`${greeting()}, ${greetName(user?.name)} 👋`} subtitle={`${label(user?.role)} · ${date(new Date())}`} />
       {top}
 
       {/* The owner doesn't clock in; everyone else checks in here. Admins also get today's register in one line. */}
