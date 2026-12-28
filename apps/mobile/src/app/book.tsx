@@ -15,7 +15,7 @@ import { addDays, ageFrom, date, dayParts, fullName, hhmm, label, time, today } 
 import { useActivePlans, useAppointment, usePatient, useTherapists } from "@/lib/queries";
 import { qk } from "@/lib/query-keys";
 import { refresh, useAction } from "@/lib/refresh";
-import type { AppointmentType, AvailabilityRow, PatientListItem, PatientPackage } from "@/lib/types";
+import { PATIENT_TYPES, type AppointmentType, type AvailabilityRow, type PatientListItem, type PatientPackage, type PatientType } from "@/lib/types";
 import { choose, minLen, phoneProblem, useValidation } from "@/lib/validation";
 import { colors, radius, space } from "@/theme";
 
@@ -88,6 +88,7 @@ export default function Book() {
   // physios don't have to add free time first.
   const [fromChoice, setFromChoice] = useState<string | null>(null);
   const [toChoice, setToChoice] = useState<string | null>(null);
+  const [showSlotList, setShowSlotList] = useState(false);
   // A moved visit keeps its length when a new From is picked; a new one defaults to 1 hour.
   const originalLen = original.data ? Math.round((new Date(original.data.endAt).getTime() - new Date(original.data.startAt).getTime()) / 60_000) : 0;
   const defaultLen = originalLen >= 15 && originalLen <= 240 ? originalLen : 60;
@@ -691,59 +692,70 @@ export default function Book() {
             />
           </Card>
 
-          {/* The day so far: booked times, and free time a physio added (tap it to use its start). */}
+          {/* The day so far is folded away so it doesn't repeat the timeline bar above */}
           {avail.isLoading ? (
             <Loading />
           ) : avail.error && !avail.data ? (
             <ErrorBox error={avail.error} onRetry={() => avail.refetch()} />
           ) : boardRows.length ? (
-            <Card style={{ gap: space.sm }}>
-              <Text weight="semibold" style={{ fontSize: 13, color: colors.navy700 }}>The day so far</Text>
-              <SlotLegend />
-              {boardRows.map((t) => {
-                const cells = [
-                  ...t.slots.map((s) => ({ key: s.slotId, startAt: s.startAt, endAt: s.endAt, state: "free" as const })),
-                  ...(t.overlapBlocked ?? []).map((s) => ({ key: `ov-${s.startAt}`, startAt: s.startAt, endAt: s.endAt, state: "overlap" as const })),
-                  ...(t.taken ?? []).map((s) => ({ key: `tk-${s.startAt}`, startAt: s.startAt, endAt: s.endAt, state: s.status === "BOOKED" ? ("booked" as const) : ("off" as const) })),
-                ].sort((a, b) => a.startAt.localeCompare(b.startAt));
-                return (
-                  <View key={t.therapistId} style={{ gap: space.sm }}>
-                    <Row gap={6}>
-                      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: t.colorTag ?? colors.gold500 }} />
-                      <Text weight="semibold" style={{ flex: 1 }}>{t.therapistName}</Text>
-                      {t.onLeave ? <Badge status="CANCELLED" text="On leave" /> : t.counts ? <Muted style={{ fontSize: 12 }}>{t.slots.length} open · {t.counts.booked} booked</Muted> : null}
-                    </Row>
-                    <View style={styles.slots}>
-                      {cells.map((s) => {
-                        const free = s.state === "free";
-                        const on = free && t.therapistId === therapistId && hhmm(s.startAt) === fromTime;
-                        const labelText = free || s.state === "overlap" ? `${time(s.startAt)}–${time(s.endAt)}` : time(s.startAt);
-                        const stateWord = free ? "free" : s.state === "booked" ? "booked" : s.state === "overlap" ? "blocked (overlap)" : "unavailable";
-                        return (
-                          <Pressable
-                            key={s.key}
-                            disabled={!free}
-                            onPress={() => {
-                              setTherapistChoice(t.therapistId);
-                              setFromChoice(hhmm(s.startAt));
-                              setToChoice(hhmm(s.endAt));
-                              setSlotGone(null);
-                            }}
-                            accessibilityRole="button"
-                            accessibilityState={{ selected: on, disabled: !free }}
-                            accessibilityLabel={`${labelText} ${stateWord}`}
-                            style={[styles.slot, free ? slotStyles.free : s.state === "booked" ? slotStyles.booked : slotStyles.off, on && slotStyles.selected]}
-                          >
-                            <Text weight="semibold" style={{ fontSize: 12, color: on ? colors.white : free ? colors.navy700 : colors.muted, textDecorationLine: free ? "none" : "line-through" }}>{labelText}</Text>
-                            {s.state === "overlap" ? <Text style={{ fontSize: 9, color: colors.muted }}>Blocked</Text> : null}
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                  </View>
-                );
-              })}
-            </Card>
+            <View style={{ gap: space.sm }}>
+              <Button
+                title={showSlotList ? "Hide slot list" : "Show slot list"}
+                variant="ghost"
+                small
+                icon={showSlotList ? "chevron-up" : "chevron-down"}
+                onPress={() => setShowSlotList((v) => !v)}
+              />
+              {showSlotList ? (
+                <Card style={{ gap: space.sm }}>
+                  <Text weight="semibold" style={{ fontSize: 13, color: colors.navy700 }}>The day so far</Text>
+                  <SlotLegend />
+                  {boardRows.map((t) => {
+                    const cells = [
+                      ...t.slots.map((s) => ({ key: s.slotId, startAt: s.startAt, endAt: s.endAt, state: "free" as const })),
+                      ...(t.overlapBlocked ?? []).map((s) => ({ key: `ov-${s.startAt}`, startAt: s.startAt, endAt: s.endAt, state: "overlap" as const })),
+                      ...(t.taken ?? []).map((s) => ({ key: `tk-${s.startAt}`, startAt: s.startAt, endAt: s.endAt, state: s.status === "BOOKED" ? ("booked" as const) : ("off" as const) })),
+                    ].sort((a, b) => a.startAt.localeCompare(b.startAt));
+                    return (
+                      <View key={t.therapistId} style={{ gap: space.sm }}>
+                        <Row gap={6}>
+                          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: t.colorTag ?? colors.gold500 }} />
+                          <Text weight="semibold" style={{ flex: 1 }}>{t.therapistName}</Text>
+                          {t.onLeave ? <Badge status="CANCELLED" text="On leave" /> : t.counts ? <Muted style={{ fontSize: 12 }}>{t.slots.length} open · {t.counts.booked} booked</Muted> : null}
+                        </Row>
+                        <View style={styles.slots}>
+                          {cells.map((s) => {
+                            const free = s.state === "free";
+                            const on = free && t.therapistId === therapistId && hhmm(s.startAt) === fromTime;
+                            const labelText = free || s.state === "overlap" ? `${time(s.startAt)}–${time(s.endAt)}` : time(s.startAt);
+                            const stateWord = free ? "free" : s.state === "booked" ? "booked" : s.state === "overlap" ? "blocked (overlap)" : "unavailable";
+                            return (
+                              <Pressable
+                                key={s.key}
+                                disabled={!free}
+                                onPress={() => {
+                                  setTherapistChoice(t.therapistId);
+                                  setFromChoice(hhmm(s.startAt));
+                                  setToChoice(hhmm(s.endAt));
+                                  setSlotGone(null);
+                                }}
+                                accessibilityRole="button"
+                                accessibilityState={{ selected: on, disabled: !free }}
+                                accessibilityLabel={`${labelText} ${stateWord}`}
+                                style={[styles.slot, free ? slotStyles.free : s.state === "booked" ? slotStyles.booked : slotStyles.off, on && slotStyles.selected]}
+                              >
+                                <Text weight="semibold" style={{ fontSize: 12, color: on ? colors.white : free ? colors.navy700 : colors.muted, textDecorationLine: free ? "none" : "line-through" }}>{labelText}</Text>
+                                {s.state === "overlap" ? <Text style={{ fontSize: 9, color: colors.muted }}>Blocked</Text> : null}
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      </View>
+                    );
+                  })}
+                </Card>
+              ) : null}
+            </View>
           ) : null}
         </View>
       ) : null}
@@ -858,6 +870,7 @@ type Gender = "MALE" | "FEMALE" | "OTHER";
 function QuickPatientForm({ onCreated, onCancel }: { onCreated: (id: string) => void; onCancel: () => void }) {
   const [f, setF] = useState({ firstName: "", lastName: "", phone: "", dateOfBirth: "" });
   const [gender, setGender] = useState<Gender>("FEMALE");
+  const [patientType, setPatientType] = useState<PatientType>("HUB");
   const ownTherapist = useOwnTherapistId();
   const [physio, setPhysio] = useState<string | null>(null);
   const primaryTherapistId = physio ?? ownTherapist;
@@ -867,6 +880,7 @@ function QuickPatientForm({ onCreated, onCancel }: { onCreated: (id: string) => 
         firstName: f.firstName.trim() || undefined,
         lastName: f.lastName.trim() || undefined,
         gender,
+        patientType,
         dateOfBirth: f.dateOfBirth || undefined,
         phone: f.phone.trim(),
         primaryTherapistId: primaryTherapistId || null,
@@ -874,7 +888,6 @@ function QuickPatientForm({ onCreated, onCancel }: { onCreated: (id: string) => 
       }),
     {
       refresh: ["patients"],
-      confirm: () => ({ title: "Register patient?", message: `${[f.firstName.trim(), f.lastName.trim()].filter(Boolean).join(" ") || "New patient"} · ${f.phone.trim()}`, ok: "Register" }),
       onSuccess: (p) => onCreated(p.id),
     },
   );
@@ -889,6 +902,9 @@ function QuickPatientForm({ onCreated, onCancel }: { onCreated: (id: string) => 
         <View style={{ flex: 1 }}><Field label="Last name"><Input value={f.lastName} onChangeText={(t) => setF({ ...f, lastName: t })} /></Field></View>
       </Row>
       <Field label="Mobile" required error={v.err("phone")}><Input value={f.phone} onChangeText={(t) => setF({ ...f, phone: t })} onBlur={() => v.mark("phone")} invalid={!!v.err("phone")} keyboardType="phone-pad" placeholder="98765 43210" maxLength={18} /></Field>
+      <Field label="Patient type" required>
+        <Chips<PatientType> value={patientType} onChange={setPatientType} options={PATIENT_TYPES} />
+      </Field>
       <Field label="Gender">
         <Chips<Gender> value={gender} onChange={setGender} options={[{ value: "FEMALE", label: "Female" }, { value: "MALE", label: "Male" }, { value: "OTHER", label: "Other" }]} />
       </Field>

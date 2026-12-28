@@ -126,10 +126,6 @@ function ConsultationForm({ appt, draft }: { appt: Appointment; draft: Consultat
     },
     {
       refresh: ["clinical", "appointments"],
-      confirm: () =>
-        existingPlanId
-          ? { title: "Save diagnosis?", message: "Saves the diagnosis. The treatment plan stays as it is. Next: the price for each session.", ok: "Save" }
-          : createdPlanId.current ? null : { title: "Save diagnosis and treatment?", message: `Creates the ${total ? `${total}-day ` : ""}treatment plan and completes this visit. Next: the price for each session.`, ok: "Save" },
       // Next: the price declaration (payment). Saving it goes back to the appointment.
       onSuccess: ({ planId }) => router.replace({ pathname: "/plan/prices/[id]", params: { id: planId } }),
     },

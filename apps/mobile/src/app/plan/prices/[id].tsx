@@ -119,17 +119,14 @@ function PricesForm({ plan, listPrice, onDone }: { plan: Plan; listPrice: Map<st
             <Card key={r.id} style={{ gap: space.sm }}>
               <View>
                 <Text weight="bold">{item.name}</Text>
-                <Muted style={{ fontSize: 12 }}>{item.category}</Muted>
+                <Muted style={{ fontSize: 12 }}>
+                  {item.category} · {r.days ? `${r.days} day${r.days === "1" ? "" : "s"}` : "All days"}
+                </Muted>
               </View>
               <Field label="Place">
                 <Chips<TreatmentPlace> value={r.place} onChange={(place) => setRow(r.id, { place })} options={[{ value: "IN_HUB", label: PLACE_LABEL.IN_HUB }, { value: "HOME", label: PLACE_LABEL.HOME }]} />
               </Field>
               <Row gap={space.sm} style={{ alignItems: "flex-start" }}>
-                <View style={{ flex: 1 }}>
-                  <Field label="Days" error={v.err(`days-${r.id}`)}>
-                    <Input value={r.days} onChangeText={(t) => setRow(r.id, { days: t.replace(/\D/g, "").slice(0, 3) })} onBlur={() => v.mark(`days-${r.id}`)} invalid={!!v.err(`days-${r.id}`)} keyboardType="number-pad" placeholder="All" />
-                  </Field>
-                </View>
                 <View style={{ flex: 1 }}>
                   <Field label="Price ₹" required error={v.err(`price-${r.id}`)}>
                     <Input value={r.price} onChangeText={(t) => setRow(r.id, { price: t.replace(/[^\d.]/g, "") })} onBlur={() => v.mark(`price-${r.id}`)} invalid={!!v.err(`price-${r.id}`)} keyboardType="decimal-pad" placeholder="0" />

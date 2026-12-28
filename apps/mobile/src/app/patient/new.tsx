@@ -65,11 +65,6 @@ function NewPatientForm() {
     // Next: the patient page, where Book appointment starts the First Consultation.
     {
       refresh: ["patients"],
-      confirm: () => ({
-        title: "Register patient?",
-        message: `${[f.firstName.trim(), f.lastName.trim()].filter(Boolean).join(" ") || "New patient"} · ${f.phone.trim()} · ${patientType === "HOME" ? "Home visit" : "Hub visit"}`,
-        ok: "Register",
-      }),
       onSuccess: (p) => router.replace({ pathname: "/patient/[id]", params: { id: p.id } }),
     },
   );

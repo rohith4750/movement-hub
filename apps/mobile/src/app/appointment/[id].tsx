@@ -224,8 +224,8 @@ export default function AppointmentDetail() {
             </Card>
           ) : null}
 
-          {/* Hub and home visits on a plan: the same "Today's session" (VAS, therapies given, assessment) */}
-          {treatsOnPlan && planId && (canClinical || isFrontDesk) ? (
+          {/* Hub and home visits on a plan: avoid duplicating session entry when an open therapySession exists */}
+          {treatsOnPlan && planId && (canClinical || isFrontDesk) && !(isTreating && a.therapySession && ["SCHEDULED", "IN_PROGRESS"].includes(a.therapySession.status) && !CLOSED.includes(a.status)) ? (
             <DailyProgressCard title="Today's session" planId={planId} canRecord={canRecordDay} therapies={therapies} />
           ) : null}
 
@@ -239,8 +239,8 @@ export default function AppointmentDetail() {
             />
           ) : null}
 
-          {/* What this visit costs, changeable until the bill is issued */}
-          {isFrontDesk && !isConsult ? <VisitChargeCard appointmentId={a.id} /> : null}
+          {/* What this visit costs — hidden when a BillCard already exists so billing lives in one place */}
+          {isFrontDesk && !isConsult && bills.length === 0 ? <VisitChargeCard appointmentId={a.id} /> : null}
 
           {/* The bill for this visit: drafted automatically at booking, for the front desk to check, edit and issue */}
           {!isConsult

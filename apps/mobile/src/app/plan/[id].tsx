@@ -47,7 +47,7 @@ export default function PlanScreen() {
   const canActivate = canManage && p?.status === "DRAFT";
   const canComplete = canManage && p?.status === "ACTIVE";
   const canCancel = canManage && open;
-  const canDelete = canManage && !!p;
+  const canDelete = canManage && !!p && p.progress.completedSessions === 0 && p.progress.upcomingSessions === 0;
 
   // Activating while the patient has another active plan asks to replace it (one active plan per patient).
   const act = useAction(
@@ -164,7 +164,10 @@ export default function PlanScreen() {
             <H2>Clinical summary</H2>
             {p.consultation ? <KeyValue k="Complaint" v={p.consultation.chiefComplaint || "—"} /> : null}
             {p.consultation?.assessment && p.consultation.assessment.painScore != null ? <KeyValue k="Initial pain" v={`${p.consultation.assessment.painScore}/10${p.consultation.assessment.painLocation ? ` (${p.consultation.assessment.painLocation})` : ""}`} /> : null}
-            {p.consultation?.assessment?.diagnosis ? <KeyValue k="Assessment diagnosis" v={p.consultation.assessment.diagnosis} /> : null}
+            {p.consultation?.assessment?.diagnosis &&
+            p.consultation.assessment.diagnosis.trim().toLowerCase() !== (p.diagnosis ?? "").trim().toLowerCase() ? (
+              <KeyValue k="Assessment diagnosis" v={p.consultation.assessment.diagnosis} />
+            ) : null}
             <KeyValue k="Diagnosis" v={p.diagnosis ?? "—"} />
             {p.goals ? (
               <View style={{ marginTop: space.xs }}>
@@ -180,34 +183,34 @@ export default function PlanScreen() {
             ) : null}
           </Card>
 
-          <Card>
-            <H2>Treatments</H2>
+          <Card style={{ gap: space.sm }}>
+            <Row style={{ justifyContent: "space-between" }}>
+              <H2>Treatments &amp; prices</H2>
+              {canPrice && p.items.length ? (
+                <Button title={p.items.some((i) => i.price != null) ? "Edit prices" : "Declare prices"} variant="ghost" small icon="pricetags-outline" onPress={() => router.push({ pathname: "/plan/prices/[id]", params: { id: p.id } })} />
+              ) : null}
+            </Row>
             {p.items.length === 0 ? (
               <Muted>No treatments added.</Muted>
             ) : (
-              p.items.map((i) => (
-                <View key={i.id} style={{ paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.navy50 }}>
-                  <Row style={{ justifyContent: "space-between" }}>
-                    <Text weight="semibold" style={{ flex: 1 }}>{i.name}</Text>
-                    {i.price == null && priceOf.has(i.category) ? <Text weight="semibold" style={{ fontSize: 13, color: colors.gold700 }}>{inr(priceOf.get(i.category))}</Text> : null}
-                  </Row>
-                  <Muted style={{ fontSize: 12 }}>
-                    {[i.days ? `${i.days} days` : null, i.category !== i.name ? i.category : null, i.sets && `${i.sets} sets`, i.reps && `${i.reps} reps`].filter(Boolean).join(" · ") || "Every session"}
-                  </Muted>
-                </View>
-              ))
+              <>
+                <PriceTable items={p.items} />
+                {p.items.some((i) => i.sets || i.reps || (i.price == null && priceOf.has(i.category))) ? (
+                  <View style={{ gap: 4, paddingTop: space.xs, borderTopWidth: 1, borderTopColor: colors.navy50 }}>
+                    {p.items.map((i) => {
+                      const extra = [i.sets && `${i.sets} sets`, i.reps && `${i.reps} reps`, i.price == null && priceOf.has(i.category) ? `Std ${inr(priceOf.get(i.category))}` : null].filter(Boolean).join(" · ");
+                      return extra ? (
+                        <Row key={i.id} style={{ justifyContent: "space-between" }}>
+                          <Muted style={{ fontSize: 12, flex: 1 }}>{i.name}</Muted>
+                          <Muted style={{ fontSize: 12 }}>{extra}</Muted>
+                        </Row>
+                      ) : null;
+                    })}
+                  </View>
+                ) : null}
+              </>
             )}
           </Card>
-
-          {p.items.length ? (
-            <Card style={{ gap: space.sm }}>
-              <Row style={{ justifyContent: "space-between" }}>
-                <H2>Price declaration</H2>
-                {canPrice ? <Button title={p.items.some((i) => i.price != null) ? "Edit" : "Declare"} variant="ghost" small icon="pricetags-outline" onPress={() => router.push({ pathname: "/plan/prices/[id]", params: { id: p.id } })} /> : null}
-              </Row>
-              <PriceTable items={p.items} />
-            </Card>
-          ) : null}
 
           <ListRow icon="trending-up-outline" title="Patient Records" subtitle="Notes, diagnosis, day-by-day progress" onPress={() => router.push({ pathname: "/progress/[id]", params: { id: p.patient.id } })} />
 
@@ -239,8 +242,11 @@ export default function PlanScreen() {
               {canEdit ? <Button title="Edit plan" variant="ghost" icon="create-outline" onPress={() => router.push({ pathname: "/plan/edit/[id]", params: { id: p.id } })} /> : null}
               {/* When every day is done the gold card above already offers it. */}
               {canComplete && !p.progress.readyToComplete ? <Button title="Complete treatment" variant="gold" icon="checkmark-done-outline" onPress={openDischarge} /> : null}
-              {canCancel ? <Button title="Cancel plan" variant="danger" icon="close-circle-outline" onPress={() => { setCancelKey((k) => k + 1); setCancelOpen(true); }} /> : null}
-              {canDelete ? <Button title="Delete plan" variant="danger" icon="trash-outline" onPress={() => remove.mutate()} loading={remove.isPending} /> : null}
+              {canDelete ? (
+                <Button title="Delete plan" variant="danger" icon="trash-outline" onPress={() => remove.mutate()} loading={remove.isPending} />
+              ) : canCancel ? (
+                <Button title="Cancel plan" variant="danger" icon="close-circle-outline" onPress={() => { setCancelKey((k) => k + 1); setCancelOpen(true); }} />
+              ) : null}
             </View>
           ) : null}
 

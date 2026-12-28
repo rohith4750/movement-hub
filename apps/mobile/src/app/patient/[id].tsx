@@ -181,10 +181,7 @@ export default function PatientScreen() {
 
 
             <Card>
-              <Row style={{ justifyContent: "space-between" }}>
-                <H2>Details</H2>
-                {canEdit ? <Button title="Edit" variant="ghost" small icon="create-outline" onPress={() => router.push({ pathname: "/patient/edit/[id]", params: { id: p.id } })} /> : null}
-              </Row>
+              <H2>Details</H2>
               <KeyValue k="Email" v={p.email ?? "—"} />
               <KeyValue k="Date of birth" v={date(p.dateOfBirth)} />
               <KeyValue k="Emergency" v={p.emergencyName ? `${p.emergencyName}${p.emergencyPhone ? ` · ${p.emergencyPhone}` : ""}` : "—"} />

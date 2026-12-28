@@ -1,5 +1,4 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { VisitChargeCard } from "@/components/visit-charge";
 import { useQuery } from "@tanstack/react-query";
 import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
@@ -161,8 +160,6 @@ export default function SessionScreen() {
               {s.status !== "COMPLETED" ? <Muted style={{ fontSize: 12 }}>Completing this session uses 1 package session.</Muted> : null}
             </Card>
           ) : null}
-
-          <VisitChargeCard appointmentId={s.appointment.id} />
 
           {s.coverReason ? (
             <Card><Muted>Taken over by {s.coveredByName ?? "another physiotherapist"} instead of {s.therapist.user.name}: {s.coverReason}</Muted></Card>
