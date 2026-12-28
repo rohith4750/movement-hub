@@ -1,5 +1,5 @@
 import { prisma, type AppointmentType } from "@movement-hub/database";
-import { addDays, addMinutes, dayRange, localDateTime } from "../../lib/time";
+import { addDays, addMinutes, dateOnly, dayRange, localDateTime } from "../../lib/time";
 import { badRequest } from "../../lib/http-error";
 
 export const CLINIC_DAY_START = "06:00";
@@ -162,29 +162,37 @@ export async function availabilitySummary(opts: { from: string; days: number; th
   const rangeGte = dayRange(opts.from).gte;
   const rangeLt = dayRange(to).lt;
 
-  const therapists = await prisma.therapist.findMany({
-    where: {
-      isActive: true,
-      id: opts.therapistId,
-      user: { deletedAt: null },
-      ...(opts.type === "HOME_VISIT" ? { isAvailableForHomeVisit: true } : {}),
-    },
-    select: {
-      id: true,
-      leaves: { where: { status: "APPROVED", startDate: { lt: rangeLt }, endDate: { gt: rangeGte } }, select: { startDate: true, endDate: true } },
-      slots: {
-        where: { status: { not: "AVAILABLE" }, startAt: { gte: rangeGte, lt: rangeLt } },
-        select: { startAt: true, endAt: true, status: true },
+  const [therapists, holidays] = await Promise.all([
+    prisma.therapist.findMany({
+      where: {
+        isActive: true,
+        id: opts.therapistId,
+        user: { deletedAt: null },
+        ...(opts.type === "HOME_VISIT" ? { isAvailableForHomeVisit: true } : {}),
       },
-    },
-  });
+      select: {
+        id: true,
+        leaves: { where: { status: "APPROVED", startDate: { lt: rangeLt }, endDate: { gt: rangeGte } }, select: { startDate: true, endDate: true } },
+        slots: {
+          where: { status: { not: "AVAILABLE" }, startAt: { gte: rangeGte, lt: rangeLt } },
+          select: { startAt: true, endAt: true, status: true },
+        },
+      },
+    }),
+    prisma.clinicHoliday.findMany({
+      where: { date: { gte: dateOnly(opts.from), lte: dateOnly(to) } },
+      select: { date: true, name: true },
+    }),
+  ]);
+  const holidayByDay = new Map(holidays.map((h) => [h.date.toISOString().slice(0, 10), h.name]));
 
   const now = new Date();
   const need = (opts.minutes ?? 0) * 60_000;
 
   return Array.from({ length: opts.days }, (_, i) => {
     const d = addDays(opts.from, i);
-    if (isSunday(d)) return { date: d, free: 0 };
+    const holiday = holidayByDay.get(d) ?? null;
+    if (isSunday(d) || holiday) return { date: d, free: 0, holiday };
     const day = dayRange(d);
     const dayEndMs = localDateTime(d, CLINIC_DAY_END).getTime();
     let totalFree = 0;
@@ -200,7 +208,7 @@ export async function availabilitySummary(opts: { from: string; days: number; th
         if (!need || Math.min(freeRunEnd(list, idx), dayEndMs) - s.startAt.getTime() >= need) totalFree++;
       }
     }
-    return { date: d, free: totalFree };
+    return { date: d, free: totalFree, holiday: null };
   });
 }
 
@@ -215,31 +223,35 @@ export async function availability(opts: { date: string; therapistId?: string; s
   const day = dayRange(opts.date);
   const sunday = isSunday(opts.date);
 
-  const therapists = await prisma.therapist.findMany({
-    where: {
-      isActive: true,
-      id: opts.therapistId,
-      ...(opts.specializationId ? { specializations: { some: { specializationId: opts.specializationId } } } : {}),
-      ...(opts.type === "HOME_VISIT" ? { isAvailableForHomeVisit: true } : {}),
-    },
-    include: {
-      user: { select: { name: true } },
-      specializations: { include: { specialization: true } },
-      leaves: { where: { status: "APPROVED", startDate: { lt: day.lt }, endDate: { gt: day.gte } }, select: { id: true } },
-      slots: {
-        where: { status: { not: "AVAILABLE" }, startAt: day },
-        orderBy: { startAt: "asc" },
-        select: { id: true, startAt: true, endAt: true, status: true },
+  const [therapists, holidayRow] = await Promise.all([
+    prisma.therapist.findMany({
+      where: {
+        isActive: true,
+        id: opts.therapistId,
+        ...(opts.specializationId ? { specializations: { some: { specializationId: opts.specializationId } } } : {}),
+        ...(opts.type === "HOME_VISIT" ? { isAvailableForHomeVisit: true } : {}),
       },
-    },
-    orderBy: { user: { name: "asc" } },
-  });
+      include: {
+        user: { select: { name: true } },
+        specializations: { include: { specialization: true } },
+        leaves: { where: { status: "APPROVED", startDate: { lt: day.lt }, endDate: { gt: day.gte } }, select: { id: true } },
+        slots: {
+          where: { status: { not: "AVAILABLE" }, startAt: day },
+          orderBy: { startAt: "asc" },
+          select: { id: true, startAt: true, endAt: true, status: true },
+        },
+      },
+      orderBy: { user: { name: "asc" } },
+    }),
+    prisma.clinicHoliday.findFirst({ where: { date: dateOnly(opts.date) }, select: { name: true } }),
+  ]);
+  const holidayName = holidayRow?.name ?? null;
   const bookable = (s: { startAt: Date; endAt: Date }) => (opts.walkIn ? s.endAt > now : s.startAt > now);
   return therapists.map((t) => {
     const onLeave = t.leaves.length > 0;
     const need = (opts.minutes ?? 0) * 60_000;
     const dayEndMs = localDateTime(opts.date, CLINIC_DAY_END).getTime();
-    const list = buildDefaultDayPieces(opts.date, t.slots, onLeave);
+    const list = holidayName ? [] : buildDefaultDayPieces(opts.date, t.slots, onLeave);
     const free: typeof list = [];
     const overlapBlocked: { startAt: Date; endAt: Date; reason: "OVERLAP" }[] = [];
 
@@ -267,7 +279,8 @@ export async function availability(opts: { date: string; therapistId?: string; s
       therapistName: t.user.name,
       colorTag: t.colorTag,
       onLeave,
-      dayOff: sunday,
+      dayOff: sunday || !!holidayName,
+      holiday: holidayName,
       specializations: t.specializations.map((s) => s.specialization.name),
       slots: free.map((s) => ({ slotId: s.id, startAt: s.startAt, endAt: need ? new Date(s.startAt.getTime() + need) : s.endAt })),
       /** Actual booked or blocked times still ahead today (or on that day). */

@@ -1,7 +1,7 @@
 import { Prisma, prisma, type AppointmentStatus, type AppointmentType } from "@movement-hub/database";
 import { nextCode, type Tx } from "../../lib/codes";
 import { badRequest, conflict, notFound, unprocessable } from "../../lib/http-error";
-import { localDateString, localDateTime, localDayCode } from "../../lib/time";
+import { dateOnly, localDateString, localDateTime, localDayCode } from "../../lib/time";
 import type { VisitTime } from "../../lib/validators";
 import { discardDraftBills, draftInvoiceForAppointment } from "../billing/billing.service";
 import { notifyPatient, notifyUser } from "../notifications/notification.service";
@@ -124,8 +124,10 @@ async function slotForTime(tx: Prisma.TransactionClient, at: VisitTime, walkIn: 
   // Rule 5: lock the therapist row first so two simultaneous overlapping requests (e.g. 6:00–7:00 and 6:30–7:30)
   // on an empty day are strictly serialized — only the first one succeeds.
   await tx.$queryRaw`SELECT "id" FROM "Therapist" WHERE "id" = ${at.therapistId} FOR UPDATE`;
-  const therapist = await tx.therapist.findFirst({ where: { id: at.therapistId, isActive: true }, select: { id: true, user: { select: { name: true } } } });
+  const therapist = await tx.therapist.findFirst({ where: { id: at.therapistId, isActive: true }, select: { id: true, branchId: true, user: { select: { name: true } } } });
   if (!therapist) throw notFound("Physiotherapist");
+  const holiday = await tx.clinicHoliday.findUnique({ where: { branchId_date: { branchId: therapist.branchId, date: dateOnly(at.date) } }, select: { name: true } });
+  if (holiday) throw unprocessable("CLINIC_CLOSED", `Clinic is closed on ${at.date} (${holiday.name}).`);
   const leave = await tx.therapistLeave.findFirst({ where: { therapistId: therapist.id, status: "APPROVED", startDate: { lt: endAt }, endDate: { gt: startAt } }, select: { id: true } });
   if (leave) throw conflict("THERAPIST_ON_LEAVE", `${therapist.user.name} is on leave then.`);
 

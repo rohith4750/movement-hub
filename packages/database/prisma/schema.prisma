@@ -238,6 +238,7 @@ model Branch {
   patients     Patient[]
   appointments Appointment[]
   invoices     Invoice[]
+  holidays     ClinicHoliday[]
 }
 
 model HospitalSetting {
@@ -578,6 +579,21 @@ model LeaveAllowance {
   therapist Therapist @relation(fields: [therapistId], references: [id], onDelete: Cascade)
 
   @@unique([therapistId, year])
+}
+
+/// Clinic-wide holidays (e.g. Diwali, Sankranti, maintenance day). Bookings are blocked and staff are marked Day off.
+model ClinicHoliday {
+  id          String   @id @default(uuid())
+  branchId    String
+  date        DateTime @db.Date // clinic-local day
+  name        String
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@unique([branchId, date])
+  @@index([date])
 }
 
 /// Concrete bookable slots, generated from TherapistSchedule by a background job.

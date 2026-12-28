@@ -154,7 +154,7 @@ appointmentRouter.post(
     for (let d = from; d <= to; d = addDays(d, 1)) if (b.weekdays.includes(localDayCode(d))) dates.push(d);
     const starts = dates.map((d) => localDateTime(d, b.time));
 
-    const [slots, clashes, leaves, pkg] = await Promise.all([
+    const [slots, clashes, leaves, holidays, pkg] = await Promise.all([
       // The physio's whole days, so a longer visit can be checked against the free time after its start.
       prisma.therapistSlot.findMany({ where: { therapistId: b.therapistId, startAt: { gte: dayRange(from).gte, lt: dayRange(to).lt } }, orderBy: { startAt: "asc" }, select: { id: true, startAt: true, endAt: true, status: true } }),
       prisma.appointment.findMany({
@@ -162,19 +162,24 @@ appointmentRouter.post(
         select: { appointmentNo: true, startAt: true, endAt: true },
       }),
       prisma.therapistLeave.findMany({ where: { therapistId: b.therapistId, status: "APPROVED", startDate: { lt: dayRange(to).lt }, endDate: { gt: dayRange(from).gte } }, select: { startDate: true, endDate: true } }),
+      prisma.clinicHoliday.findMany({ where: { date: { gte: dateOnly(from), lte: dateOnly(to) } }, select: { date: true, name: true } }),
       b.patientPackageId ? prisma.patientPackage.findUnique({ where: { id: b.patientPackageId }, select: { expiryDate: true, remainingSessions: true } }) : null,
     ]);
+    const holidayByDay = new Map(holidays.map((h) => [h.date.toISOString().slice(0, 10), h.name]));
     const bySlotStart = new Map(slots.map((sl, i) => [sl.startAt.getTime(), { ...sl, runEnd: freeRunEnd(slots, i) }]));
     const need = (b.minutes ?? 0) * 60_000;
     const now = Date.now();
 
     const items = dates.map((d, i) => {
       const startAt = starts[i];
+      const holiday = holidayByDay.get(d);
       if (b.end) {
-        // By clock time: free if nothing booked or blocked overlaps and the physio isn't on leave.
+        // By clock time: free if nothing booked or blocked overlaps, not Sunday/holiday, and the physio isn't on leave.
         const endAt = localDateTime(d, b.end);
         let why: string | null = null;
         if (startAt.getTime() <= now) why = "Time has passed";
+        else if (localDayCode(d) === "SUN") why = "Sunday (clinic closed)";
+        else if (holiday) why = `Holiday · ${holiday}`;
         else if (leaves.some((l) => startAt < l.endDate && endAt > l.startDate)) why = "Physio on leave";
         else if (slots.some((x) => x.status !== "AVAILABLE" && x.startAt < endAt && x.endAt > startAt)) why = "Physio already booked";
         else {

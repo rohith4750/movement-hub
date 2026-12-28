@@ -35,9 +35,9 @@ async function branchOf(req: Request) {
 type Expect = { start: string | null; onLeave: boolean; off: boolean };
 type TherapistDays = { slots: { startAt: Date }[]; leaves: { startDate: Date; endDate: Date }[] };
 
-/** What a person was expected to do on `date`. Mon–Sat default to clinic opening time (or earlier booked slot); Sundays are off. */
-function expectFor(t: TherapistDays | null | undefined, date: string, opening: string): Expect {
-  if (localDayCode(date) === "SUN") return { start: null, onLeave: false, off: true };
+/** What a person was expected to do on `date`. Mon–Sat default to clinic opening time (or earlier booked slot); Sundays & holidays are off. */
+function expectFor(t: TherapistDays | null | undefined, date: string, opening: string, isHoliday = false): Expect {
+  if (localDayCode(date) === "SUN" || isHoliday) return { start: null, onLeave: false, off: true };
   if (!t) return { start: opening, onLeave: false, off: false };
   const day = dayRange(date);
   const first = t.slots.find((x) => x.startAt >= day.gte && x.startAt < day.lt);
@@ -59,12 +59,13 @@ async function openingTime(branchId: string) {
 
 /** What each person was expected to do on `date`: start time, or why they were not expected. */
 async function expectations(userIds: string[], date: string, branchId: string) {
-  const [opening, therapists] = await Promise.all([
+  const [opening, therapists, holiday] = await Promise.all([
     openingTime(branchId),
     prisma.therapist.findMany({ where: { userId: { in: userIds } }, select: therapistDays(date, addDays(date, 1)) }),
+    prisma.clinicHoliday.findUnique({ where: { branchId_date: { branchId, date: dateOnly(date) } }, select: { id: true } }),
   ]);
   const byUser = new Map(therapists.map((t) => [t.userId, t]));
-  return (userId: string) => expectFor(byUser.get(userId), date, opening);
+  return (userId: string) => expectFor(byUser.get(userId), date, opening, !!holiday);
 }
 
 function statusOf(
@@ -189,18 +190,20 @@ attendanceRouter.get(
     const from = [first, live, localDateString(user.createdAt)].sort()[2];
     const last = [addDays(nextMonth, -1), today].sort()[0];
     const branchId = user.branchId ?? (await prisma.branch.findFirstOrThrow({ orderBy: { createdAt: "asc" } })).id;
-    const [opening, therapist, records] = await Promise.all([
+    const [opening, therapist, records, holidays] = await Promise.all([
       openingTime(branchId),
       prisma.therapist.findUnique({ where: { userId }, select: therapistDays(first, nextMonth) }),
       prisma.staffAttendance.findMany({ where: { userId, date: { gte: dateOnly(first), lt: dateOnly(nextMonth) } } }),
+      prisma.clinicHoliday.findMany({ where: { branchId, date: { gte: dateOnly(first), lt: dateOnly(nextMonth) } }, select: { date: true } }),
     ]);
     const recByDay = new Map(records.map((r) => [r.date.toISOString().slice(0, 10), r]));
+    const holidaySet = new Set(holidays.map((h) => h.date.toISOString().slice(0, 10)));
 
     const dates: string[] = [];
     for (let d = last; d >= from; d = addDays(d, -1)) dates.push(d);
     const days = dates.map((d) => {
       const rec = recByDay.get(d);
-      const exp = expectFor(therapist, d, opening);
+      const exp = expectFor(therapist, d, opening, holidaySet.has(d));
       const worked = rec && rec.checkOutAt ? Math.round((rec.checkOutAt.getTime() - rec.checkInAt.getTime()) / 60_000) : 0;
       return { date: d, dayCode: localDayCode(d), expectedStart: exp.start, ...statusOf(d, exp, rec), workedMinutes: worked, record: shape(rec) };
     });

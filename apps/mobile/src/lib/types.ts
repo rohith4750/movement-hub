@@ -283,6 +283,8 @@ export interface AvailabilityRow {
   therapistName: string;
   colorTag: string | null;
   onLeave?: boolean;
+  dayOff?: boolean;
+  holiday?: string | null;
   specializations: string[];
   slots: { slotId: string; startAt: string; endAt: string }[];
   /** Booked or blocked times, for the Available / Booked / Unavailable legend. */

@@ -201,7 +201,7 @@ export default function Book() {
 
   const summary = useQuery({
     queryKey: qk.availabilitySummary({ type, therapistId, minutes: windowMinutes }),
-    queryFn: () => api.get<{ date: string; free: number }[]>("/availability/summary", { from: today(), days: DAYS, type, therapistId: therapistId || undefined, minutes: windowMinutes }),
+    queryFn: () => api.get<{ date: string; free: number; holiday?: string | null }[]>("/availability/summary", { from: today(), days: DAYS, type, therapistId: therapistId || undefined, minutes: windowMinutes }),
     enabled: !walkIn,
   });
   const avail = useQuery({
@@ -211,6 +211,7 @@ export default function Book() {
     refetchInterval: 60_000,
   });
   const selectedAvailRow = (avail.data ?? []).find((r) => r.therapistId === therapistId);
+  const selectedHoliday = summary.data?.find((x) => x.date === day)?.holiday ?? selectedAvailRow?.holiday ?? null;
   const boardRows = (avail.data ?? []).filter((t) => (!therapistId || t.therapistId === therapistId) && (t.slots.length || t.taken?.length || t.overlapBlocked?.length));
 
   // If the user hasn't picked a start time yet, show the first free slot (or next 30-min mark / 06:00)
@@ -672,9 +673,9 @@ export default function Book() {
             ) : (
               <Muted style={{ fontSize: 12 }}>Tap a 30-minute mark on the timeline above to choose your start time.</Muted>
             )}
-            {isSundayDate(day) ? (
+            {isSundayDate(day) || selectedHoliday ? (
               <Muted style={{ fontSize: 12, color: colors.danger }}>
-                Clinic is closed on Sundays. Please pick Mon–Sat.
+                {selectedHoliday ? `Clinic is closed for ${selectedHoliday}. Please pick another day.` : "Clinic is closed on Sundays. Please pick Mon–Sat."}
               </Muted>
             ) : tv.err("from") ?? tv.err("to") ? (
               <Muted style={{ fontSize: 12, color: colors.danger }}>{tv.err("from") ?? tv.err("to")}</Muted>
@@ -690,7 +691,7 @@ export default function Book() {
               title="Next: confirm"
               icon="arrow-forward-outline"
               onPress={() => {
-                if (isSundayDate(day)) return;
+                if (isSundayDate(day) || selectedHoliday) return;
                 if (therapistId && fromTime && physioStatusForWindow(therapistId) !== "free") return;
                 tv.attempt(() => { setRepeatDays(null); setPickedDates(null); next(); });
               }}

@@ -36,6 +36,7 @@ const ITEMS = {
   myEarnings: { href: "/earnings", title: "My earnings", subtitle: "Hub and home visits, home share, salary", icon: "cash-outline", roles: ["PHYSIOTHERAPIST"] },
   therapists: { href: "/therapists", title: "Therapists", subtitle: "Physios, leave and app PINs", icon: "medkit-outline", roles: ["ADMIN", "RECEPTIONIST"] },
   leave: { href: "/leave", title: "Leave", subtitle: "Approve requests, set yearly days", icon: "airplane-outline", roles: ["ADMIN"] },
+  holidays: { href: "/holidays", title: "Holidays", subtitle: "Clinic holidays and closed days", icon: "calendar-clear-outline", roles: ["ADMIN"] },
   myLeave: { href: "/my-leave", title: "My leave", subtitle: "Days left, apply for leave", icon: "airplane-outline", roles: ["PHYSIOTHERAPIST"] },
   attendance: { href: "/attendance", title: "Attendance", subtitle: "Who's in, late or absent", icon: "finger-print-outline", roles: ["ADMIN"] },
   staff: { href: "/staff", title: "Staff", subtitle: "Accounts, roles and PINs", icon: "people-circle-outline", roles: ["ADMIN"] },
@@ -47,7 +48,7 @@ const SECTIONS: Section[] = [
   { title: "Front desk", items: [ITEMS.addPatient, ITEMS.planner, ITEMS.book, ITEMS.reminders, ITEMS.schedule, ITEMS.homeVisits] },
   { title: "Clinical", items: [ITEMS.plans] },
   { title: "Finance", items: [ITEMS.billing, ITEMS.packages, ITEMS.reports, ITEMS.earnings] },
-  { title: "Administration", items: [ITEMS.attendance, ITEMS.leave, ITEMS.therapists, ITEMS.staff, ITEMS.settings] },
+  { title: "Administration", items: [ITEMS.attendance, ITEMS.leave, ITEMS.holidays, ITEMS.therapists, ITEMS.staff, ITEMS.settings] },
 ];
 
 /**

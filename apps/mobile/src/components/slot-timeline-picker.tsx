@@ -28,12 +28,12 @@ export function MonthDateStrip({
   selected,
   onSelect,
 }: {
-  days: { date: string; free: number }[];
+  days: { date: string; free: number; holiday?: string | null }[];
   selected: string;
   onSelect: (date: string) => void;
 }) {
   const items = useMemo(() => {
-    const out: ({ kind: "month"; key: string; label: string } | { kind: "day"; key: string; date: string; free: number })[] = [];
+    const out: ({ kind: "month"; key: string; label: string } | { kind: "day"; key: string; date: string; free: number; holiday?: string | null })[] = [];
     let lastMonth = -1;
     for (const d of days) {
       const m = Number(d.date.slice(5, 7)) - 1;
@@ -41,7 +41,7 @@ export function MonthDateStrip({
         out.push({ kind: "month", key: `m-${d.date}`, label: MONTH_SHORT[m] ?? "" });
         lastMonth = m;
       }
-      out.push({ kind: "day", key: d.date, date: d.date, free: d.free });
+      out.push({ kind: "day", key: d.date, date: d.date, free: d.free, holiday: d.holiday });
     }
     return out;
   }, [days]);
@@ -62,17 +62,18 @@ export function MonthDateStrip({
           const active = it.date === selected;
           const p = dayParts(it.date);
           const sun = isSundayDate(it.date);
-          const hasFree = !sun && it.free > 0;
+          const closed = sun || !!it.holiday;
+          const hasFree = !closed && it.free > 0;
           return (
             <Pressable
               key={it.key}
               onPress={() => onSelect(it.date)}
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
-              accessibilityLabel={`${p.weekday} ${p.day} ${p.month}, ${sun ? "Sunday closed" : `${it.free} free`}`}
-              style={[styles.dayItem, sun && { opacity: active ? 1 : 0.6 }]}
+              accessibilityLabel={`${p.weekday} ${p.day} ${p.month}, ${it.holiday ? `holiday ${it.holiday}` : sun ? "Sunday closed" : `${it.free} free`}`}
+              style={[styles.dayItem, closed && { opacity: active ? 1 : 0.65 }]}
             >
-              <Text weight="semibold" style={[styles.dayWeekday, active && { color: colors.navy900 }, sun && !active && { color: colors.danger }]}>
+              <Text weight="semibold" style={[styles.dayWeekday, active && { color: colors.navy900 }, closed && !active && { color: colors.danger }]}>
                 {p.weekday}
               </Text>
               <View style={[styles.dayCircle, active && styles.dayCircleActive]}>
@@ -102,7 +103,7 @@ function getSegmentStates(row: AvailabilityRow | undefined, day: string): Map<nu
   const isToday = day === today();
   const nowMin = toMin(nowHm);
 
-  if (isSundayDate(day) || row?.onLeave) {
+  if (isSundayDate(day) || row?.holiday || row?.onLeave) {
     for (let m = DAY_START_MIN; m < DAY_END_MIN; m += STEP) map.set(m, "blocked");
     return map;
   }
@@ -157,8 +158,9 @@ export function SlotTimelinePicker({
 
   // Determine whether the currently selected [startMin, endMin) collides with booked/blocked/past/after-9PM
   const sunday = isSundayDate(day);
+  const holidayName = availabilityRow?.holiday ?? null;
   const selectionStatus = useMemo<"free" | "overlap" | "past" | "outside">(() => {
-    if (sunday) return "overlap";
+    if (sunday || holidayName) return "overlap";
     if (!fromTime) return "free";
     if (availabilityRow?.onLeave) return "overlap";
     if (startMin < DAY_START_MIN || startMin + duration > DAY_END_MIN) return "outside";
@@ -168,7 +170,7 @@ export function SlotTimelinePicker({
       if (s === "past") return "past";
     }
     return "free";
-  }, [sunday, fromTime, startMin, duration, segStates, availabilityRow?.onLeave]);
+  }, [sunday, holidayName, fromTime, startMin, duration, segStates, availabilityRow?.onLeave]);
 
   // Smoothly scroll timeline near selected start when it changes externally (e.g. picking a physio or first open slot)
   useEffect(() => {
@@ -193,17 +195,19 @@ export function SlotTimelinePicker({
   const isOk = selectionStatus === "free";
 
   const statusText =
-    sunday
-      ? "Closed · Sunday"
-      : selectionStatus === "free"
-        ? "Available"
-        : availabilityRow?.onLeave
-          ? "On leave today"
-          : selectionStatus === "overlap"
-            ? "Blocked · Overlaps"
-            : selectionStatus === "outside"
-              ? "Ends after 9:00 PM"
-              : "Time passed";
+    holidayName
+      ? `Closed · ${holidayName}`
+      : sunday
+        ? "Closed · Sunday"
+        : selectionStatus === "free"
+          ? "Available"
+          : availabilityRow?.onLeave
+            ? "On leave today"
+            : selectionStatus === "overlap"
+              ? "Blocked · Overlaps"
+              : selectionStatus === "outside"
+                ? "Ends after 9:00 PM"
+                : "Time passed";
 
   return (
     <View style={styles.timelineCard}>
