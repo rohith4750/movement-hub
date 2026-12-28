@@ -61,7 +61,7 @@ const str = (v: string | null | undefined) => v ?? "";
  */
 function ConsultationForm({ appt, draft }: { appt: Appointment; draft: Consultation | null }) {
   const user = useAuth((s) => s.user);
-  const mine = user?.role === "SUPER_ADMIN" || user?.therapistId === appt.therapist.id;
+  const mine = user?.role === "SUPER_ADMIN" || user?.role === "PHYSIOTHERAPIST";
   const isConsult = appt.type === "INITIAL_CONSULTATION" || appt.type === "FOLLOW_UP_CONSULTATION";
   const closed = ["CANCELLED", "NO_SHOW", "RESCHEDULED"].includes(appt.status);
   const da = draft?.assessment;

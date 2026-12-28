@@ -45,7 +45,7 @@ export default function AppointmentDetail() {
   const isAdmin = hasRole(user, "ADMIN");
   // No separate front desk: physiotherapists also reschedule, cancel and mark no-shows (the API already allows it).
   const isFrontDesk = hasRole(user, "ADMIN", "RECEPTIONIST", "PHYSIOTHERAPIST");
-  const isTreating = user?.role === "SUPER_ADMIN" || (user?.role === "PHYSIOTHERAPIST" && user.therapistId === a?.therapist.id);
+  const isTreating = user?.role === "SUPER_ADMIN" || user?.role === "PHYSIOTHERAPIST";
   const canClinical = isAdmin || isTreating;
   const open = a ? ["SCHEDULED", "CONFIRMED"].includes(a.status) : false;
   const isConsult = a?.type === "INITIAL_CONSULTATION" || a?.type === "FOLLOW_UP_CONSULTATION";
