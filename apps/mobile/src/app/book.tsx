@@ -7,6 +7,7 @@ import { clock12, DobAgeFields, RegularPhysioField, TimeField, useOwnTherapistId
 import { CategoryBadge, VisitLine } from "@/components/patient-visits";
 import { MultiDateCalendar } from "@/components/multi-date-calendar";
 import { slotStyles, SlotLegend } from "@/components/slot-legend";
+import { MonthDateStrip, PhysioPickCard, SlotTimelinePicker } from "@/components/slot-timeline-picker";
 import { Badge, Button, Card, Chips, Empty, ErrorBox, Field, FormProblem, H2, Input, KeyValue, Loading, Muted, Row, Screen, Text, TopBar } from "@/components/ui";
 import { api, ApiError, fieldErrors } from "@/lib/api";
 import { hasRole, useAuth } from "@/lib/auth";
@@ -87,6 +88,7 @@ export default function Book() {
   // physios don't have to add free time first.
   const [fromChoice, setFromChoice] = useState<string | null>(null);
   const [toChoice, setToChoice] = useState<string | null>(null);
+  const [showExactTime, setShowExactTime] = useState(false);
   // A moved visit keeps its length when a new From is picked; a new one defaults to 1 hour.
   const originalLen = original.data ? Math.round((new Date(original.data.endAt).getTime() - new Date(original.data.startAt).getTime()) / 60_000) : 0;
   const defaultLen = originalLen >= 15 && originalLen <= 240 ? originalLen : 60;
@@ -209,12 +211,42 @@ export default function Book() {
     enabled: !walkIn,
   });
   const avail = useQuery({
-    queryKey: qk.availability({ day, type, therapistId, walkIn, minutes: windowMinutes }),
-    queryFn: () => api.get<AvailabilityRow[]>("/availability", { date: day, type, therapistId: therapistId || undefined, walkIn: walkIn ? "true" : undefined, minutes: windowMinutes }),
+    queryKey: qk.availability({ day, type, walkIn, minutes: windowMinutes }),
+    queryFn: () => api.get<AvailabilityRow[]>("/availability", { date: day, type, walkIn: walkIn ? "true" : undefined, minutes: windowMinutes }),
     // Times fill up while the front desk is choosing: keep this list current.
     refetchInterval: 60_000,
   });
-  const boardRows = (avail.data ?? []).filter((t) => t.slots.length || t.taken?.length || t.overlapBlocked?.length);
+  const selectedAvailRow = (avail.data ?? []).find((r) => r.therapistId === therapistId);
+  const boardRows = (avail.data ?? []).filter((t) => (!therapistId || t.therapistId === therapistId) && (t.slots.length || t.taken?.length || t.overlapBlocked?.length));
+
+  // If the user hasn't picked a start time yet, show the first free slot (or next 30-min mark / 06:00)
+  // so the timeline pointer bracket is immediately visible and interactive.
+  const effectiveFrom = fromTime || (selectedAvailRow?.slots[0] ? hhmm(selectedAvailRow.slots[0].startAt) : day === today() ? fromMin(Math.min(toMin(DAY_END) - windowMinutes, Math.max(toMin(DAY_START), Math.ceil(toMin(nowHm) / 30) * 30))) : DAY_START);
+
+  const changeDuration = (nextLen: number) => {
+    const baseFrom = effectiveFrom;
+    const clampedFrom = Math.min(toMin(baseFrom), toMin(DAY_END) - nextLen);
+    const startHm = fromMin(Math.max(toMin(DAY_START), clampedFrom));
+    setFromChoice(startHm);
+    setToChoice(fromMin(Math.min(toMin(startHm) + nextLen, toMin(DAY_END))));
+    tv.mark("from");
+    tv.mark("to");
+    setSlotGone(null);
+  };
+
+  const physioStatusForWindow = (tId: string): "free" | "busy" | "leave" => {
+    const r = (avail.data ?? []).find((x) => x.therapistId === tId);
+    if (!r) return "free";
+    if (r.onLeave) return "leave";
+    const sMin = toMin(effectiveFrom);
+    const eMin = sMin + windowMinutes;
+    const hit = (r.taken ?? []).some((tk) => {
+      const a = toMin(hhmm(tk.startAt));
+      const b = toMin(hhmm(tk.endAt));
+      return sMin < b && eMin > a;
+    });
+    return hit ? "busy" : "free";
+  };
 
   /* ─────────── Steps ─────────── */
 
@@ -494,32 +526,32 @@ export default function Book() {
         <Card>
           <H2>{label(type)} details</H2>
 
-            {homeConsult ? (
-              <Muted>This is the patient&apos;s First Consultation, at home. After booking: diagnosis, treatment and price, as in the clinic.</Muted>
-            ) : (
-              <Field label={`Treatment plan${needsPlan ? "" : " (optional)"}`} required={needsPlan} error={v.err("plan")}>
-                {plans.isLoading ? (
-                  <Loading />
-                ) : (
-                  <View style={{ gap: space.sm }}>
-                    {planList.length ? (
-                      <Chips
-                        value={planId}
-                        onChange={(v) => {
-                          setPlanChoice(v);
-                          setTherapistChoice(null);
-                          resetSlot();
-                        }}
-                        options={[...(needsPlan ? [] : [{ value: "", label: "None" }]), ...planList.map((p) => ({ value: p.id, label: `${p.title} · ${p.therapist.user.name}` }))]}
-                      />
-                    ) : (
-                      // One appointment, one plan: plans come only from the First Consultation.
-                      <Muted style={{ fontSize: 12 }}>No active treatment plan yet. It&apos;s created in the patient&apos;s First Consultation.</Muted>
-                    )}
-                  </View>
-                )}
-              </Field>
-            )}
+          {homeConsult ? (
+            <Muted>This is the patient&apos;s First Consultation, at home. After booking: diagnosis, treatment and price, as in the clinic.</Muted>
+          ) : (
+            <Field label={`Treatment plan${needsPlan ? "" : " (optional)"}`} required={needsPlan} error={v.err("plan")}>
+              {plans.isLoading ? (
+                <Loading />
+              ) : (
+                <View style={{ gap: space.sm }}>
+                  {planList.length ? (
+                    <Chips
+                      value={planId}
+                      onChange={(v) => {
+                        setPlanChoice(v);
+                        setTherapistChoice(null);
+                        resetSlot();
+                      }}
+                      options={[...(needsPlan ? [] : [{ value: "", label: "None" }]), ...planList.map((p) => ({ value: p.id, label: `${p.title} · ${p.therapist.user.name}` }))]}
+                    />
+                  ) : (
+                    // One appointment, one plan: plans come only from the First Consultation.
+                    <Muted style={{ fontSize: 12 }}>No active treatment plan yet. It&apos;s created in the patient&apos;s First Consultation.</Muted>
+                  )}
+                </View>
+              )}
+            </Field>
+          )}
 
           {usesPackage && pkgList.length ? (
             <Field label="Payment">
@@ -564,49 +596,108 @@ export default function Book() {
         </Card>
       ) : null}
 
-      {/* 4. Physio, date & time (From → To on the clock) */}
+      {/* 4. Playo-style timeline slot picker in Movement Hub branding */}
       {step === "time" ? (
-        <Card>
-          <H2>{rescheduleId ? "New date & time" : "Physiotherapist & time"}</H2>
-          {walkIn ? <Muted style={{ fontSize: 12 }}>Today only. The patient is checked in as soon as you book.</Muted> : null}
-          {slotGone ? <Muted style={{ fontSize: 12, color: colors.warning }}>{slotGone}</Muted> : null}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.sm }}>
-            {(therapists.data ?? []).map((t) => {
-              const on = therapistId === t.id;
-              return (
-                <Pressable key={t.id} onPress={() => { setTherapistChoice(t.id); setSlotGone(null); }} accessibilityRole="button" accessibilityState={{ selected: on }} style={[styles.chip, on && styles.chipOn]}>
-                  <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: t.colorTag ?? colors.gold500 }} />
-                  <Text weight="semibold" style={{ fontSize: 13, color: on ? colors.white : colors.navy700 }}>{t.user.name}</Text>
-                  {plan?.therapist.id === t.id ? <Text weight="bold" style={{ fontSize: 9, color: on ? colors.gold300 : colors.gold700 }}>PLAN</Text> : null}
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-          {tv.err("physio") ? <Muted style={{ fontSize: 12, color: colors.danger }}>{tv.err("physio")}</Muted> : null}
+        <View style={{ gap: space.md }}>
+          <View style={styles.timeHeader}>
+            <H2>{rescheduleId ? "New date & time" : "Select Slots"}</H2>
+            <View style={styles.visitPill}>
+              <Text weight="semibold" style={{ fontSize: 12, color: colors.navy800 }}>{label(type)}</Text>
+            </View>
+          </View>
+          {walkIn ? (
+            <Card style={{ backgroundColor: colors.gold100, borderColor: colors.creamBorder, paddingVertical: space.sm }}>
+              <Muted style={{ fontSize: 12, color: colors.gold700 }}>Today only · The patient is checked in as soon as you book.</Muted>
+            </Card>
+          ) : null}
+          {slotGone ? (
+            <Card style={{ backgroundColor: colors.warningBg, borderColor: colors.warning, paddingVertical: space.sm }}>
+              <Muted style={{ fontSize: 12, color: colors.warning }}>{slotGone}</Muted>
+            </Card>
+          ) : null}
 
           {walkIn ? null : (
+            <MonthDateStrip
+              days={summary.data ?? Array.from({ length: DAYS }, (_, i) => ({ date: addDays(today(), i), free: 0 }))}
+              selected={day}
+              onSelect={(d) => {
+                setDayChoice(d);
+                setSlotGone(null);
+              }}
+            />
+          )}
+
+          <SlotTimelinePicker
+            day={day}
+            fromTime={effectiveFrom}
+            duration={windowMinutes}
+            availabilityRow={selectedAvailRow}
+            onChangeFrom={(v) => {
+              setFromChoice(v);
+              setToChoice(fromMin(Math.min(toMin(v) + windowMinutes, toMin(DAY_END))));
+              tv.mark("from");
+              setSlotGone(null);
+            }}
+            onChangeDuration={changeDuration}
+          />
+
+          <View style={{ gap: space.sm }}>
+            <Row style={{ justifyContent: "space-between", alignItems: "center" }}>
+              <Text weight="bold" style={{ fontSize: 14, color: colors.navy900 }}>Physiotherapist</Text>
+              <Pressable onPress={() => setShowExactTime((v) => !v)} accessibilityRole="button" style={styles.exactToggle}>
+                <Ionicons name="time-outline" size={14} color={colors.gold700} />
+                <Text weight="semibold" style={{ fontSize: 12, color: colors.gold700 }}>
+                  {showExactTime ? "Hide exact time" : "Custom exact time"}
+                </Text>
+              </Pressable>
+            </Row>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.sm, paddingVertical: 2 }}>
-              {(summary.data ?? Array.from({ length: DAYS }, (_, i) => ({ date: addDays(today(), i), free: 0 }))).map(({ date: d, free }) => {
-                const on = d === day;
-                const p = dayParts(d);
+              {(therapists.data ?? []).map((t) => {
+                const row = (avail.data ?? []).find((x) => x.therapistId === t.id);
                 return (
-                  <Pressable key={d} onPress={() => { setDayChoice(d); setSlotGone(null); }} accessibilityRole="button" accessibilityState={{ selected: on }} accessibilityLabel={`${p.weekday} ${p.day} ${p.month}`} style={[styles.day, on && styles.dayOn]}>
-                    <Text style={{ fontSize: 11, color: on ? colors.gold300 : colors.muted }}>{p.weekday}</Text>
-                    <Text weight="bold" style={{ fontSize: 18, color: on ? colors.white : colors.navy700 }}>{p.day}</Text>
-                    <Text style={{ fontSize: 10, color: on ? colors.navy100 : free ? colors.success : colors.muted }}>{free ? `${free} free` : p.month}</Text>
-                  </Pressable>
+                  <PhysioPickCard
+                    key={t.id}
+                    name={t.user.name}
+                    colorTag={t.colorTag}
+                    isPlanPhysio={plan?.therapist.id === t.id}
+                    selected={therapistId === t.id}
+                    status={physioStatusForWindow(t.id)}
+                    freeCount={row?.slots.length}
+                    onPress={() => {
+                      setTherapistChoice(t.id);
+                      if (!fromChoice) {
+                        setFromChoice(effectiveFrom);
+                        setToChoice(fromMin(Math.min(toMin(effectiveFrom) + windowMinutes, toMin(DAY_END))));
+                      }
+                      setSlotGone(null);
+                    }}
+                  />
                 );
               })}
             </ScrollView>
-          )}
+            {tv.err("physio") ? <Muted style={{ fontSize: 12, color: colors.danger }}>{tv.err("physio")}</Muted> : null}
+          </View>
 
-          <Row gap={space.sm} style={{ alignItems: "flex-start" }}>
-            <TimeField label="From" value={fromTime} onChange={(v) => { changeFrom(v); tv.mark("from"); setSlotGone(null); }} required error={tv.err("from")} />
-            <TimeField label="To" value={toTime} onChange={(v) => { setToChoice(v); tv.mark("to"); setSlotGone(null); }} required error={tv.err("to")} />
-          </Row>
-          {minutes >= 15 ? <Muted style={{ fontSize: 12 }}>{lengthText(minutes)}{physio ? ` with ${physio.user.name}` : ""} · {date(`${day}T06:00:00Z`)}</Muted> : null}
-          <FormProblem show={tv.showSummary} />
-          <Button title="Next: confirm" icon="arrow-forward-outline" onPress={() => tv.attempt(() => { setRepeatDays(null); setPickedDates(null); next(); })} />
+          {showExactTime ? (
+            <Card>
+              <Row gap={space.sm} style={{ alignItems: "flex-start" }}>
+                <TimeField label="From" value={fromTime} onChange={(v) => { changeFrom(v); tv.mark("from"); setSlotGone(null); }} required error={tv.err("from")} />
+                <TimeField label="To" value={toTime} onChange={(v) => { setToChoice(v); tv.mark("to"); setSlotGone(null); }} required error={tv.err("to")} />
+              </Row>
+            </Card>
+          ) : null}
+
+          <Card style={{ gap: space.sm }}>
+            {minutes >= 15 ? (
+              <Muted style={{ fontSize: 13, color: colors.navy800 }}>
+                {lengthText(minutes)} · {clock12(fromTime)} – {clock12(toTime)}{physio ? ` with ${physio.user.name}` : ""} · {date(`${day}T06:00:00Z`)}
+              </Muted>
+            ) : (
+              <Muted style={{ fontSize: 12 }}>Tap a 30-minute mark on the timeline above to choose your start time.</Muted>
+            )}
+            <FormProblem show={tv.showSummary} />
+            <Button title="Next: confirm" icon="arrow-forward-outline" onPress={() => tv.attempt(() => { setRepeatDays(null); setPickedDates(null); next(); })} />
+          </Card>
 
           {/* The day so far: booked times, and free time a physio added (tap it to use its start). */}
           {avail.isLoading ? (
@@ -614,7 +705,7 @@ export default function Book() {
           ) : avail.error && !avail.data ? (
             <ErrorBox error={avail.error} onRetry={() => avail.refetch()} />
           ) : boardRows.length ? (
-            <View style={{ gap: space.sm, marginTop: space.sm }}>
+            <Card style={{ gap: space.sm }}>
               <Text weight="semibold" style={{ fontSize: 13, color: colors.navy700 }}>The day so far</Text>
               <SlotLegend />
               {boardRows.map((t) => {
@@ -660,9 +751,9 @@ export default function Book() {
                   </View>
                 );
               })}
-            </View>
+            </Card>
           ) : null}
-        </Card>
+        </View>
       ) : null}
 
       {/* 5. Confirm */}
@@ -873,4 +964,7 @@ const styles = StyleSheet.create({
   multi: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   dayChip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white, minWidth: 48, alignItems: "center" },
   dayChipOn: { backgroundColor: colors.navy700, borderColor: colors.navy700 },
+  timeHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm },
+  visitPill: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: colors.cream, borderWidth: 1, borderColor: colors.creamBorder },
+  exactToggle: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill, backgroundColor: colors.gold100 },
 });
