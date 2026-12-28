@@ -225,25 +225,10 @@ authRouter.post(
 
 /* ─────────────── Staff mobile-app PIN ─────────────── */
 
-// PIN-only sign-in has no account to lock before the PIN matches, so wrong guesses are limited per
-// device/IP (per /64 for IPv6). Successful sign-ins don't count, so staff sharing the clinic Wi-Fi
-// aren't blocked.
-const pinLimiter = rateLimit({
-  name: "pin-login",
-  store: postgresStore,
-  windowMs: 15 * 60_000,
-  limit: 10,
-  skipSuccessfulRequests: true,
-  standardHeaders: true,
-  legacyHeaders: false,
-  handler: (_req, res) =>
-    res.status(429).json({ success: false, error: { code: "TOO_MANY_ATTEMPTS", message: "Too many PIN attempts from this device. Please wait 15 minutes and try again." } }),
-});
-
 /** Mobile app sign-in for staff: 6-digit PIN only (each staff member's PIN is unique). */
+// NOTE: 15-minute device rate limit (pinLimiter) temporarily removed per request.
 authRouter.post(
   "/pin/login",
-  pinLimiter,
   validate({ body: z.object({ pin: pinInputSchema }) }),
   handler(async (req, res) => {
     const user = await prisma.user.findFirst({ where: { pinLookup: { in: pinLookupCandidates(req.body.pin) } } });
