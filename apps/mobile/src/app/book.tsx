@@ -3,7 +3,7 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { router, useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
-import { clock12, DobAgeFields, RegularPhysioField, TimeField, useOwnTherapistId } from "@/components/form";
+import { clock12, DobAgeFields, RegularPhysioField, useOwnTherapistId } from "@/components/form";
 import { CategoryBadge, VisitLine } from "@/components/patient-visits";
 import { MultiDateCalendar } from "@/components/multi-date-calendar";
 import { slotStyles, SlotLegend } from "@/components/slot-legend";
@@ -88,7 +88,6 @@ export default function Book() {
   // physios don't have to add free time first.
   const [fromChoice, setFromChoice] = useState<string | null>(null);
   const [toChoice, setToChoice] = useState<string | null>(null);
-  const [showExactTime, setShowExactTime] = useState(false);
   // A moved visit keeps its length when a new From is picked; a new one defaults to 1 hour.
   const originalLen = original.data ? Math.round((new Date(original.data.endAt).getTime() - new Date(original.data.startAt).getTime()) / 60_000) : 0;
   const defaultLen = originalLen >= 15 && originalLen <= 240 ? originalLen : 60;
@@ -164,12 +163,6 @@ export default function Book() {
   const fromTime = fromChoice ?? (walkIn ? fromMin(Math.max(toMin(DAY_START), Math.floor(toMin(nowHm) / 5) * 5)) : "");
   const toTime = toChoice ?? (fromTime ? fromMin(Math.min(toMin(fromTime) + defaultLen, toMin(DAY_END))) : "");
   const minutes = fromTime && toTime ? toMin(toTime) - toMin(fromTime) : 0;
-  // A new From keeps the visit's length.
-  const changeFrom = (v: string) => {
-    const len = minutes >= 15 ? minutes : defaultLen;
-    setFromChoice(v);
-    setToChoice(fromMin(Math.min(toMin(v) + len, toMin(DAY_END))));
-  };
   const physio = (therapists.data ?? []).find((t) => t.id === therapistId);
   const isToday = day === today();
   const timeErrors = {
@@ -642,15 +635,7 @@ export default function Book() {
           />
 
           <View style={{ gap: space.sm }}>
-            <Row style={{ justifyContent: "space-between", alignItems: "center" }}>
-              <Text weight="bold" style={{ fontSize: 14, color: colors.navy900 }}>Physiotherapist</Text>
-              <Pressable onPress={() => setShowExactTime((v) => !v)} accessibilityRole="button" style={styles.exactToggle}>
-                <Ionicons name="time-outline" size={14} color={colors.gold700} />
-                <Text weight="semibold" style={{ fontSize: 12, color: colors.gold700 }}>
-                  {showExactTime ? "Hide exact time" : "Custom exact time"}
-                </Text>
-              </Pressable>
-            </Row>
+            <Text weight="bold" style={{ fontSize: 14, color: colors.navy900 }}>Physiotherapist</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.sm, paddingVertical: 2 }}>
               {(therapists.data ?? []).map((t) => {
                 const row = (avail.data ?? []).find((x) => x.therapistId === t.id);
@@ -678,15 +663,6 @@ export default function Book() {
             {tv.err("physio") ? <Muted style={{ fontSize: 12, color: colors.danger }}>{tv.err("physio")}</Muted> : null}
           </View>
 
-          {showExactTime ? (
-            <Card>
-              <Row gap={space.sm} style={{ alignItems: "flex-start" }}>
-                <TimeField label="From" value={fromTime} onChange={(v) => { changeFrom(v); tv.mark("from"); setSlotGone(null); }} required error={tv.err("from")} />
-                <TimeField label="To" value={toTime} onChange={(v) => { setToChoice(v); tv.mark("to"); setSlotGone(null); }} required error={tv.err("to")} />
-              </Row>
-            </Card>
-          ) : null}
-
           <Card style={{ gap: space.sm }}>
             {minutes >= 15 ? (
               <Muted style={{ fontSize: 13, color: colors.navy800 }}>
@@ -695,8 +671,24 @@ export default function Book() {
             ) : (
               <Muted style={{ fontSize: 12 }}>Tap a 30-minute mark on the timeline above to choose your start time.</Muted>
             )}
+            {tv.err("from") ?? tv.err("to") ? (
+              <Muted style={{ fontSize: 12, color: colors.danger }}>{tv.err("from") ?? tv.err("to")}</Muted>
+            ) : therapistId && fromTime && physioStatusForWindow(therapistId) !== "free" ? (
+              <Muted style={{ fontSize: 12, color: colors.danger }}>
+                {physioStatusForWindow(therapistId) === "leave"
+                  ? "This physiotherapist is on leave today. Please pick another physio or date."
+                  : "This slot overlaps an existing booking. Tap a green slot or adjust the duration."}
+              </Muted>
+            ) : null}
             <FormProblem show={tv.showSummary} />
-            <Button title="Next: confirm" icon="arrow-forward-outline" onPress={() => tv.attempt(() => { setRepeatDays(null); setPickedDates(null); next(); })} />
+            <Button
+              title="Next: confirm"
+              icon="arrow-forward-outline"
+              onPress={() => {
+                if (therapistId && fromTime && physioStatusForWindow(therapistId) !== "free") return;
+                tv.attempt(() => { setRepeatDays(null); setPickedDates(null); next(); });
+              }}
+            />
           </Card>
 
           {/* The day so far: booked times, and free time a physio added (tap it to use its start). */}
@@ -966,5 +958,4 @@ const styles = StyleSheet.create({
   dayChipOn: { backgroundColor: colors.navy700, borderColor: colors.navy700 },
   timeHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm },
   visitPill: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: colors.cream, borderWidth: 1, borderColor: colors.creamBorder },
-  exactToggle: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill, backgroundColor: colors.gold100 },
 });
