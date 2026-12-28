@@ -287,6 +287,8 @@ export interface AvailabilityRow {
   slots: { slotId: string; startAt: string; endAt: string }[];
   /** Booked or blocked times, for the Available / Booked / Unavailable legend. */
   taken?: { startAt: string; endAt: string; status: "BOOKED" | "BLOCKED" }[];
+  /** Free 30-min starts blocked because their full session window (e.g. 1 hr) overlaps a booking/block. */
+  overlapBlocked?: { startAt: string; endAt: string; reason: "OVERLAP" }[];
   counts?: { free: number; booked: number; blocked: number };
 }
 

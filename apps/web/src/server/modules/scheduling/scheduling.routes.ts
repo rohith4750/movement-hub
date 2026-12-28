@@ -34,6 +34,7 @@ const summaryQuery = z.object({
   days: z.coerce.number().int().min(1).max(60).default(14),
   therapistId: z.string().uuid().optional(),
   type: availabilityQuery.shape.type,
+  minutes: z.coerce.number().int().min(15).max(240).optional(),
 });
 
 availabilityRouter.get(

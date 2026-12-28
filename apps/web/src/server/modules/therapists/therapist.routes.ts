@@ -14,6 +14,7 @@ import { createLeave, decideLeave, shapeLeave } from "../leave/leave.service";
 import { deleteStaffUser } from "../users/user.service";
 import { pinFields, pinSchema } from "../../lib/pin";
 import { sendWelcomeEmail } from "../../lib/mailer";
+import { generateHalfHourDayGrid } from "../scheduling/scheduling.service";
 
 /** A 10-character password without look-alike characters (0/O, 1/l/I), made when the admin leaves the password out. */
 function makePassword() {
@@ -373,6 +374,38 @@ therapistRouter.post(
     const made = await prisma.therapistSlot.createMany({ data: ok_.map((w) => ({ therapistId, startAt: w.startAt, endAt: w.endAt })), skipDuplicates: true });
     await audit(req, "CREATE", "TherapistSlot", therapistId, null, { slots: ok_.map((w) => `${w.date} ${w.start} ${w.minutes}m`) });
     ok(res, { created: made.count, skipped });
+  }),
+);
+
+/**
+ * One-click 6:00 AM – 9:00 PM half-hour slot grid (30-min atomic pieces so 1-hour sessions
+ * can start every 30 minutes: 06:00–07:00, 06:30–07:30, ..., 20:00–21:00).
+ * Booking either overlapping window automatically locks & blocks its conflicting neighbours.
+ */
+therapistRouter.post(
+  "/:id/slots/day-grid",
+  authorize("ADMIN", "PHYSIOTHERAPIST"),
+  validate({
+    params: idParam,
+    body: z.object({
+      from: date.default(() => todayLocal()),
+      to: date.optional(),
+      startTime: time.optional(),
+      endTime: time.optional(),
+    }),
+  }),
+  handler(async (req, res) => {
+    const therapistId = req.params.id as string;
+    assertCanManageSlots(req.user!, therapistId);
+    const body = req.body as { from: string; to?: string; startTime?: string; endTime?: string };
+    const therapist = await prisma.therapist.findUnique({ where: { id: therapistId }, select: { isActive: true } });
+    if (!therapist?.isActive) throw notFound("Physiotherapist");
+    const result = await generateHalfHourDayGrid(therapistId, body.from, body.to ?? body.from, {
+      startTime: body.startTime,
+      endTime: body.endTime,
+    });
+    await audit(req, "CREATE", "TherapistSlot", therapistId, null, { dayGrid: true, from: body.from, to: body.to ?? body.from, created: result.created });
+    ok(res, result);
   }),
 );
 

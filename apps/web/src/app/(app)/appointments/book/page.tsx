@@ -127,16 +127,17 @@ function BookAppointment() {
   const therapistOk = !therapistId || (therapists.data ?? []).some((t) => t.id === therapistId);
   const effectiveTherapist = therapistOk ? therapistId : "";
 
+  const windowMinutes = plan?.sessionMinutes ?? 60;
   const summary = useQuery({
-    queryKey: qk.availabilitySummary({ type, therapistId: effectiveTherapist }),
-    queryFn: () => api.get<{ date: string; free: number }[]>("/availability/summary", { from: today(), days: DAYS_SHOWN, type, therapistId: effectiveTherapist || undefined }),
+    queryKey: qk.availabilitySummary({ type, therapistId: effectiveTherapist, minutes: windowMinutes }),
+    queryFn: () => api.get<{ date: string; free: number }[]>("/availability/summary", { from: today(), days: DAYS_SHOWN, type, therapistId: effectiveTherapist || undefined, minutes: windowMinutes }),
   });
   // Start on the first day with free times instead of a full "today".
   const day = dayChoice ?? summary.data?.find((d) => d.free > 0)?.date ?? today();
   const avail = useQuery({
     // No placeholder here on purpose: free times from another day or physio must never be clickable.
-    queryKey: qk.availability({ date: day, type, therapistId: effectiveTherapist }),
-    queryFn: () => api.get<AvailabilityRow[]>("/availability", { date: day, type, therapistId: effectiveTherapist || undefined }),
+    queryKey: qk.availability({ date: day, type, therapistId: effectiveTherapist, minutes: windowMinutes }),
+    queryFn: () => api.get<AvailabilityRow[]>("/availability", { date: day, type, therapistId: effectiveTherapist || undefined, minutes: windowMinutes }),
   });
   const freeCount = (avail.data ?? []).reduce((n, t) => n + t.slots.length, 0);
 

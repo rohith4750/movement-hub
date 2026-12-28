@@ -22,7 +22,7 @@ export function SlotLegend() {
     <Row gap={12} style={{ flexWrap: "wrap" }}>
       {item(slotStyles.free, "Available")}
       {item(slotStyles.booked, "Booked")}
-      {item(slotStyles.off, "Unavailable")}
+      {item(slotStyles.off, "Blocked")}
     </Row>
   );
 }

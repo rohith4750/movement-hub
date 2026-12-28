@@ -66,7 +66,14 @@ function pieces(therapistId: string, from: Date, to: Date) {
  * given back as free pieces.
  */
 async function fitSlot(tx: Prisma.TransactionClient, slot: { id: string; status: string; therapistId: string; startAt: Date; endAt: Date }, minutes: number) {
+  // Rule 5: serialize overlapping bookings for the same therapist inside this transaction.
+  await tx.$queryRaw`SELECT "id" FROM "Therapist" WHERE "id" = ${slot.therapistId} FOR UPDATE`;
   const want = new Date(slot.startAt.getTime() + minutes * MINUTE);
+  // Rule 7: last available slot must end by 9:00 PM clinic local time.
+  const dayEnd = localDateTime(localDateString(slot.startAt), "21:00");
+  if (want > dayEnd) {
+    throw unprocessable("OUTSIDE_CLINIC_HOURS", "Visits must end by 9:00 PM. Pick an earlier time.");
+  }
   if (slot.endAt.getTime() === want.getTime()) return slot;
   if (slot.endAt > want) {
     await tx.therapistSlot.update({ where: { id: slot.id }, data: { endAt: want } });
@@ -113,6 +120,9 @@ async function slotForTime(tx: Prisma.TransactionClient, at: VisitTime, walkIn: 
   const endAt = localDateTime(at.date, at.to);
   const now = new Date();
   if (endAt <= now || (!walkIn && startAt <= now)) throw unprocessable("SLOT_IN_PAST", "This time has already passed");
+  // Rule 5: lock the therapist row first so two simultaneous overlapping requests (e.g. 6:00–7:00 and 6:30–7:30)
+  // on an empty day are strictly serialized — only the first one succeeds.
+  await tx.$queryRaw`SELECT "id" FROM "Therapist" WHERE "id" = ${at.therapistId} FOR UPDATE`;
   const therapist = await tx.therapist.findFirst({ where: { id: at.therapistId, isActive: true }, select: { id: true, user: { select: { name: true } } } });
   if (!therapist) throw notFound("Physiotherapist");
   const leave = await tx.therapistLeave.findFirst({ where: { therapistId: therapist.id, status: "APPROVED", startDate: { lt: endAt }, endDate: { gt: startAt } }, select: { id: true } });
@@ -141,14 +151,33 @@ async function slotForTime(tx: Prisma.TransactionClient, at: VisitTime, walkIn: 
   return slot;
 }
 
-/** A cancelled, moved or deleted visit gives its time back as free 30-minute pieces, ready for any visit length. */
+/**
+ * Rule 6: A cancelled, moved or deleted visit gives its time back as free 30-minute pieces —
+ * skipping any piece that still overlaps another active booking for the same therapist.
+ */
 export async function releaseSlot(tx: Prisma.TransactionClient, slotId: string) {
   const s = await tx.therapistSlot.findUnique({ where: { id: slotId } });
   if (!s) return;
-  const split = s.endAt.getTime() - s.startAt.getTime() > 30 * MINUTE;
-  const firstEnd = new Date(s.startAt.getTime() + 30 * MINUTE);
-  await tx.therapistSlot.update({ where: { id: s.id }, data: { status: "AVAILABLE", ...(split ? { endAt: firstEnd } : {}) } });
-  if (split) await tx.therapistSlot.createMany({ data: pieces(s.therapistId, firstEnd, s.endAt), skipDuplicates: true });
+  const activeClashes = await tx.appointment.findMany({
+    where: {
+      therapistId: s.therapistId,
+      status: { in: ["SCHEDULED", "CONFIRMED", "CHECKED_IN", "IN_PROGRESS"] },
+      startAt: { lt: s.endAt },
+      endAt: { gt: s.startAt },
+    },
+    select: { startAt: true, endAt: true },
+  });
+  const allPieces = pieces(s.therapistId, s.startAt, s.endAt);
+  const freePieces = allPieces.filter((p) => !activeClashes.some((c) => p.startAt < c.endAt && p.endAt > c.startAt));
+  if (freePieces.length === allPieces.length) {
+    const split = s.endAt.getTime() - s.startAt.getTime() > 30 * MINUTE;
+    const firstEnd = new Date(s.startAt.getTime() + 30 * MINUTE);
+    await tx.therapistSlot.update({ where: { id: s.id }, data: { status: "AVAILABLE", ...(split ? { endAt: firstEnd } : {}) } });
+    if (split) await tx.therapistSlot.createMany({ data: pieces(s.therapistId, firstEnd, s.endAt), skipDuplicates: true });
+    return;
+  }
+  await tx.therapistSlot.delete({ where: { id: s.id } });
+  if (freePieces.length) await tx.therapistSlot.createMany({ data: freePieces, skipDuplicates: true });
 }
 
 async function assertPackageUsable(tx: Tx, patientPackageId: string, patientId: string, on: Date) {
@@ -197,6 +226,18 @@ export async function bookInTx(tx: Prisma.TransactionClient, input: BookInput, b
   if (walkIn && localDateString(slot.startAt) !== localDateString(new Date())) throw badRequest("A walk-in must be booked for today", "WALK_IN_NOT_TODAY");
   const patient = await tx.patient.findFirst({ where: { id: input.patientId, deletedAt: null } });
   if (!patient) throw notFound("Patient");
+
+  // Rule 1 & 5 (belt-and-braces): therapist cannot have two overlapping active appointments, even if a slot row was missing.
+  const therapistClash = await tx.appointment.findFirst({
+    where: {
+      therapistId: slot.therapistId,
+      status: { in: ["SCHEDULED", "CONFIRMED", "CHECKED_IN", "IN_PROGRESS"] },
+      startAt: { lt: slot.endAt },
+      endAt: { gt: slot.startAt },
+    },
+    select: { appointmentNo: true },
+  });
+  if (therapistClash) throw conflict("SLOT_UNAVAILABLE", `This time overlaps existing appointment ${therapistClash.appointmentNo}.`);
 
   // Patient cannot be in two places at once.
   const clash = await tx.appointment.findFirst({

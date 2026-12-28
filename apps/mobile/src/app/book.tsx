@@ -199,18 +199,22 @@ export default function Book() {
   const at = slot ? { therapistId: slot.therapistId, date: slot.date, from: slot.from, to: slot.to } : null;
   const whenText = slot ? `${clock12(slot.from)} – ${clock12(slot.to)}` : "";
 
+  // Pass session length (default 60 min) so the server returns sliding 1-hour windows starting every 30 min
+  // (06:00–07:00, 06:30–07:30, ..., 20:00–21:00) and automatically marks overlapping starts as blocked.
+  const windowMinutes = minutes >= 15 && minutes <= 240 ? minutes : defaultLen;
+
   const summary = useQuery({
-    queryKey: qk.availabilitySummary({ type, therapistId }),
-    queryFn: () => api.get<{ date: string; free: number }[]>("/availability/summary", { from: today(), days: DAYS, type, therapistId: therapistId || undefined }),
+    queryKey: qk.availabilitySummary({ type, therapistId, minutes: windowMinutes }),
+    queryFn: () => api.get<{ date: string; free: number }[]>("/availability/summary", { from: today(), days: DAYS, type, therapistId: therapistId || undefined, minutes: windowMinutes }),
     enabled: !walkIn,
   });
   const avail = useQuery({
-    queryKey: qk.availability({ day, type, therapistId, walkIn }),
-    queryFn: () => api.get<AvailabilityRow[]>("/availability", { date: day, type, therapistId: therapistId || undefined, walkIn: walkIn ? "true" : undefined }),
+    queryKey: qk.availability({ day, type, therapistId, walkIn, minutes: windowMinutes }),
+    queryFn: () => api.get<AvailabilityRow[]>("/availability", { date: day, type, therapistId: therapistId || undefined, walkIn: walkIn ? "true" : undefined, minutes: windowMinutes }),
     // Times fill up while the front desk is choosing: keep this list current.
     refetchInterval: 60_000,
   });
-  const boardRows = (avail.data ?? []).filter((t) => t.slots.length || t.taken?.length);
+  const boardRows = (avail.data ?? []).filter((t) => t.slots.length || t.taken?.length || t.overlapBlocked?.length);
 
   /* ─────────── Steps ─────────── */
 
@@ -615,35 +619,40 @@ export default function Book() {
               <SlotLegend />
               {boardRows.map((t) => {
                 const cells = [
-                  ...t.slots.map((s) => ({ key: s.slotId, startAt: s.startAt, state: "free" as const })),
-                  ...(t.taken ?? []).map((s) => ({ key: s.startAt, startAt: s.startAt, state: s.status === "BOOKED" ? ("booked" as const) : ("off" as const) })),
+                  ...t.slots.map((s) => ({ key: s.slotId, startAt: s.startAt, endAt: s.endAt, state: "free" as const })),
+                  ...(t.overlapBlocked ?? []).map((s) => ({ key: `ov-${s.startAt}`, startAt: s.startAt, endAt: s.endAt, state: "overlap" as const })),
+                  ...(t.taken ?? []).map((s) => ({ key: `tk-${s.startAt}`, startAt: s.startAt, endAt: s.endAt, state: s.status === "BOOKED" ? ("booked" as const) : ("off" as const) })),
                 ].sort((a, b) => a.startAt.localeCompare(b.startAt));
                 return (
                   <View key={t.therapistId} style={{ gap: space.sm }}>
                     <Row gap={6}>
                       <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: t.colorTag ?? colors.gold500 }} />
                       <Text weight="semibold" style={{ flex: 1 }}>{t.therapistName}</Text>
-                      {t.onLeave ? <Badge status="CANCELLED" text="On leave" /> : t.counts ? <Muted style={{ fontSize: 12 }}>{t.counts.booked} booked</Muted> : null}
+                      {t.onLeave ? <Badge status="CANCELLED" text="On leave" /> : t.counts ? <Muted style={{ fontSize: 12 }}>{t.slots.length} open · {t.counts.booked} booked</Muted> : null}
                     </Row>
                     <View style={styles.slots}>
                       {cells.map((s) => {
                         const free = s.state === "free";
                         const on = free && t.therapistId === therapistId && hhmm(s.startAt) === fromTime;
+                        const labelText = free || s.state === "overlap" ? `${time(s.startAt)}–${time(s.endAt)}` : time(s.startAt);
+                        const stateWord = free ? "free" : s.state === "booked" ? "booked" : s.state === "overlap" ? "blocked (overlap)" : "unavailable";
                         return (
                           <Pressable
                             key={s.key}
                             disabled={!free}
                             onPress={() => {
                               setTherapistChoice(t.therapistId);
-                              changeFrom(hhmm(s.startAt));
+                              setFromChoice(hhmm(s.startAt));
+                              setToChoice(hhmm(s.endAt));
                               setSlotGone(null);
                             }}
                             accessibilityRole="button"
                             accessibilityState={{ selected: on, disabled: !free }}
-                            accessibilityLabel={`${time(s.startAt)} ${free ? "free" : s.state === "booked" ? "booked" : "unavailable"}`}
+                            accessibilityLabel={`${labelText} ${stateWord}`}
                             style={[styles.slot, free ? slotStyles.free : s.state === "booked" ? slotStyles.booked : slotStyles.off, on && slotStyles.selected]}
                           >
-                            <Text weight="semibold" style={{ fontSize: 13, color: on ? colors.white : free ? colors.navy700 : colors.muted, textDecorationLine: free ? "none" : "line-through" }}>{time(s.startAt)}</Text>
+                            <Text weight="semibold" style={{ fontSize: 12, color: on ? colors.white : free ? colors.navy700 : colors.muted, textDecorationLine: free ? "none" : "line-through" }}>{labelText}</Text>
+                            {s.state === "overlap" ? <Text style={{ fontSize: 9, color: colors.muted }}>Blocked</Text> : null}
                           </Pressable>
                         );
                       })}
@@ -859,7 +868,7 @@ const styles = StyleSheet.create({
   dayOn: { backgroundColor: colors.navy700, borderColor: colors.navy700 },
   dayFull: { backgroundColor: "#DDE1EC", borderColor: colors.divider },
   slots: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
-  slot: { paddingHorizontal: 12, paddingVertical: 9, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white, minWidth: 86, alignItems: "center" },
+  slot: { paddingHorizontal: 10, paddingVertical: 8, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white, minWidth: 132, alignItems: "center" },
   slotOn: { backgroundColor: colors.navy700, borderColor: colors.navy700 },
   multi: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   dayChip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white, minWidth: 48, alignItems: "center" },
