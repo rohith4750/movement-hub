@@ -32,9 +32,10 @@ export default function SessionScreen() {
   const [exercises, setExercises] = useState<Exercise[] | null>(null);
 
   const before = painBefore ?? s?.painBefore ?? 5;
+  // Pre-fill ALL treatments from the patient's treatment plan (not only Exercise Therapy).
   const exList: Exercise[] =
     exercises ??
-    (s?.treatmentPlan?.items.filter((i) => i.category === "Exercise Therapy").map((i) => ({ name: i.name, sets: i.sets ? String(i.sets) : "", reps: i.reps ? String(i.reps) : "" })) ?? []);
+    (s?.treatmentPlan?.items.map((i) => ({ name: i.name, sets: i.sets ? String(i.sets) : "", reps: i.reps ? String(i.reps) : "" })) ?? []);
 
   const start = useAction(() => api.post(`/therapy-sessions/${id}/start`, { painBefore: before, coverReason: coverReason.trim() || undefined }), { refresh: ["clinical", "appointments"] });
   const complete = useAction(
@@ -189,7 +190,7 @@ export default function SessionScreen() {
               </Field>
 
               <View style={{ gap: space.sm }}>
-                <Caption>Exercises done</Caption>
+                <Caption>Treatments &amp; exercises done</Caption>
                 {exList.map((e, i) => {
                   const nameError = v.err(`row-${i}-name`);
                   const setsError = v.err(`row-${i}-sets`);
@@ -198,7 +199,7 @@ export default function SessionScreen() {
                     // Top-aligned, so a message under one box never moves the others; the remove button is centred on the box height.
                     <Row key={i} gap={space.sm} style={{ alignItems: "flex-start" }}>
                       <View style={{ flex: 1, gap: 4 }}>
-                        <Input placeholder="Exercise" value={e.name} onChangeText={(t) => setExercises(exList.map((x, j) => (j === i ? { ...x, name: t } : x)))} onBlur={() => v.mark(`row-${i}-name`)} invalid={!!nameError} />
+                        <Input placeholder="Treatment / Exercise" value={e.name} onChangeText={(t) => setExercises(exList.map((x, j) => (j === i ? { ...x, name: t } : x)))} onBlur={() => v.mark(`row-${i}-name`)} invalid={!!nameError} />
                         {nameError ? <FieldError>{nameError}</FieldError> : null}
                       </View>
                       <View style={{ width: 56, gap: 4 }}>
@@ -210,14 +211,14 @@ export default function SessionScreen() {
                         {repsError ? <FieldError>{repsError}</FieldError> : null}
                       </View>
                       <View style={{ minHeight: control.minHeight, justifyContent: "center" }}>
-                        <Pressable onPress={() => setExercises(exList.filter((_, j) => j !== i))} accessibilityLabel="Remove exercise" hitSlop={8}>
+                        <Pressable onPress={() => setExercises(exList.filter((_, j) => j !== i))} accessibilityLabel="Remove treatment" hitSlop={8}>
                           <Ionicons name="close-circle" size={22} color={colors.danger} />
                         </Pressable>
                       </View>
                     </Row>
                   );
                 })}
-                <Button title="Add exercise" variant="ghost" small icon="add" onPress={() => setExercises([...exList, { name: "", sets: "", reps: "" }])} style={{ alignSelf: "flex-start" }} />
+                <Button title="Add treatment" variant="ghost" small icon="add" onPress={() => setExercises([...exList, { name: "", sets: "", reps: "" }])} style={{ alignSelf: "flex-start" }} />
               </View>
 
               <Field label="Assessment for the day"><Input multiline value={notes} onChangeText={setNotes} placeholder="How the patient is today and how they responded" /></Field>
