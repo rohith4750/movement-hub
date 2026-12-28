@@ -81,7 +81,7 @@ function VisitList() {
       await api.post(`/home-visits/${v.id}/${action}`, body);
       return { note };
     },
-    { refresh: ["appointments"], onSuccess: (r) => setNotice(r?.note ?? null) },
+    { refresh: ["appointments", "attendance"], onSuccess: (r) => setNotice(r?.note ?? null) },
   );
 
   const openMap = (v: Visit) => {

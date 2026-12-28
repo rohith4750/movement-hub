@@ -5,7 +5,7 @@ import { prisma, type HomeVisitStatus, type Prisma } from "@movement-hub/databas
 import { created, handler, idParam, meta, ok, paginationQuery, paging, q } from "../../lib/http";
 import { audit } from "../../lib/audit";
 import { badRequest, forbidden, unprocessable } from "../../lib/http-error";
-import { dayRange } from "../../lib/time";
+import { dateOnly, dayRange, todayLocal } from "../../lib/time";
 import { assertPatientAccess, authorize, scopePatient } from "../../middleware/auth";
 import { validate } from "../../middleware/validate";
 import { afterBooked, bookInTx, transition } from "../appointments/appointment.service";
@@ -185,6 +185,16 @@ for (const [path, rule] of Object.entries(NEXT)) {
         const appt = await tx.appointment.findUniqueOrThrow({ where: { id: v.appointmentId } });
         if (rule.to === "CHECKED_IN" && ["SCHEDULED", "CONFIRMED"].includes(appt.status)) {
           await transition(tx, appt.id, "CHECKED_IN", req.user!.id, `Therapist checked in at patient home${by}`, { checkedInAt: new Date() });
+        }
+        // If a physio starts their day at a patient's home, mark daily staff attendance automatically
+        // (keeps an earlier clinic check-in untouched if one already exists today).
+        if (rule.to === "CHECKED_IN" && isAssigned) {
+          const day = dateOnly(todayLocal());
+          await tx.staffAttendance.upsert({
+            where: { userId_date: { userId: req.user!.id, date: day } },
+            create: { userId: req.user!.id, date: day, checkInAt: new Date(), note: "Checked in via home visit" },
+            update: {},
+          });
         }
         if (rule.to === "COMPLETED") {
           if (appt.status === "CHECKED_IN") await transition(tx, appt.id, "IN_PROGRESS", req.user!.id, by.trim() || undefined);
